@@ -30,9 +30,8 @@ public sealed class SellerWalletService(ICommerceStore store) : ISellerWalletSer
         await using var tx = await store.BeginTransactionAsync(ct);
         await OwnsStore(accountId, storeId, ct);
         var now = DateTimeOffset.UtcNow;
-        var cutoff = now.AddDays(-SellerWalletRules.HoldDays);
         var deliveries = SellerWalletRules.DeliveryRecords(store).GroupBy(s => s.OrderId).Select(g => new { OrderId = g.Key, At = g.Max(s => s.DeliveredAt) });
-        var disputedOrders = MarketplaceLedger.DisputedOrderIds(store);var receivedOrders = MarketplaceLedger.ReceivedOrderIds(store);
+        var disputedOrders = MarketplaceLedger.DisputedOrderIds(store);
         var source = from settlement in store.Set<SellerSettlement>().AsNoTracking()
                      join seller in store.Set<SellerOrder>() on settlement.SellerOrderId equals seller.Id
                      join order in store.Set<Order>() on seller.OrderId equals order.Id
@@ -44,7 +43,7 @@ public sealed class SellerWalletService(ICommerceStore store) : ISellerWalletSer
                      let earning = settlement.Status == "PENDING" && (order.Status == "DELIVERED" || order.Status == "COMPLETED") && (order.PaymentStatus == "PAID" || order.PaymentStatus == "PARTIALLY_REFUNDED")
                      select new { settlement.Id, OrderId = order.Id, order.OrderCode, settlement.GrossAmount, settlement.FeeAmount, NetAmount = settlement.NetAmount-settlement.RefundedNet,
                          DeliveredAt = deliveredAt, ActiveReturn = activeReturn, settlement.CreatedAt, Earning = earning,PendingEarning = earning && settlement.SettledAt == null,
-                         Status = settlement.Status == "PAID" ? "PAID" : !earning ? "CANCELLED" : order.FinanceReviewRequired ? "FINANCE_REVIEW" : activeReturn ? "RETURN_HOLD" : settlement.SettledAt != null ? "AVAILABLE" : deliveredAt != null && deliveredAt <= cutoff && !receivedOrders.Contains(order.Id) ? "WAITING_FUNDS" : "PENDING" };
+                         Status = settlement.Status == "PAID" ? "PAID" : !earning ? "CANCELLED" : order.FinanceReviewRequired ? "FINANCE_REVIEW" : activeReturn ? "RETURN_HOLD" : settlement.SettledAt != null ? "AVAILABLE" : "PENDING" };
         var available = await MarketplaceLedger.NetAsync(store,storeId,ct);
         var pending = await source.Where(s => s.PendingEarning).SumAsync(s => (decimal?)s.NetAmount, ct) ?? 0;
         var debt = await (from adjustment in store.Set<SellerSettlementAdjustment>().AsNoTracking()
@@ -54,8 +53,8 @@ public sealed class SellerWalletService(ICommerceStore store) : ISellerWalletSer
         var paid = await store.Set<ShopWithdrawal>().Where(w => w.StoreId == storeId && w.Status == "PAID").SumAsync(w => w.Amount,ct);
         var creditedHolds = await MarketplaceLedger.ReturnHoldAsync(store,storeId,ct);
         var held = (await source.Where(s => s.PendingEarning && s.Status == "RETURN_HOLD").SumAsync(s => (decimal?)s.NetAmount,ct) ?? 0)+creditedHolds;
-        var waitingFunds = await source.Where(s => s.Status == "WAITING_FUNDS").SumAsync(s => (decimal?)s.NetAmount,ct) ?? 0;
-        var summary = new SellerWalletSummary(Math.Max(0, available - debt), pending, Math.Max(0, debt - available-creditedHolds-reserved), Math.Min(Math.Max(0,available), debt), now,7,reserved,held,paid,waitingFunds,Math.Min(reserved,Math.Max(0,debt-available)));
+        // Retain the legacy waiting-funds field as zero for existing API clients.
+        var summary = new SellerWalletSummary(Math.Max(0, available - debt), pending, Math.Max(0, debt - available-creditedHolds-reserved), Math.Min(Math.Max(0,available), debt), now,7,reserved,held,paid,0,Math.Min(reserved,Math.Max(0,debt-available)));
         if (query.Status is not null and not "ALL") source = source.Where(s => s.Status == query.Status);
         var count = await source.CountAsync(ct);
         var page = Math.Min(query.Page, Math.Max(1, (int)Math.Ceiling(count / (double)query.PageSize)));

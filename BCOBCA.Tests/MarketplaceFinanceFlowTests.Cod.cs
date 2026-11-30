@@ -11,7 +11,7 @@ public sealed partial class MarketplaceFinanceFlowTests
 {
     private static readonly byte[] Proof = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=");
     [Fact]
-    public async Task CodRequestAndProofDoNotPostCashUntilBankVerificationAndConfirmationIsIdempotent()
+    public async Task LegacyCodRequestOnlyPostsCashAfterVerificationIndependentlyOfShopCredit()
     {
         await SellerVerificationTests.WithDatabase(async options=>{
             await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();var data=await f.Add("COD-QR-REQUEST");
@@ -22,7 +22,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             var input=new CarrierCodCreate(Guid.NewGuid(),day,day,100000,[new(data.Shipment.Id,100000)],"Yêu cầu chuyển toàn bộ COD trong kỳ",bank.Revision);
             var id=await f.Ledger.CreateCodAsync(f.Admin.Id,input,default);db.ChangeTracker.Clear();
             Assert.Equal(id,await f.Ledger.CreateCodAsync(f.Admin.Id,input,default));
-            Assert.Empty(await db.Set<PlatformReceipt>().ToArrayAsync());Assert.False(await f.Ledger.SettleOneAsync(default));db.ChangeTracker.Clear();
+            Assert.Empty(await db.Set<PlatformReceipt>().ToArrayAsync());Assert.True(await f.Ledger.SettleOneAsync(default));db.ChangeTracker.Clear();
             var detail=await f.Ledger.CodAsync(f.Admin.Id,id,default);Assert.Contains("QRIBFTTA",detail.QrPayload);Assert.Contains("5406100000",detail.QrPayload);
             await Assert.ThrowsAsync<BusinessException>(()=>f.Ledger.CodAsync(f.Owner.Id,id,default));
             await Assert.ThrowsAsync<BusinessException>(()=>f.Ledger.ConfirmCodAsync(f.Admin.Id,id,new(100000,"BANK-COD-QR",DateTimeOffset.UtcNow,true,"Đã kiểm tra ngân hàng",detail.Revision),default));db.ChangeTracker.Clear();
@@ -34,7 +34,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             var receipt=await db.Set<PlatformReceipt>().SingleAsync();Assert.Equal(100000,receipt.CashAmount);Assert.Equal(0,receipt.OffsetAmount);
             detail=await f.Ledger.CodAsync(f.Admin.Id,id,default);Assert.Equal("CONFIRMED",detail.Status);Assert.Single(detail.Evidence);
             Assert.Equal(new[]{"CREATED","EVIDENCE_ADDED","CONFIRMED"},detail.History.Select(h=>h.Action));Assert.All(detail.History,h=>Assert.Equal(f.Admin.Id,h.ActorAccountId));
-            Assert.True(await f.Ledger.SettleOneAsync(default));
+            Assert.False(await f.Ledger.SettleOneAsync(default));
         });
     }
     [Fact]

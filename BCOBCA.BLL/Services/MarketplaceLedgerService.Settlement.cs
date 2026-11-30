@@ -30,11 +30,11 @@ public sealed partial class MarketplaceLedgerService
     {
         await using var tx = await store.BeginTransactionAsync(ct);
         var now = DateTimeOffset.UtcNow;
-        var received = MarketplaceLedger.ReceivedOrderIds(store);var disputed = MarketplaceLedger.DisputedOrderIds(store);
+        var disputed = MarketplaceLedger.DisputedOrderIds(store);
         var order = await store.Set<Order>().Where(o => (o.Status == "DELIVERED" || o.Status == "COMPLETED") && o.SettledAt == null && !o.FinanceReviewRequired
             && (o.PaymentStatus == "PAID" || o.PaymentStatus == "PARTIALLY_REFUNDED")
             && !store.Set<SellerSettlement>().Any(s => s.StoreId == null && s.Status == "PENDING" && store.Set<SellerOrder>().Any(so => so.Id == s.SellerOrderId && so.OrderId == o.Id))
-            && o.ProtectionExpiresAt != null && o.ProtectionExpiresAt <= now && received.Contains(o.Id) && !disputed.Contains(o.Id))
+            && o.ProtectionExpiresAt != null && o.ProtectionExpiresAt <= now && !disputed.Contains(o.Id))
             .OrderBy(o => o.ProtectionExpiresAt).ThenBy(o => o.Id).FirstOrDefaultAsync(ct);
         if (order == null) return false;
         if (!await store.Set<SellerSettlement>().AnyAsync(s => store.Set<SellerOrder>().Any(o => o.Id == s.SellerOrderId && o.OrderId == order.Id),ct))
@@ -51,7 +51,7 @@ public sealed partial class MarketplaceLedgerService
             var previousNet = await MarketplaceLedger.NetAsync(store,settlement.StoreId.Value,ct);
             var openReturnHolds = await MarketplaceLedger.ReturnHoldAsync(store,settlement.StoreId.Value,ct);
             var openWithdrawals = await store.Set<ShopWithdrawal>().Where(w => w.StoreId == settlement.StoreId && (w.Status == "PENDING" || w.Status == "APPROVED")).SumAsync(w => w.Amount,ct);
-            MarketplaceLedger.Post(store,settlement.StoreId.Value,"SETTLEMENT_CREDIT",credit,"settlement:"+settlement.Id,"Hết 168 giờ bảo vệ, đã nhận và đối soát đủ tiền.",order.Id);
+            MarketplaceLedger.Post(store,settlement.StoreId.Value,"SETTLEMENT_CREDIT",credit,"settlement:"+settlement.Id,"Hết 168 giờ bảo vệ, khách đã thanh toán và không còn tranh chấp. COD GHN chuyển về được đối soát riêng.",order.Id);
             var debtOffset = Math.Min(credit,Math.Max(0,-previousNet-openReturnHolds-openWithdrawals));
             if (debtOffset > 0) MarketplaceLedger.Post(store,settlement.StoreId.Value,"DEBT_OFFSET",0,"debt-offset:"+settlement.Id,"Doanh thu mới cấn trừ công nợ trước khi tăng số dư khả dụng.",order.Id,sourceId: settlement.Id,offset: debtOffset);
             // Recover legacy paid-refund debt once, before exposing any new spending power.

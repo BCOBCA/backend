@@ -126,6 +126,6 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
         var recent = await RecordsSource("TRANSACTIONS",at).Where(r => r.CreatedAt >= from && r.CreatedAt < end).OrderByDescending(r => r.CreatedAt).ThenBy(r => r.Id).Take(6).ToArrayAsync(ct);
         await tx.CommitAsync(ct);
         return new(q.From.ToString("yyyy-MM-dd"),q.To.ToString("yyyy-MM-dd"),at,period,balances,daily,recent,
-            ["COD đã thu là tiền vận chuyển giữ hộ; chỉ biên nhận đối soát khớp mới đủ điều kiện quyết toán.","Số phát sinh tính trong kỳ; số dư tính đến cuối kỳ đã chọn. Tiền tranh chấp gồm khoản chưa quyết toán và khoản tạm giữ từ doanh thu đã vào số dư.","Cổng thanh toán online và xác minh chuyển khoản tự động chưa được cấu hình trong dự án; biên nhận, đối soát và chi tiền hiện cần chứng từ do admin xác nhận."]);
+            ["Shop được cộng số dư sau 7 ngày từ giao thành công khi khách đã thanh toán và không còn tranh chấp; không chờ GHN chuyển COD. Công nợ COD đối soát riêng theo đợt.","Số phát sinh tính trong kỳ; số dư tính đến cuối kỳ đã chọn. Tiền tranh chấp gồm khoản chưa quyết toán và khoản tạm giữ từ doanh thu đã vào số dư.","Cổng thanh toán online và xác minh chuyển khoản tự động chưa được cấu hình trong dự án; biên nhận, đối soát và chi tiền hiện cần chứng từ do admin xác nhận."]);
     }
 }

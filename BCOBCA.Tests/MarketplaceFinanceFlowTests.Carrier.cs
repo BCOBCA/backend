@@ -52,13 +52,14 @@ public sealed partial class MarketplaceFinanceFlowTests
             order = await db.Orders.AsNoTracking().SingleAsync();Assert.Equal("COMPLETED",order.Status);Assert.Equal(first,order.CompletedAt);Assert.Equal(first,order.DeliveredAt);Assert.Equal(first.AddDays(7),order.ProtectionExpiresAt);
             var window=await f.Wallet.BuyerReturnWindowAsync(f.Buyer.Id,order.Id,default);Assert.Equal(initiallyCollected,window.CanRequestReturn);
             Assert.Equal(initiallyCollected?"PAID":"UNPAID",order.PaymentStatus);
+            Assert.False(await f.Ledger.SettleOneAsync(default));db.ChangeTracker.Clear();
             Assert.False(await f.Ledger.CompleteLegacyDeliveryOneAsync(default));db.ChangeTracker.Clear();
             collected = true;await service.CallbackAsync(input with {Type = "cod",Time = first.AddMinutes(10)},default);db.ChangeTracker.Clear();
             await service.CallbackAsync(input with {Type = "cod",Time = first.AddMinutes(10)},default);
             await service.CallbackAsync(input with {Status = "picked",Time = first.AddMinutes(-10)},default);db.ChangeTracker.Clear();
             order = await db.Orders.AsNoTracking().SingleAsync();Assert.Equal("COMPLETED",order.Status);Assert.Equal(first,order.CompletedAt);Assert.Equal("PAID",order.PaymentStatus);Assert.Equal(first.AddDays(7),order.ProtectionExpiresAt);
             Assert.Equal(1,await db.PaymentTransactions.CountAsync(t => t.EventId == "cod:"+order.Id));Assert.Equal(1,await db.SellerSettlements.CountAsync());
-            Assert.False(await f.Ledger.SettleOneAsync(default));Assert.Equal(0,(await f.Wallet.WalletAsync(f.Owner.Id,f.Shop.Id,new(),default)).Summary.AvailableBalance);
+            Assert.Equal(!initiallyCollected,await f.Ledger.SettleOneAsync(default));Assert.Equal(initiallyCollected?0:95000,(await f.Wallet.WalletAsync(f.Owner.Id,f.Shop.Id,new(),default)).Summary.AvailableBalance);
             if(initiallyCollected)
             {
                 var request=await f.Cases.RequestAsync(f.Buyer.Id,order.Id,"completed-return",new("Yêu cầu hoàn trong bảy ngày sau khi đơn hoàn thành","REFUND_ONLY",[new(data.Item.Id,1)],[]),default);

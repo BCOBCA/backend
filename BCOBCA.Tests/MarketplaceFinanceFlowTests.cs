@@ -17,13 +17,13 @@ public sealed partial class MarketplaceFinanceFlowTests
     [Theory]
     [InlineData("COD",3,false)]
     [InlineData("COD",8,true)]
+    [InlineData("ONLINE",3,false)]
     [InlineData("ONLINE",8,true)]
-    public async Task ActualReceiptAndProtectionAreIndependentCreditGates(string method,int days,bool mature)
+    public async Task ProtectionControlsCreditIndependentlyOfPlatformReceipt(string method,int days,bool mature)
     {
         await SellerVerificationTests.WithDatabase(async options=>{
             await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();var data=await f.Add("PROTECTION-RECEIPT-GATES",days,method);
-            if(method=="COD")await f.Match(data.Shipment,100000,"COD-GATE-RECEIPT",100000);
-            else await f.Ledger.RecordReceiptAsync(f.Admin.Id,new(data.Payment.Id,100000,"ONLINE-GATE-RECEIPT",DateTimeOffset.UtcNow,"Đã xác minh thanh toán online thực nhận"),default);
+            Assert.Empty(await db.Set<PlatformReceipt>().ToArrayAsync());
             db.ChangeTracker.Clear();Assert.True(await f.Ledger.CompleteLegacyDeliveryOneAsync(default));db.ChangeTracker.Clear();Assert.Equal(mature,await f.Ledger.SettleOneAsync(default));db.ChangeTracker.Clear();
             Assert.False(await f.Ledger.SettleOneAsync(default));var wallet=await f.Wallet.WalletAsync(f.Owner.Id,f.Shop.Id,new(),default);Assert.Equal(mature?95000:0,wallet.Summary.AvailableBalance);Assert.Equal(0,wallet.Summary.DebtBalance);
             Assert.Equal(mature?1:0,await db.Set<ShopLedgerEntry>().CountAsync(l=>l.Type=="SETTLEMENT_CREDIT"));Assert.Equal("COMPLETED",(await db.Orders.AsNoTracking().SingleAsync()).Status);
@@ -71,18 +71,18 @@ public sealed partial class MarketplaceFinanceFlowTests
             => Ledger.ReconcileAsync(Admin.Id,new(reference,reference+"-bank",DateTimeOffset.UtcNow,cash,[new(shipment.Id,amount)],charges ?? [],"Đối chiếu chứng từ chuyển tiền thực tế"),default);
     }
     [Fact]
-    public async Task CodRequiresCompleteRemittanceThenCreditsOnceAndWithdrawalReservesRealBalance()
+    public async Task CodCreditsOnceBeforeRemittanceAndWithdrawalReservesAvailableBalance()
     {
         await SellerVerificationTests.WithDatabase(async options => {
             await using var db = new ApplicationDbContext(options);var f = new Fixture(db);await f.Initialize();var order = await f.Add("COD-ROUNDTRIP");
-            Assert.False(await f.Ledger.SettleOneAsync(default));
+            Assert.True(await f.Ledger.SettleOneAsync(default));
             var waiting = await f.Wallet.WalletAsync(f.Owner.Id,f.Shop.Id,new(),default);
-            Assert.Equal(0,waiting.Summary.AvailableBalance);Assert.Equal(95000,waiting.Summary.WaitingFundsBalance);
+            Assert.Equal(95000,waiting.Summary.AvailableBalance);Assert.Equal(0,waiting.Summary.WaitingFundsBalance);
             var charge = await f.Ledger.RecordChargeAsync(f.Admin.Id,new(order.Shipment.Id,"OUTBOUND","PLATFORM",30000,30000,"GHN-FEE-1","Phí giao hàng do sàn tài trợ"),default);
             await f.Match(order.Shipment,50000,"GHN-PART-1",50000);
             Assert.False(await f.Ledger.SettleOneAsync(default));
             await f.Match(order.Shipment,50000,"GHN-PART-2",50000);
-            Assert.True(await f.Ledger.SettleOneAsync(default));Assert.False(await f.Ledger.SettleOneAsync(default));
+            Assert.False(await f.Ledger.SettleOneAsync(default));
             Assert.Equal(1,await db.Set<ShopLedgerEntry>().CountAsync(l => l.Type == "SETTLEMENT_CREDIT"));
             var wallet = await f.Wallet.WalletAsync(f.Owner.Id,f.Shop.Id,new(),default);Assert.Equal(95000,wallet.Summary.AvailableBalance);
             Assert.Equal("COMPLETED",await db.Orders.Where(o => o.Id == order.Order.Id).Select(o => o.Status).SingleAsync());

@@ -1,5 +1,7 @@
 # Chuẩn hóa Marketplace — bàn giao kỹ thuật
 
+> Quy tắc quyết toán mới nhất: cộng số dư shop sau 168 giờ từ giao thành công, khách đã thanh toán và không còn tranh chấp; không chờ GHN chuyển COD. Xem [quyết toán độc lập với tiền GHN chuyển về](settlement-independent-of-remittance.md). Các điều kiện chờ thực nhận trong nội dung cũ bên dưới đã được thay thế.
+
 > Luồng mới nhất: GHN chuyển COD theo tài khoản hợp đồng; admin ghi nhận trực tiếp ngày, số tiền thực nhận và phân bổ, không tạo QR. Trả phí GHN riêng theo kỳ và bắt buộc ảnh chứng từ. Xem [bàn giao nhận COD và trả phí](carrier-receipts-and-fee-payments.md); nội dung QR dưới đây chỉ mô tả lịch sử.
 
 > Cập nhật 30/11/2026: COD mới chuyển đủ về sàn; phí GHN thanh toán riêng, không cấn trừ. Admin tạo giao dịch nhận COD/QR, đính kèm chứng từ rồi xác nhận tiền vào ngân hàng; mọi thao tác có lịch sử người thực hiện. Các mô tả cấn trừ bên dưới là luồng cũ. Xem [bàn giao COD admin hiện tại](ghn-cod-admin.md).
