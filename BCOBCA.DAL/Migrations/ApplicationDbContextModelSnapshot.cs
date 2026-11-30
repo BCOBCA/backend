@@ -1255,6 +1255,77 @@ namespace BCOBCA.DAL.Migrations
                         });
                 });
 
+            modelBuilder.Entity("BCOBCA.DAL.Entities.CarrierFeePayment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ActorAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AllocationsJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("BankReference")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<byte[]>("Content")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly>("From")
+                        .HasColumnType("date");
+
+                    b.Property<DateTimeOffset>("PaidAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly>("To")
+                        .HasColumnType("date");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorAccountId");
+
+                    b.HasIndex("BankReference")
+                        .IsUnique();
+
+                    b.HasIndex("PaidAt");
+
+                    b.ToTable("CarrierFeePayments", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CarrierFeePayment_Amount", "\"Amount\" > 0 AND \"From\" <= \"To\"");
+
+                            t.HasCheckConstraint("CK_CarrierFeePayment_Proof", "octet_length(\"Content\") BETWEEN 12 AND 5242880");
+                        });
+                });
+
             modelBuilder.Entity("BCOBCA.DAL.Entities.CarrierReconciliation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4700,6 +4771,15 @@ namespace BCOBCA.DAL.Migrations
                     b.HasOne("BCOBCA.DAL.Entities.Shipment", null)
                         .WithMany()
                         .HasForeignKey("ShipmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.CarrierFeePayment", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("ActorAccountId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

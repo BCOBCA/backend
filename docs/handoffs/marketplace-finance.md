@@ -1,5 +1,7 @@
 # Chuẩn hóa Marketplace — bàn giao kỹ thuật
 
+> Luồng mới nhất: GHN chuyển COD theo tài khoản hợp đồng; admin ghi nhận trực tiếp ngày, số tiền thực nhận và phân bổ, không tạo QR. Trả phí GHN riêng theo kỳ và bắt buộc ảnh chứng từ. Xem [bàn giao nhận COD và trả phí](carrier-receipts-and-fee-payments.md); nội dung QR dưới đây chỉ mô tả lịch sử.
+
 > Cập nhật 30/11/2026: COD mới chuyển đủ về sàn; phí GHN thanh toán riêng, không cấn trừ. Admin tạo giao dịch nhận COD/QR, đính kèm chứng từ rồi xác nhận tiền vào ngân hàng; mọi thao tác có lịch sử người thực hiện. Các mô tả cấn trừ bên dưới là luồng cũ. Xem [bàn giao COD admin hiện tại](ghn-cod-admin.md).
 
 Ngày: 28/11/2026. Phạm vi: backend, admin, seller, frontend. Yêu cầu gốc: tài liệu người dùng cung cấp, bỏ bước người mua xác nhận nhận hàng. Quyết định đã chốt: bảo vệ 168 giờ; shop phản hồi mặc định 24 giờ, cấu hình được; voucher sàn do sàn chịu và bù cho shop.

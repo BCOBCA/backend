@@ -38,6 +38,9 @@ public sealed partial class MarketplaceLedgerService
         if(t.Status!="PENDING" || t.Revision!=revision)throw new BusinessException("Giao dịch đã được xử lý hoặc thay đổi. Vui lòng tải lại.",409);
     }
     public async Task<Guid> CreateCodAsync(Guid actor,CarrierCodCreate input,CancellationToken ct)
+        => await CreateCodAsync(actor,input,false,ct);
+
+    private async Task<Guid> CreateCodAsync(Guid actor,CarrierCodCreate input,bool directReceipt,CancellationToken ct)
     {
         Reason(input.Note);MarketplaceMoneyRules.Money(input.Amount);
         var today=CommerceRules.VietnamDate(DateTimeOffset.UtcNow);
@@ -46,11 +49,12 @@ public sealed partial class MarketplaceLedgerService
             || input.Allocations.Any(a=>a==null) || input.Allocations.Select(a=>a.ShipmentId).Distinct().Count()!=input.Allocations.Length
             || input.Allocations.Sum(a=>a.CodAmount)!=input.Amount)throw new BusinessException("Kiểm tra kỳ đối soát, số tiền nguyên đồng và phân bổ COD.");
         var hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(input))));
-        await using var tx=await store.BeginTransactionAsync(ct);await RequireAdminAsync(actor,ct);
+        await using var tx=store.HasTransaction?null:await store.BeginTransactionAsync(ct);await RequireAdminAsync(actor,ct);
         var previous=await store.Set<CarrierCodTransfer>().SingleOrDefaultAsync(t=>t.Id==input.Id,ct);
         if(previous!=null){if(previous.RequestHash!=hash)throw new BusinessException("Mã yêu cầu đã dùng cho nội dung khác.",409);return previous.Id;}
-        var bank=await CarrierBankAsync(actor,ct);CarrierCodRules.Bank(bank.BankBin,bank.BankName,bank.AccountNumber,bank.AccountHolder);
-        if(bank.Revision!=input.BankRevision)throw new BusinessException("Tài khoản nhận đã thay đổi. Vui lòng tải lại.",409);
+        var bank=directReceipt?new CarrierBankDto("","","","",Guid.Empty):await CarrierBankAsync(actor,ct);
+        if(!directReceipt){CarrierCodRules.Bank(bank.BankBin,bank.BankName,bank.AccountNumber,bank.AccountHolder);
+            if(bank.Revision!=input.BankRevision)throw new BusinessException("Tài khoản nhận đã thay đổi. Vui lòng tải lại.",409);}
         var orderIds=new HashSet<Guid>();
         foreach(var line in input.Allocations.OrderBy(a=>a.ShipmentId))
         {
@@ -58,7 +62,7 @@ public sealed partial class MarketplaceLedgerService
             var shipment=await store.Set<Shipment>().SingleOrDefaultAsync(s=>s.Id==line.ShipmentId && s.Carrier=="GHN",ct)??throw new BusinessException("Không tìm thấy vận đơn GHN.",404);
             var payment=await store.Set<Payment>().SingleAsync(p=>p.OrderId==shipment.OrderId,ct);
             var at=shipment.DeliveredAt??payment.PaidAt;
-            if(at==null || CommerceRules.VietnamDate(at.Value)<input.From || CommerceRules.VietnamDate(at.Value)>input.To || payment.PaymentMethod!="COD"
+            if(at==null || (!directReceipt&&CommerceRules.VietnamDate(at.Value)<input.From) || CommerceRules.VietnamDate(at.Value)>input.To || payment.PaymentMethod!="COD"
                 || line.CodAmount<=0 || !orderIds.Add(shipment.OrderId))throw new BusinessException("Vận đơn không thuộc kỳ/không thu COD hoặc trùng đơn. Đơn cũ nhiều kiện cần rà soát riêng.",409);
             // Coordinate both requests and receipt writers; pending reservations never post cash.
             await store.Set<Shipment>().Where(s=>s.Id==shipment.Id).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.CreationAttempts,x=>x.CreationAttempts),ct);
@@ -71,10 +75,10 @@ public sealed partial class MarketplaceLedgerService
         var code="COD"+input.Id.ToString("N")[..20].ToUpperInvariant();
         var transfer=new CarrierCodTransfer{Id=input.Id,RequestHash=hash,Code=code,From=input.From,To=input.To,Amount=input.Amount,
             BankBin=bank.BankBin,BankName=bank.BankName,AccountNumber=bank.AccountNumber,AccountHolder=bank.AccountHolder,
-            QrPayload=CarrierCodRules.Payload(bank.BankBin,bank.AccountNumber,input.Amount,code),Note=input.Note.Trim(),CreatedBy=actor};
+            QrPayload=directReceipt?"":CarrierCodRules.Payload(bank.BankBin,bank.AccountNumber,input.Amount,code),Note=input.Note.Trim(),CreatedBy=actor};
         store.Set<CarrierCodTransfer>().Add(transfer);
         store.Set<CarrierCodLine>().AddRange(input.Allocations.Select(a=>new CarrierCodLine{TransferId=transfer.Id,ShipmentId=a.ShipmentId,Amount=a.CodAmount}));
-        CodEvent(actor,transfer.Id,"CREATED",input.Note.Trim());await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);return transfer.Id;
+        CodEvent(actor,transfer.Id,directReceipt?"RECEIPT_RECORDED":"CREATED",input.Note.Trim());await store.SaveChangesAsync(ct);if(tx!=null)await tx.CommitAsync(ct);return transfer.Id;
     }
     public async Task<CarrierCodDetail> CodAsync(Guid actor,Guid id,CancellationToken ct)
     {
@@ -124,12 +128,13 @@ public sealed partial class MarketplaceLedgerService
     {
         Reference(input.BankReference);Reason(input.Reason);Occurred(input.ReceivedAt);MarketplaceMoneyRules.Money(input.Amount);
         var receivedAt=input.ReceivedAt.ToUniversalTime().AddTicks(-(input.ReceivedAt.Ticks%10));
-        await using var tx=await store.BeginTransactionAsync(ct);await RequireAdminAsync(actor,ct);var t=await CodTransferAsync(id,ct);
+        await using var tx=store.HasTransaction?null:await store.BeginTransactionAsync(ct);await RequireAdminAsync(actor,ct);var t=await CodTransferAsync(id,ct);
         if(t.Status=="CONFIRMED")
         {if(!input.BankCreditVerified || t.BankReference!=input.BankReference.Trim() || t.Amount!=input.Amount || t.ReceivedAt!=receivedAt)throw new BusinessException("Xác nhận lặp không khớp giao dịch đã ghi nhận.",409);return;}
         PendingCod(t,input.ExpectedRevision);
-        if(!input.BankCreditVerified || input.Amount!=t.Amount || input.ReceivedAt<t.CreatedAt.AddMinutes(-5)
-            || !await store.Set<CarrierCodEvidence>().AnyAsync(e=>e.TransferId==id,ct))throw new BusinessException("Cần ảnh chứng từ, kiểm tra tiền vào ngân hàng và xác nhận đúng số tiền yêu cầu.",409);
+        if(!input.BankCreditVerified || input.Amount!=t.Amount || input.ReceivedAt.Year<2000
+            || (t.QrPayload!="" && (input.ReceivedAt<t.CreatedAt.AddMinutes(-5) || !await store.Set<CarrierCodEvidence>().AnyAsync(e=>e.TransferId==id,ct))))
+            throw new BusinessException("Cần kiểm tra tiền vào ngân hàng và xác nhận đúng số tiền; yêu cầu QR cũ phải có chứng từ.",409);
         var reference=input.BankReference.Trim();
         if(await store.Set<CarrierReconciliation>().AnyAsync(b=>b.BankReference==reference&&b.Status=="CONFIRMED",ct)
             || await store.Set<PlatformReceipt>().AnyAsync(r=>r.Reference==reference,ct))throw new BusinessException("Mã giao dịch ngân hàng đã được ghi nhận.",409);
@@ -142,12 +147,14 @@ public sealed partial class MarketplaceLedgerService
             var shipment=await store.Set<Shipment>().SingleAsync(s=>s.Id==line.ShipmentId,ct);
             await store.Set<Shipment>().Where(s=>s.Id==shipment.Id).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.CreationAttempts,x=>x.CreationAttempts),ct);
             var payment=await store.Set<Payment>().SingleAsync(p=>p.OrderId==shipment.OrderId,ct);
+            if((shipment.DeliveredAt??payment.PaidAt) is not DateTimeOffset collectedAt || receivedAt<collectedAt)
+                throw new BusinessException("Ngày nhận COD không được trước ngày GHN thu tiền vận đơn.",409);
             var received=await store.Set<PlatformReceipt>().Where(r=>r.PaymentId==payment.Id).SumAsync(r=>r.Amount,ct);
             var collected=await store.Set<Shipment>().Where(s=>s.OrderId==shipment.OrderId&&s.Carrier=="GHN").SumAsync(s=>s.CollectedCodAmount,ct);
             if(line.Amount>Math.Min(payment.Amount,collected)-received)throw new BusinessException("COD còn phải thu đã thay đổi. Cần đối chiếu lại.",409);
             store.Set<PlatformReceipt>().Add(new(){PaymentId=payment.Id,ReconciliationId=batch.Id,Source="COD",Reference=batch.Id+":"+payment.Id,Amount=line.Amount,CashAmount=line.Amount,ReceivedAt=batch.OccurredAt,ActorAccountId=actor});
         }
         t.Status="CONFIRMED";t.BankReference=reference;t.ReceivedAt=batch.OccurredAt;t.Revision=Guid.NewGuid();
-        CodEvent(actor,id,"CONFIRMED",input.Reason.Trim());await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+        CodEvent(actor,id,"CONFIRMED",input.Reason.Trim());await store.SaveChangesAsync(ct);if(tx!=null)await tx.CommitAsync(ct);
     }
 }

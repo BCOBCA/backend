@@ -11,6 +11,18 @@ namespace BCOBCA.API.Controllers;
 public sealed class CarrierCodController(MarketplaceLedgerService ledger,AdminFinanceService reports) : ControllerBase
 {
     private Guid Actor=>Guid.Parse(User.FindFirst("sub")!.Value);
+    [HttpPost("cod-receipts")]
+    public async Task<IActionResult> Receipt(CarrierCodReceiptInput input,CancellationToken ct)=>StatusCode(201,ApiResponse<ResourceIdDto>.Ok(new(await ledger.RecordCodReceiptAsync(Actor,input,ct))));
+    [HttpPost("carrier-fee-payments"),RequestSizeLimit(8*1024*1024)]
+    public async Task<IActionResult> PayFees(CarrierFeePaymentInput input,CancellationToken ct)=>StatusCode(201,ApiResponse<ResourceIdDto>.Ok(new(await ledger.RecordFeePaymentAsync(Actor,input,ct))));
+    [HttpGet("carrier-fee-payments/{id:guid}")]
+    public async Task<IActionResult> FeePayment(Guid id,CancellationToken ct)=>Ok(ApiResponse<CarrierFeePaymentDetail>.Ok(await ledger.FeePaymentAsync(Actor,id,ct)));
+    [HttpGet("carrier-fee-payments/{id:guid}/evidence")]
+    public async Task<IActionResult> FeeEvidence(Guid id,CancellationToken ct)
+    {
+        var proof=await ledger.FeePaymentEvidenceAsync(Actor,id,ct);Response.Headers["X-Content-Type-Options"]="nosniff";
+        return Ok(ApiResponse<object>.Ok(new{proof.FileName,proof.ContentType,content=Convert.ToBase64String(proof.Content)}));
+    }
     [HttpGet("carrier-bank-account")]
     public async Task<IActionResult> Bank(CancellationToken ct)=>Ok(ApiResponse<CarrierBankDto>.Ok(await ledger.CarrierBankAsync(Actor,ct)));
     [HttpPut("carrier-bank-account")]

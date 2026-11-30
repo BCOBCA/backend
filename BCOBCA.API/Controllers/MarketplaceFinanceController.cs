@@ -48,7 +48,7 @@ public sealed class MarketplaceFinanceController(AdminFinanceService reports,Mar
     [HttpPut("carrier-claims/{id:guid}/status")]
     public async Task<IActionResult> ClaimDecision(Guid id,CarrierClaimDecision input,CancellationToken ct) { await ledger.DecideClaimAsync(Actor,id,input,ct);return Ok(ApiResponse<object>.Ok(new { })); }
     [HttpPost("shipping-charges/{id:guid}/payment")]
-    public async Task<IActionResult> ChargePayment(Guid id,ChargePaymentInput input,CancellationToken ct) { await ledger.PayChargeAsync(Actor,id,input,ct);return Ok(ApiResponse<object>.Ok(new { })); }
+    public IActionResult ChargePayment(Guid id,ChargePaymentInput input,CancellationToken ct) => throw new BusinessException("Ghi nhận thanh toán phí GHN theo kỳ kèm ảnh chứng từ tại mục Thanh toán phí GHN.",409);
     [HttpPut("withdrawals/{id:guid}/status")]
     public async Task<IActionResult> Withdrawal(Guid id,ShopWithdrawalDecision input,CancellationToken ct) { await ledger.DecideWithdrawalAsync(Actor,id,input,ct);return Ok(ApiResponse<object>.Ok(new { })); }
     [HttpGet("withdrawals/{id:guid}/bank-details")]

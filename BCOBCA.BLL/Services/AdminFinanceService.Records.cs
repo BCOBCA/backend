@@ -13,8 +13,10 @@ public sealed partial class AdminFinanceService
         var names = store.Set<Store>().IgnoreQueryFilters();
         switch (section)
         {
+            case "FEE_PAYMENTS":
+                return store.Set<CarrierFeePayment>().Select(p=>new FinanceRecordDto{Id=p.Id,Type="CARRIER_FEE_PAYMENT",Code=p.BankReference,StoreName="GHN",Amount=p.Amount,Status="PAID",Reference=p.BankReference,Reason=p.Reason,CreatedAt=p.PaidAt});
             case "COD_TRANSFERS":
-                return store.Set<CarrierCodTransfer>().Select(t=>new FinanceRecordDto{Id=t.Id,Type="COD_TRANSFER",Code=t.Code,StoreName="GHN",Amount=t.Amount,FeeAmount=0,SecondaryAmount=0,Status=t.Status,Reference=t.BankReference,Reason=t.Note,CreatedAt=t.CreatedAt});
+                return store.Set<CarrierCodTransfer>().Select(t=>new FinanceRecordDto{Id=t.Id,Type=t.QrPayload==""?"COD_RECEIPT":"COD_TRANSFER",Code=t.Code,StoreName="GHN",Amount=t.Amount,FeeAmount=0,SecondaryAmount=0,Status=t.Status,Reference=t.BankReference,Reason=t.Note,CreatedAt=t.ReceivedAt??t.CreatedAt});
             case "COD_SHIPMENTS":
                 return from s in store.Set<Shipment>() join p in store.Set<Payment>() on s.OrderId equals p.OrderId
                     where s.Carrier=="GHN" && p.PaymentMethod=="COD" && s.CollectedCodAmount>0
@@ -33,8 +35,10 @@ public sealed partial class AdminFinanceService
                        select new FinanceRecordDto { Id = s.Id, Type = "SETTLEMENT", Code = o.OrderCode, OrderId = o.Id, StoreId = s.StoreId, StoreName = names.Where(n => n.Id == s.StoreId).Select(n => n.Name).FirstOrDefault() ?? "Cửa hàng cũ", Amount = s.NetAmount-s.RefundedNet, FeeAmount = s.FeeAmount-s.RefundedFee, SecondaryAmount = s.GrossAmount-s.RefundedGross, Status = s.Status == "PAID" ? "PAID" : s.Status == "CANCELLED" ? "CANCELLED" : o.FinanceReviewRequired ? "FINANCE_REVIEW" : disputed.Contains(o.Id) ? "RETURN_HOLD" : s.SettledAt != null ? "SETTLED" : !received.Contains(o.Id) ? "WAITING_FUNDS" : "PROTECTION", Reference = s.TransactionReference, Reason = "Doanh thu tự quyết toán sau bảo vệ và xác nhận tiền thực nhận.", CreatedAt = s.CreatedAt };
             case "CARRIER":
                 return store.Set<CarrierReconciliation>().Select(b => new FinanceRecordDto { Id = b.Id, Type = "CARRIER_BATCH", Code = b.Reference, OrderId = null, StoreId = null, StoreName = b.Carrier, Amount = b.CashReceived, FeeAmount = b.FeeOffset, SecondaryAmount = b.Difference, Status = b.Status, Reference = b.BankReference, Reason = b.Note, CreatedAt = b.OccurredAt });
-            case "CHARGES":
-                return from c in store.Set<ShippingCharge>() join shipment in store.Set<Shipment>() on c.ShipmentId equals shipment.Id join o in store.Set<Order>() on shipment.OrderId equals o.Id
+            case "CHARGES": case "CARRIER_FEES":
+                var charges=store.Set<ShippingCharge>().AsQueryable();
+                if(section=="CARRIER_FEES")charges=charges.Where(c=>c.ActualAmount!=null&&c.ActualConfirmedAt<=at&&c.Payer!="CARRIER"&&c.Payer!="UNASSIGNED"&&c.ActualAmount>c.OffsetAmount+c.CashPaidAmount&&store.Set<Shipment>().Any(s=>s.Id==c.ShipmentId&&s.Carrier=="GHN"));
+                return from c in charges join shipment in store.Set<Shipment>() on c.ShipmentId equals shipment.Id join o in store.Set<Order>() on shipment.OrderId equals o.Id
                        select new FinanceRecordDto { Id = c.Id, Type = c.Kind, Code = shipment.TrackingCode, OrderId = o.Id, StoreId = c.StoreId, StoreName = names.Where(n => n.Id == c.StoreId).Select(n => n.Name).FirstOrDefault() ?? "", Amount = c.ActualAmount ?? c.EstimatedAmount, FeeAmount = c.OffsetAmount+c.CashPaidAmount, SecondaryAmount = c.EstimatedAmount, Status = c.Payer == "CARRIER" ? "CARRIER_ABSORBED" : c.ActualAmount == null ? "ESTIMATED" : c.OffsetAmount+c.CashPaidAmount == c.ActualAmount ? "PAID" : "PAYABLE", Reference = c.Reference, Reason = c.Payer+": "+c.Reason, CreatedAt = c.CreatedAt };
             case "WITHDRAWALS":
                 return store.Set<ShopWithdrawal>().Select(w => new FinanceRecordDto { Id = w.Id, Type = "SHOP_WITHDRAWAL", Code = w.BankName+" "+w.MaskedAccountNumber, OrderId = null, StoreId = w.StoreId, StoreName = names.Where(n => n.Id == w.StoreId).Select(n => n.Name).FirstOrDefault() ?? "", Amount = w.Amount, FeeAmount = 0, SecondaryAmount = 0, Status = w.Status, Reference = w.TransferReference, Reason = w.Reason, CreatedAt = w.CreatedAt });
@@ -76,7 +80,9 @@ public sealed partial class AdminFinanceService
     private IQueryable<FinanceRecordDto> Filter(string section,FinancePeriod q)
     {
         var (from,end,at) = Range(q);var source = RecordsSource(section,at);
-        if (section is not ("STORES" or "DEBTS")) source = source.Where(r => r.CreatedAt >= from && r.CreatedAt < end);
+        if(section=="COD_SHIPMENTS")source=source.Where(r=>r.SecondaryAmount>0);
+        if (section is "COD_SHIPMENTS" or "CARRIER_FEES") source=source.Where(r=>r.CreatedAt<end);
+        else if (section is not ("STORES" or "DEBTS")) source = source.Where(r => r.CreatedAt >= from && r.CreatedAt < end);
         if (!string.IsNullOrWhiteSpace(q.Search)) { var search = q.Search.Trim();source = source.Where(r => r.Code.Contains(search) || r.StoreName.Contains(search) || r.Reference.Contains(search)); }
         if (q.StoreId != null) source = source.Where(r => r.StoreId == q.StoreId);
         if (q.Status is not (null or "" or "ALL")) source = source.Where(r => r.Status == q.Status);
