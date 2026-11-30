@@ -7,11 +7,11 @@ using Microsoft.AspNetCore.Mvc;
 namespace BCOBCA.API.Controllers;
 
 [ApiController, Authorize, Route("api")]
-public sealed class RefundSettlementController(IRefundSettlementService refunds, IAuthService auth) : ControllerBase
+public sealed class RefundSettlementController(IRefundSettlementService refunds, IAuthService auth,BCOBCA.BLL.Services.AfterSalesService cases) : ControllerBase
 {
     private Guid AccountId => Guid.Parse(User.FindFirst("sub")!.Value);
     [HttpPost("orders/{id:guid}/refunds")]
-    public async Task<IActionResult> RequestRefund(Guid id, RefundRequest input, CancellationToken ct) => StatusCode(201, ApiResponse<ResourceIdDto>.Ok(new(await refunds.RequestRefundAsync(await auth.GetUserIdAsync(AccountId, ct), id, Request.Headers["Idempotency-Key"].ToString(), input, ct))));
+    public async Task<IActionResult> RequestRefund(Guid id, RefundRequest input, CancellationToken ct) => StatusCode(201, ApiResponse<ResourceIdDto>.Ok(new(await cases.RequestAsync(await auth.GetUserIdAsync(AccountId, ct), id, Request.Headers["Idempotency-Key"].ToString(), new(input.Reason,input.Mode ?? "RETURN_REFUND",input.Items ?? [],input.Evidence ?? []), ct))));
     [HttpGet("refunds")]
     public async Task<IActionResult> Refunds([FromQuery] CatalogQuery query, CancellationToken ct) => Ok(ApiResponse<PageResult<RefundDto>>.Ok(await refunds.RefundsAsync(await auth.GetUserIdAsync(AccountId, ct), query, ct)));
     [Authorize(Roles = "Admin,SuperAdmin"), HttpGet("admin/refunds")]

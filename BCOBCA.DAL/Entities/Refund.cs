@@ -14,4 +14,16 @@ public sealed class Refund
     public string ProviderRefundCode { get; set; } = "";
     public DateTimeOffset? CompletedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+    public string Mode { get; set; } = "LEGACY_FULL";
+    public string ReturnStage { get; set; } = "LEGACY";
+    public string EvidenceJson { get; set; } = "[]";
+    public string ShopResponse { get; set; } = "";
+    public DateTimeOffset? ShopResponseDueAt { get; set; }
+    public string ReturnCarrier { get; set; } = "";
+    public string ReturnTrackingCode { get; set; } = "";
+    public DateTimeOffset? ReturnReceivedAt { get; set; }
+    public decimal FeeReversal { get; set; }
+    public decimal SellerNetReversal { get; set; }
+    public long ReversedPoints { get; set; }
+    public DateTimeOffset? ClosedAt { get; set; }
 }

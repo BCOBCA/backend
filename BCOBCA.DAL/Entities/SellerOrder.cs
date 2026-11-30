@@ -2,6 +2,7 @@ namespace BCOBCA.DAL.Entities;
 
 public sealed class SellerOrder
 {
+    public decimal PlatformVoucherSubsidy { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid OrderId { get; set; }
     public Guid BrandId { get; set; }

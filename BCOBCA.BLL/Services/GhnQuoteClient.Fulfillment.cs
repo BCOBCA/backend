@@ -5,7 +5,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace BCOBCA.BLL.Services;
 
-public sealed record GhnOrderState(string OrderCode, int ShopId, string Status, bool CodCollected, decimal CodAmount);
+public sealed record GhnOrderState(string OrderCode, int ShopId, string Status, bool CodCollected, decimal CodAmount,DateTimeOffset? UpdatedAt = null);
 public sealed partial class GhnQuoteClient
 {
     private const string StagingOrders = "https://dev-online-gateway.ghn.vn/shiip/public-api/v2/shipping-order/";
@@ -59,7 +59,7 @@ public sealed partial class GhnQuoteClient
         {
             var result = new GhnOrderState(data.GetProperty("order_code").GetString()!, data.GetProperty("shop_id").GetInt32(),
                 data.GetProperty("status").GetString()!, data.TryGetProperty("is_cod_collected", out var collected) && collected.ValueKind == JsonValueKind.True,
-                data.GetProperty("cod_amount").GetDecimal());
+                data.GetProperty("cod_amount").GetDecimal(),data.TryGetProperty("updated_date",out var updated)&&updated.ValueKind==JsonValueKind.String&&updated.TryGetDateTimeOffset(out var timestamp)?timestamp.ToUniversalTime():null);
             if (result.OrderCode != code || result.ShopId != shopId) throw new BusinessException("Vận đơn GHN không khớp cửa hàng", 409);
             return result;
         }

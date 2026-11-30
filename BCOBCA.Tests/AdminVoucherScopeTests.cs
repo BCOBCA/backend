@@ -16,6 +16,8 @@ public sealed class AdminVoucherScopeTests
         await SellerVerificationTests.WithDatabase(async options =>
         {
             await using var db = new ApplicationDbContext(options);
+            // Isolate scope statistics from the seeded membership voucher catalog.
+            db.RemoveRange(db.Set<VoucherTarget>());db.RemoveRange(db.Set<Voucher>());await db.SaveChangesAsync();
             var admin = new Account { Email = "voucher-scope-admin@example.test", Role = "Admin", Status = 1 };
             var owner = new Account { Email = "voucher-scope-owner@example.test", Status = 1 };
             var shop = new Store { OwnerAccountId = owner.Id, Name = "Scope Shop", Slug = "voucher-scope", StoreType = 1, Status = 1 };

@@ -16,10 +16,16 @@ public sealed class GhnFulfillmentService(ICommerceStore store, GhnQuoteClient c
         var shipment = await store.Set<Shipment>().Where(s => s.Carrier == "GHN" && s.Status == "PENDING" && s.RequestJson != null
             && (s.NextAttemptAt == null || s.NextAttemptAt <= now)
             && store.Set<Order>().Any(o => o.Id == s.OrderId && (o.Status == "CONFIRMED" || o.Status == "READY")))
+            .Where(s => store.Set<Payment>().Any(p => p.OrderId == s.OrderId && (p.PaymentMethod == "COD" || p.Status == "PAID")))
             .OrderBy(s => s.NextAttemptAt).ThenBy(s => s.Id).FirstOrDefaultAsync(ct);
         if (shipment is null) return false;
         try
         {
+            var payment = await store.Set<Payment>().SingleAsync(p => p.OrderId == shipment.OrderId,ct);
+            var body = System.Text.Json.Nodes.JsonNode.Parse(shipment.RequestJson!)!.AsObject();
+            body["cod_amount"] = payment.PaymentMethod == "COD" ? payment.Amount : 0m;
+            body["payment_type_id"] = 1;
+            shipment.RequestJson = body.ToJsonString();
             shipment.TrackingCode = await client.CreateShipmentAsync(shipment.GhnShopId!.Value, shipment.RequestJson!, ct);
             shipment.Status = "ready_to_pick";
             var order = await store.Set<Order>().SingleAsync(o => o.Id == shipment.OrderId, ct);
@@ -49,29 +55,48 @@ public sealed class GhnFulfillmentService(ICommerceStore store, GhnQuoteClient c
         var shipment = await store.Set<Shipment>().SingleOrDefaultAsync(s => s.Carrier == "GHN" && s.TrackingCode == input.OrderCode && s.GhnShopId == input.ShopID, ct);
         if (shipment is null) throw new BusinessException("Vận đơn chưa sẵn sàng nhận trạng thái. Vui lòng gửi lại.", 409);
         var order = await store.Set<Order>().SingleAsync(o => o.Id == shipment.OrderId, ct);
+        var oldOrderStatus = order.Status;
         if (!string.IsNullOrEmpty(input.ClientOrderCode) && input.ClientOrderCode != order.OrderCode) throw new BusinessException("Mã đơn GHN không khớp", 400);
-        if (await store.Set<ShipmentEvent>().AnyAsync(e => e.ShipmentId == shipment.Id && e.Type == type && e.OccurredAt == input.Time, ct)) return;
+        if (input.Status is not ("delivered" or "returned") && await store.Set<ShipmentEvent>().AnyAsync(e => e.ShipmentId == shipment.Id && e.Type == type && e.OccurredAt == input.Time, ct)) return;
         if (shipment.ProviderUpdatedAt > input.Time || GhnLifecycleRules.IsTerminal(shipment.Status) && shipment.Status != input.Status) return;
         var collected = false;
-        if (input.Status == "delivered")
+        var previousCollected = shipment.CollectedCodAmount;
+        var verifiedTime = input.Time;
+        if (input.Status is "delivered" or "returned")
         {
             var verified = await client.ShipmentStateAsync(input.ShopID, input.OrderCode, ct);
-            if (verified.Status != "delivered") throw new BusinessException("GHN chưa xác nhận giao hàng thành công", 409);
-            collected = verified.CodCollected && verified.CodAmount == order.TotalAmount;
+            if (verified.Status != input.Status) throw new BusinessException("Trạng thái chưa khớp xác nhận thực tế của GHN", 409);
+            // Callback Time is caller input. Use GHN's authenticated detail timestamp,
+            // or conservatively start protection now if that field is unavailable.
+            verifiedTime = verified.UpdatedAt ?? (input.Status=="delivered"?shipment.DeliveredAt:null) ?? DateTimeOffset.UtcNow;
+            if(verifiedTime > DateTimeOffset.UtcNow.AddMinutes(5))throw new BusinessException("Mốc thời gian vận đơn GHN chưa hợp lệ.",503);
+            if (input.Status == "delivered" && verified.CodCollected && verified.CodAmount > shipment.CollectedCodAmount && verified.CodAmount <= order.TotalAmount)
+            {
+                // Keep a dated immutable collection ledger: late/partial collection must not rewrite prior periods.
+                var recordedAmount=await store.Set<CarrierCodCollection>().Where(c=>c.ShipmentId==shipment.Id).SumAsync(c=>c.Amount,ct);
+                if(recordedAmount==0 && shipment.CollectedCodAmount>0)store.Set<CarrierCodCollection>().Add(new(){ShipmentId=shipment.Id,Amount=shipment.CollectedCodAmount,CollectedAt=shipment.DeliveredAt??verifiedTime});
+                store.Set<CarrierCodCollection>().Add(new(){ShipmentId=shipment.Id,Amount=verified.CodAmount-shipment.CollectedCodAmount,CollectedAt=DateTimeOffset.UtcNow});
+                shipment.CollectedCodAmount = verified.CodAmount;
+            }
+            var siblings = await store.Set<Shipment>().Where(s => s.OrderId == order.Id).ToArrayAsync(ct);
+            collected = siblings.Sum(s => s.CollectedCodAmount) == order.TotalAmount;
         }
         var changed = shipment.Status != input.Status;
-        store.Set<ShipmentEvent>().Add(new ShipmentEvent { ShipmentId = shipment.Id, Type = type!, Status = input.Status, OccurredAt = input.Time });
+        var recorded=await store.Set<ShipmentEvent>().AnyAsync(e=>e.ShipmentId==shipment.Id&&e.Type==type&&e.Status==input.Status&&e.OccurredAt==verifiedTime,ct);
+        if(recorded&&previousCollected==shipment.CollectedCodAmount)return;
+        if(!recorded)store.Set<ShipmentEvent>().Add(new ShipmentEvent { ShipmentId = shipment.Id, Type = type!, Status = input.Status, OccurredAt = verifiedTime });
         shipment.Status = input.Status; shipment.ProviderUpdatedAt = input.Time;
         if (GhnLifecycleRules.HasPickedUp(input.Status)) shipment.ShippedAt ??= input.Time;
-        if (input.Status == "delivered") shipment.DeliveredAt ??= input.Time;
+        if (input.Status == "delivered") shipment.DeliveredAt ??= verifiedTime;
+        var firstDeliveredAt = shipment.DeliveredAt;
         await orders.ApplyCarrierStatusAsync(order.Id, input.Status, collected, ct);
         // Commerce completion also updates shipments using legacy uppercase statuses.
         // Preserve the provider status/timestamp for subsequent callback ordering.
         shipment.Status = input.Status;
-        if (input.Status == "delivered") shipment.DeliveredAt = input.Time;
+        if (input.Status == "delivered") shipment.DeliveredAt = firstDeliveredAt ?? verifiedTime;
         if (changed)
         {
-            store.Set<OrderStatusHistory>().Add(new OrderStatusHistory { OrderId = order.Id, OldStatus = order.Status,
+            store.Set<OrderStatusHistory>().Add(new OrderStatusHistory { OrderId = order.Id, OldStatus = oldOrderStatus,
                 NewStatus = "GHN:" + input.Status, Note = label, CreatedAt = input.Time });
             await UserNotifications.AddAsync(store, order.UserId, "ORDER_SHIPMENT", "Đơn hàng " + order.OrderCode, label, "Order", order.Id, ct);
         }

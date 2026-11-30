@@ -34,7 +34,8 @@ public sealed class FinanceFlowTests
                 ["Settlement:PlatformFeeRate"] = "0.1", ["Settlement:HoldDays"] = "0",
                 ["Security:BankDataKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
             }).Build();
-            // Keep ledger/recovery amounts at 10%; rank pricing is tested separately.
+            // Keep explicit database policy at 10%; environment rates do not override it.
+            await db.Set<PlatformFeeConfiguration>().ExecuteUpdateAsync(x => x.SetProperty(c => c.PlatformFeeRate,.1m));
             foreach (var rank in await db.Set<AffiliateRank>().ToListAsync()) rank.CommissionRate = 0.1m;
             await db.SaveChangesAsync();
             var store = new CommerceStore(db);
@@ -69,7 +70,7 @@ public sealed class FinanceFlowTests
             await operations.ReplyAsync(referrer.User.AccountId, feedbackId, new FeedbackReplyRequest("Test staff response"), default);
             Assert.Equal("RESOLVED", (await members.FeedbacksAsync(buyer.User.Id, new CatalogQuery(), default)).Items.Single().Status);
             Assert.Empty((await members.FeedbacksAsync(referrer.User.Id, new CatalogQuery(), default)).Items);
-            await orders.TransitionAsync(referrer.User.AccountId, order.Id, new OrderStatusRequest("COMPLETED", true), default);
+            await TestOrders.CompleteLegacyAsync(store,config,finance,referrer.User.AccountId,order.Id);
             Assert.Equal("PAID", (await db.Payments.SingleAsync()).Status);
             Assert.Equal(10, (await db.UserMemberships.SingleAsync(x => x.UserId == buyer.User.Id)).AvailablePoints);
             Assert.Equal(1, (await db.ProductVariants.SingleAsync()).StockQuantity);
@@ -179,17 +180,24 @@ public sealed class FinanceFlowTests
             await Assert.ThrowsAsync<BusinessException>(() => finance.WithdrawalsAsync(referrer.User.Id, new CatalogQuery(Status: "invalid"), default));
             await Assert.ThrowsAsync<BusinessException>(() => finance.SetWithdrawalStatusAsync(referrer.User.AccountId, paidId, new WithdrawalStatusRequest("REJECTED"), default));
             Assert.Equal(1, (await finance.LeaderboardAsync(new CatalogQuery(), default)).Items.Single(x => x.Id == profile.Id).Referrals);
-            var refunds = new RefundSettlementService(store, config);
+            var refunds = new RefundSettlementService(store);
             var settlement = await db.SellerSettlements.SingleAsync();
             Assert.Equal(90000, settlement.NetAmount);
-            await refunds.PaySettlementAsync(referrer.User.AccountId, settlement.Id, new SettlementPaymentRequest("TEST-SELLER-PAYMENT"), default);
+            await Assert.ThrowsAsync<BusinessException>(() => refunds.PaySettlementAsync(referrer.User.AccountId, settlement.Id, new SettlementPaymentRequest("TEST-SELLER-PAYMENT"), default));
+            // Historical early payouts still need refund recovery after enforcing the new seven-day gate.
+            settlement.Status = "PAID"; settlement.PaidAmount = settlement.NetAmount;
+            settlement.TransactionReference = "TEST-LEGACY-SELLER-PAYMENT"; settlement.PaidAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
             Assert.Equal(90000, settlement.PaidAmount);
             await Assert.ThrowsAsync<BusinessException>(() => refunds.RequestRefundAsync(referrer.User.Id, order.Id, "not-owned", new RefundRequest("Test reason"), default));
             var refundId = await refunds.RequestRefundAsync(buyer.User.Id, order.Id, "test-refund", new RefundRequest("Test full refund after real COD confirmation"), default);
             Assert.Equal(refundId, await refunds.RequestRefundAsync(buyer.User.Id, order.Id, "test-refund", new RefundRequest("Test full refund after real COD confirmation"), default));
+            await TestOrders.ReloadSettlementsAsync(db);
             await refunds.SetRefundStatusAsync(referrer.User.AccountId, refundId, new RefundStatusRequest("APPROVED"), default);
             var refundCompletion = new RefundStatusRequest("COMPLETED", "TEST-CASH-REFUND", true);
+            await TestOrders.ReloadSettlementsAsync(db);
             await refunds.SetRefundStatusAsync(referrer.User.AccountId, refundId, refundCompletion, default);
+            await TestOrders.ReloadSettlementsAsync(db);
             await refunds.SetRefundStatusAsync(referrer.User.AccountId, refundId, refundCompletion, default);
             Assert.Equal("REFUNDED", (await db.Orders.SingleAsync()).Status);
             Assert.Equal(0, await db.PaymentTransactions.SumAsync(x => x.Amount));
@@ -204,20 +212,38 @@ public sealed class FinanceFlowTests
             await orders.AddAsync(buyer.User.Id, new CartItemRequest(product.Id, variant.Id, 1), default);
             var nextOrder = await orders.CheckoutAsync(buyer.User.Id, "test-next-order", new CheckoutRequest(address.Id), default);
             foreach (var status in new[] { "CONFIRMED", "READY", "SHIPPING" }) await orders.TransitionAsync(referrer.User.AccountId, nextOrder.Id, new OrderStatusRequest(status), default);
-            await orders.TransitionAsync(referrer.User.AccountId, nextOrder.Id, new OrderStatusRequest("COMPLETED", true), default);
+            await TestOrders.CompleteLegacyAsync(store,config,finance,referrer.User.AccountId,nextOrder.Id);
             var nextCommission = await db.AffiliateCommissions.SingleAsync(x => x.Status == "PENDING");
             var disputed = await refunds.RequestRefundAsync(buyer.User.Id, nextOrder.Id, "test-pending-dispute", new RefundRequest("Test freeze while refund is under review"), default);
             await Assert.ThrowsAsync<BusinessException>(() => finance.ApproveCommissionAsync(referrer.User.AccountId, nextCommission.Id, default));
+            await TestOrders.ReloadSettlementsAsync(db);
             await refunds.SetRefundStatusAsync(referrer.User.AccountId, disputed, new RefundStatusRequest("REJECTED"), default);
             await finance.ApproveCommissionAsync(referrer.User.AccountId, nextCommission.Id, default);
             Assert.Equal(0, wallet.DebtBalance); Assert.Equal(4000, wallet.AvailableBalance);
             var nextSettlement = await db.SellerSettlements.SingleAsync(x => x.Status == "PENDING");
-            await refunds.PaySettlementAsync(referrer.User.AccountId, nextSettlement.Id, new SettlementPaymentRequest(""), default);
+            await db.Entry(nextSettlement).ReloadAsync();
+            var matureOrder = await db.Orders.SingleAsync(o => o.Id == nextOrder.Id);
+            matureOrder.CompletedAt = DateTimeOffset.UtcNow.AddDays(-8);
+            foreach (var shipment in await db.Shipments.Where(s => s.OrderId == nextOrder.Id).ToArrayAsync()) shipment.DeliveredAt = matureOrder.CompletedAt;
+            await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<BusinessException>(() => refunds.PaySettlementAsync(referrer.User.AccountId, nextSettlement.Id, new SettlementPaymentRequest(""), default));
+            // Existing fully-offset payout snapshot from the previous release still reverses correctly.
+            nextSettlement.Status = "PAID";nextSettlement.TransactionReference = "OFFSET:legacy";
+            adjustment.RemainingAmount = 0;adjustment.Status = "RECOVERED";
+            db.Add(new SellerSettlementRecovery { AdjustmentId = adjustment.Id,AppliedToSettlementId = nextSettlement.Id,Amount = 90000,CreatedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
             Assert.Equal(0, nextSettlement.PaidAmount); Assert.StartsWith("OFFSET:", nextSettlement.TransactionReference);
             Assert.Equal(0, adjustment.RemainingAmount); Assert.Equal("RECOVERED", adjustment.Status);
             Assert.Equal(90000, (await db.SellerSettlementRecoveries.SingleAsync()).Amount);
-            var secondRefundId = await refunds.RequestRefundAsync(buyer.User.Id, nextOrder.Id, "test-refund-offset-order", new RefundRequest("Test reversal of an offset settlement"), default);
+            await Assert.ThrowsAsync<BusinessException>(() => refunds.RequestRefundAsync(buyer.User.Id, nextOrder.Id, "test-refund-offset-order", new RefundRequest("Too late for a new return"), default));
+            // Preserve coverage for recovery of an existing legacy refund after a fully offset payout.
+            var nextPayment = await db.Payments.SingleAsync(p => p.OrderId == nextOrder.Id);
+            var legacyRefund = new Refund { PaymentId = nextPayment.Id,Amount = nextPayment.Amount,Reason = "Test legacy reversal of an offset settlement",Status = "PENDING",IdempotencyKey = "legacy-offset-refund",RequestHash = "legacy",CreatedAt = DateTimeOffset.UtcNow.AddDays(-2) };
+            db.Add(legacyRefund);await db.SaveChangesAsync();
+            var secondRefundId = legacyRefund.Id;
+            await TestOrders.ReloadSettlementsAsync(db);
             await refunds.SetRefundStatusAsync(referrer.User.AccountId, secondRefundId, new RefundStatusRequest("APPROVED"), default);
+            await TestOrders.ReloadSettlementsAsync(db);
             await refunds.SetRefundStatusAsync(referrer.User.AccountId, secondRefundId, new RefundStatusRequest("COMPLETED", "TEST-SECOND-REFUND", false), default);
             Assert.Equal(90000, (await db.SellerSettlementAdjustments.SingleAsync(x => x.RefundId == secondRefundId)).RemainingAmount);
             Assert.Equal(1, (await db.ProductVariants.SingleAsync()).StockQuantity);

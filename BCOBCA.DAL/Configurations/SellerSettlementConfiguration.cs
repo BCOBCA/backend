@@ -26,6 +26,10 @@ public sealed class SellerSettlementConfiguration : IEntityTypeConfiguration<Sel
         builder.Property(x => x.Status).HasColumnType("varchar(30)").IsRequired();
         builder.Property(x => x.CreatedAt).HasColumnType("timestamptz").IsRequired();
         builder.Property(x => x.PaidAt).HasColumnType("timestamptz");
+        builder.Property(x => x.RefundedGross).HasPrecision(18,2);
+        builder.Property(x => x.RefundedFee).HasPrecision(18,2);
+        builder.Property(x => x.RefundedNet).HasPrecision(18,2);
+        builder.Property(x => x.PlatformVoucherSubsidy).HasPrecision(18,2);
         builder.HasIndex(x => x.SellerOrderId).IsUnique();
     }
 }

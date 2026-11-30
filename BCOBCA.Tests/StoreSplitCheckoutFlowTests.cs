@@ -56,6 +56,7 @@ public sealed class StoreSplitCheckoutFlowTests
             var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("ConnectionStrings__Default")) { Database = databaseName }.ConnectionString;
             await using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseNpgsql(connection).Options);
             await db.Database.MigrateAsync();
+            await db.Set<MarketplaceFinanceConfiguration>().ExecuteUpdateAsync(x => x.SetProperty(c => c.SponsorStandardShipping,false));
             var config = new ConfigurationBuilder().AddEnvironmentVariables().AddInMemoryCollection(new Dictionary<string, string?> { ["Checkout:ShippingFee"] = "30000", ["Checkout:ReservationHours"] = "24", ["Shipping:Ghn:TestToken"] = "test-only-token" }).Build();
             var repository = new CommerceStore(db);
             var auth = new AuthService(repository, config, new RegisterValidator(), new LoginValidator(), new ProfileValidator());
@@ -176,16 +177,18 @@ public sealed class StoreSplitCheckoutFlowTests
                 (await db.Accounts.SingleAsync(a => a.Id == owner.User.AccountId)).Role = "Admin";
                 await db.SaveChangesAsync();
                 foreach (var status in new[] { "CONFIRMED", "READY", "SHIPPING" }) await service.TransitionAsync(owner.User.AccountId, childIds[0], new(status), default);
-                await service.TransitionAsync(owner.User.AccountId, childIds[0], new("COMPLETED", true), default);
+                await TestOrders.CompleteLegacyAsync(repository,config,new FinanceService(repository,config),owner.User.AccountId,childIds[0]);
                 await service.CancelAsync(buyer.User.Id, childIds[1], new(BCOBCA.BLL.Common.OrderCancellationReasons.BuyerChoices[0]), default);
                 var surviving = await service.OrderAsync(buyer.User.Id, childIds[2], default);
                 Assert.Equal("PENDING", surviving.Status);
                 Assert.Equal("UNPAID", surviving.PaymentStatus);
                 Assert.Equal(independentChildren.Single(x => x.Id == childIds[2]).TotalAmount, surviving.TotalAmount);
-                var refunds = new RefundSettlementService(repository, config);
+                var refunds = new RefundSettlementService(repository);
                 var refund = await refunds.RequestRefundAsync(buyer.User.Id, childIds[0], "split-refund", new("Return this store's order"), default);
                 Assert.Equal(independentChildren.Single(x => x.Id == childIds[0]).TotalAmount, (await db.Refunds.SingleAsync(x => x.Id == refund)).Amount);
+                await TestOrders.ReloadSettlementsAsync(db);
                 await refunds.SetRefundStatusAsync(owner.User.AccountId, refund, new("APPROVED"), default);
+                await TestOrders.ReloadSettlementsAsync(db);
                 await refunds.SetRefundStatusAsync(owner.User.AccountId, refund, new("COMPLETED", "SPLIT-REFUND", true), default);
                 Assert.Equal("REFUNDED", (await service.OrderAsync(buyer.User.Id, childIds[0], default)).Status);
                 Assert.Equal("PENDING", (await service.OrderAsync(buyer.User.Id, childIds[2], default)).Status);

@@ -19,6 +19,7 @@ public sealed class StoreVoucherPricingTests
         var result = StoreVoucherPricing.Apply(lines, [platform], new Dictionary<Guid, Guid>(), new Dictionary<Guid, decimal> { [a] = 20000, [b] = 30000 }, 1, ["PLATFORM50"], false, true, Now);
         Assert.Equal(0m, lines[0].DiscountAmount); Assert.Equal(0m, lines[1].DiscountAmount); Assert.Equal(50000m, lines[2].DiscountAmount);
         Assert.Equal(b, Assert.Single(result.Applied).Option.AppliedStoreId);
+        Assert.Equal(50000m,lines[2].PlatformVoucherSubsidy);
     }
 
     [Fact]
@@ -30,6 +31,7 @@ public sealed class StoreVoucherPricingTests
         var result = StoreVoucherPricing.Apply(lines, contexts, new Dictionary<Guid, Guid>(), new Dictionary<Guid, decimal> { [a] = 17000, [b] = 25000 }, 1, [], true, true, Now);
         Assert.Equal(10000m, lines[0].DiscountAmount); Assert.Equal(70000m, lines[1].DiscountAmount);
         Assert.Equal(4, result.Applied.Count);
+        Assert.Equal(0m,lines[0].PlatformVoucherSubsidy);Assert.Equal(50000m,lines[1].PlatformVoucherSubsidy);
         Assert.Equal(20000m, result.ShippingDiscounts.Values.Sum());
         Assert.All(result.ShippingDiscounts, x => Assert.InRange(x.Value, 0m, x.Key == a ? 17000m : 25000m));
     }

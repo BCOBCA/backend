@@ -1,0 +1,81 @@
+using BCOBCA.BLL.Common;
+using BCOBCA.DAL.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace BCOBCA.BLL.Services;
+
+public sealed partial class RefundSettlementService
+{
+    private async Task ReverseCaseAsync(Order order,Refund refund,bool restock,CancellationToken ct)
+    {
+        var lines = await (from l in store.Set<RefundLine>() join i in store.Set<OrderItem>() on l.OrderItemId equals i.Id
+                           where l.RefundId == refund.Id select new { Line = l,Item = i }).ToArrayAsync(ct);
+        if (lines.Length == 0 || lines.Any(l => l.Item.OrderId != order.Id)) throw new BusinessException("Chi tiết hoàn tiền không khớp đơn.",409);
+        var settlements = await (from s in store.Set<SellerSettlement>() join so in store.Set<SellerOrder>() on s.SellerOrderId equals so.Id where so.OrderId == order.Id select s).ToArrayAsync(ct);
+        foreach (var s in settlements)
+        {
+            var selectedLines = lines.Where(l => l.Item.BrandId == s.BrandId && l.Item.StoreId == s.StoreId).ToArray();
+            var subsidy = selectedLines.Sum(l => l.Line.PlatformVoucherSubsidy);
+            var gross = selectedLines.Sum(l => l.Line.Amount)+subsidy;
+            if (gross == 0) continue;
+            if (s.GrossAmount <= 0 || s.RefundedGross+gross > s.GrossAmount) throw new BusinessException("Khoản hoàn vượt doanh thu gốc.",409);
+            var nextFee = decimal.Round((s.RefundedGross+gross)*s.FeeAmount/s.GrossAmount,2,MidpointRounding.AwayFromZero);
+            var fee = nextFee-s.RefundedFee;var net = gross-fee;
+            s.RefundedGross += gross;s.RefundedFee = nextFee;s.RefundedNet += net;
+            refund.FeeReversal += fee;refund.SellerNetReversal += net;
+            store.Set<SettlementRefundAllocation>().Add(new SettlementRefundAllocation { RefundId = refund.Id,SettlementId = s.Id,GrossAmount = gross,FeeAmount = fee,NetAmount = net,PlatformVoucherSubsidy = subsidy });
+            if (s.SettledAt != null && s.StoreId != null)
+            {
+                await MarketplaceLedger.CoordinateAsync(store,s.StoreId.Value,ct);
+                MarketplaceLedger.Post(store,s.StoreId.Value,"REFUND_DEBIT",-net,$"refund:{refund.Id}:{s.Id}",refund.Reason,order.Id);
+            }
+            else if (s.Status == "PAID" && net > 0)
+                store.Set<SellerSettlementAdjustment>().Add(new SellerSettlementAdjustment { SellerSettlementId = s.Id,RefundId = refund.Id,Amount = net,RemainingAmount = net,Status = "OPEN",CreatedAt = DateTimeOffset.UtcNow });
+            if (s.RefundedNet == s.NetAmount && s.Status == "PENDING") s.Status = "CANCELLED";
+        }
+        var member = await store.Set<UserMembership>().SingleAsync(m => m.UserId == order.UserId,ct);
+        var earned = await store.Set<PointTransaction>().SingleOrDefaultAsync(p => p.MembershipId == member.Id && p.Type == "ORDER_EARN" && p.ReferenceId == order.Id,ct);
+        if (earned != null)
+        {
+            var merchandise = await store.Set<OrderItem>().Where(i => i.OrderId == order.Id).SumAsync(i => i.TotalPrice,ct);
+            var previous = await store.Set<Refund>().Where(r => r.PaymentId == refund.PaymentId && r.Status == "COMPLETED").ToArrayAsync(ct);
+            var targetPoints = merchandise <= 0 ? 0 : checked((long)decimal.Floor(earned.Points*Math.Min(merchandise,previous.Sum(r => r.Amount)+refund.Amount)/merchandise));
+            refund.ReversedPoints = targetPoints-previous.Sum(r => r.ReversedPoints);
+            if (member.TotalQualifiedSpend < refund.Amount) throw new BusinessException("Doanh số thành viên không khớp khoản hoàn.",409);
+            member.TotalQualifiedSpend -= refund.Amount;RewardLedger.Reverse(store,member,refund.ReversedPoints,refund.Id);
+            await LoyaltyQueries.RefreshMembershipAsync(store,member,ct);
+        }
+        var itemIds = lines.Select(l => l.Item.Id).ToArray();
+        var commissions = await store.Set<AffiliateCommission>().Where(c => itemIds.Contains(c.OrderItemId) && c.Status != "REVERSED").ToArrayAsync(ct);
+        foreach (var group in commissions.GroupBy(c => c.AffiliateProfileId))
+        {
+            var wallet = await store.Set<AffiliateWallet>().SingleAsync(w => w.AffiliateProfileId == group.Key,ct);
+            decimal pending = 0,approved = 0;
+            foreach (var commission in group)
+            {
+                var selected = lines.Single(l => l.Item.Id == commission.OrderItemId);
+                var previousQuantity = await (from l in store.Set<RefundLine>() join r in store.Set<Refund>() on l.RefundId equals r.Id
+                                              where l.OrderItemId == selected.Item.Id && r.Status == "COMPLETED" select (int?)l.Quantity).SumAsync(ct) ?? 0;
+                var reverse = MarketplaceMoneyRules.QuantityRefund(commission.CommissionAmount,selected.Item.Quantity,previousQuantity,selected.Line.Quantity);
+                if (commission.Status == "PENDING") pending += reverse;else approved += reverse;
+                commission.ReversedAmount += reverse;if (commission.ReversedAmount == commission.CommissionAmount) commission.Status = "REVERSED";
+            }
+            if (pending > wallet.PendingBalance) throw new BusinessException("Số dư hoa hồng chờ thu hồi không khớp.",409);
+            wallet.PendingBalance -= pending;WalletLedger.Entry(store,wallet,"PENDING_DEBIT",-pending,wallet.PendingBalance,"Refund",refund.Id);
+            var debit = Math.Min(wallet.AvailableBalance,approved);wallet.AvailableBalance -= debit;WalletLedger.Entry(store,wallet,"DEBIT",-debit,wallet.AvailableBalance,"Refund",refund.Id);
+            if (approved > debit) { wallet.DebtBalance += approved-debit;WalletLedger.Entry(store,wallet,"DEBT_CREDIT",approved-debit,wallet.DebtBalance,"Refund",refund.Id); }
+            wallet.UpdatedAt = DateTimeOffset.UtcNow;
+        }
+        if (restock)
+        {
+            if (refund.ReturnReceivedAt == null) throw new BusinessException("Chỉ nhập kho khi đã nhận lại hàng thực tế.",409);
+            foreach (var selected in lines)
+            {
+                if (selected.Item.VariantId == null) continue;
+                var variant = await store.Set<ProductVariant>().SingleAsync(v => v.Id == selected.Item.VariantId,ct);
+                variant.StockQuantity = checked(variant.StockQuantity+selected.Line.Quantity);
+                store.Set<InventoryMovement>().Add(new InventoryMovement { VariantId = variant.Id,OrderId = order.Id,Quantity = selected.Line.Quantity,Type = "RETURN",CreatedAt = DateTimeOffset.UtcNow });
+            }
+        }
+    }
+}

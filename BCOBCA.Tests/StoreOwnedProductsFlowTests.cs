@@ -158,7 +158,7 @@ public sealed class StoreOwnedProductsFlowTests
                 foreach (var childId in checkoutIds) await finance.AccrueOrderAsync(childId, default);
                 await tx.CommitAsync();
             }
-            var refunds = new RefundSettlementService(repository, config);
+            var refunds = new RefundSettlementService(repository);
             var aSettlements = (await refunds.SettlementsAsync(ownerA.Id, false, new CatalogQuery(), default)).Items;
             var bSettlements = (await refunds.SettlementsAsync(ownerB.Id, false, new CatalogQuery(), default)).Items;
             Assert.Equal(storeA.Id, Assert.Single(aSettlements, s => checkoutIds.Contains(s.OrderId)).StoreId);
@@ -171,8 +171,8 @@ public sealed class StoreOwnedProductsFlowTests
             ownerA.Role = "Admin"; db.AddRange(completedRefund, debtB);
             await db.SaveChangesAsync();
             var settlementA = Assert.Single(aSettlements, s => checkoutIds.Contains(s.OrderId));
-            await refunds.PaySettlementAsync(ownerA.Id, settlementA.Id, new SettlementPaymentRequest("STORE-A-PAYOUT"), default);
-            Assert.Equal(settlementA.NetAmount, (await db.Set<SellerSettlement>().SingleAsync(s => s.Id == settlementA.Id)).PaidAmount);
+            await Assert.ThrowsAsync<BusinessException>(() => refunds.PaySettlementAsync(ownerA.Id, settlementA.Id, new SettlementPaymentRequest("STORE-A-PAYOUT"), default));
+            Assert.Equal(0, (await db.Set<SellerSettlement>().SingleAsync(s => s.Id == settlementA.Id)).PaidAmount);
             Assert.Equal(settlementB.NetAmount, (await db.Set<SellerSettlementAdjustment>().SingleAsync()).RemainingAmount);
             await Assert.ThrowsAsync<PostgresException>(() => db.GetService<IMigrator>().MigrateAsync("20261109032814_AddProductSpecifications"));
             Assert.Equal(2, await db.Set<SellerOrder>().CountAsync(s => checkoutIds.Contains(s.OrderId) && s.StoreId != null));

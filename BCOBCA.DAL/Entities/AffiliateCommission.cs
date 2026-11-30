@@ -2,6 +2,7 @@ namespace BCOBCA.DAL.Entities;
 
 public sealed class AffiliateCommission
 {
+    public decimal ReversedAmount { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid AffiliateProfileId { get; set; }
     public Guid OrderItemId { get; set; }

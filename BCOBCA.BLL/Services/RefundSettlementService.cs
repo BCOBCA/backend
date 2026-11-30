@@ -11,7 +11,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace BCOBCA.BLL.Services;
 
-public sealed class RefundSettlementService(ICommerceStore store, IConfiguration config) : IRefundSettlementService
+public sealed partial class RefundSettlementService(ICommerceStore store) : IRefundSettlementService
 {
     private async Task RequireAdmin(Guid accountId, CancellationToken ct)
     {
@@ -34,7 +34,14 @@ public sealed class RefundSettlementService(ICommerceStore store, IConfiguration
         var prior = await store.Set<Refund>().SingleOrDefaultAsync(x => x.PaymentId == payment.Id && x.IdempotencyKey == idempotencyKey, ct);
         if (prior is not null) { if (prior.RequestHash != hash) throw new BusinessException("Mã yêu cầu đã dùng cho nội dung khác", 409); return prior.Id; }
         if (order.Status != "COMPLETED" || order.PaymentStatus != "PAID" || payment.Amount <= 0) throw new BusinessException("Đơn hàng chưa đủ điều kiện yêu cầu hoàn tiền", 409);
+        var deliveredAt = await SellerWalletRules.DeliveredAtAsync(store, order.Id, order.CompletedAt, ct);
+        if (!SellerWalletRules.InReturnWindow(deliveredAt, DateTimeOffset.UtcNow)) throw new BusinessException("Yêu cầu trả hàng chỉ được gửi trong vòng 7 ngày kể từ khi giao hàng thành công.", 409);
         if (await store.Set<Refund>().AnyAsync(x => x.PaymentId == payment.Id && x.Status != "REJECTED", ct)) throw new BusinessException("Đơn hàng đã có yêu cầu hoàn tiền", 409);
+        // Deliberate row write: a payout using an older serializable snapshot must conflict,
+        // rather than miss this return when it crosses the seven-day deadline mid-transaction.
+        await store.Set<SellerSettlement>().Where(s => s.Status == "PENDING"
+            && store.Set<SellerOrder>().Any(o => o.Id == s.SellerOrderId && o.OrderId == orderId))
+            .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.NetAmount, s => s.NetAmount), ct);
         var refund = new Refund { PaymentId = payment.Id, Amount = payment.Amount, Reason = input.Reason.Trim(), Status = "PENDING", IdempotencyKey = idempotencyKey, RequestHash = hash, CreatedAt = DateTimeOffset.UtcNow };
         store.Set<Refund>().Add(refund); await store.SaveChangesAsync(ct); await tx.CommitAsync(ct); return refund.Id;
     }
@@ -48,22 +55,33 @@ public sealed class RefundSettlementService(ICommerceStore store, IConfiguration
     {
         await using var tx = await store.BeginTransactionAsync(ct); await RequireAdmin(accountId, ct);
         var refund = await store.Set<Refund>().SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw new BusinessException("Không tìm thấy yêu cầu hoàn tiền", 404);
+        if (refund.Mode != "LEGACY_FULL" && (string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 2000)) throw new BusinessException("Cần lý do xử lý hoàn tiền.");
+        if (input.Status == "COMPLETED" && refund.Amount == 0) input = input with { ProviderRefundCode = "NO-CASH-REFUND:"+refund.Id };
         if (refund.Status == input.Status)
         {
             if (input.Status == "COMPLETED" && (refund.ProviderRefundCode != input.ProviderRefundCode || refund.RestockReturnedItems != input.RestockReturnedItems)) throw new BusinessException("Xác nhận hoàn tiền không khớp", 409);
             return;
         }
-        if (input.Status == "APPROVED" && refund.Status == "PENDING") refund.Status = "APPROVED";
-        else if (input.Status == "REJECTED" && refund.Status == "PENDING") refund.Status = "REJECTED";
+        if (input.Status == "APPROVED" && refund.Status == "PENDING")
+        {
+            if (refund.Mode == "RETURN_REFUND" && refund.ReturnReceivedAt == null) throw new BusinessException("Cần xác nhận nhận hàng trả hoặc ra quyết định chỉ hoàn tiền trước khi duyệt.",409);
+            refund.Status = "APPROVED";
+        }
+        else if (input.Status == "REJECTED" && refund.Status == "PENDING") { refund.Status = "REJECTED";refund.ClosedAt = DateTimeOffset.UtcNow;await MarketplaceLedger.ReleaseReturnAsync(store,refund.Id,accountId,ct); }
         else if (input.Status == "COMPLETED" && refund.Status == "APPROVED")
         {
             if (string.IsNullOrWhiteSpace(input.ProviderRefundCode) || input.ProviderRefundCode.Length > 150) throw new BusinessException("Cần mã xác nhận hoàn tiền thực tế");
             var payment = await store.Set<Payment>().SingleAsync(x => x.Id == refund.PaymentId, ct);
             var order = await store.Set<Order>().SingleAsync(x => x.Id == payment.OrderId, ct);
-            if (payment.Status != "PAID" || order.Status != "COMPLETED" || refund.Amount != payment.Amount) throw new BusinessException("Giao dịch hoàn tiền không khớp", 409);
-            await ReverseRewardsAsync(order, refund.Id, ct);
-            await ReverseSettlementsAsync(order.Id, refund.Id, ct);
-            if (input.RestockReturnedItems)
+            if(order.FinanceReviewRequired)throw new BusinessException("Cần rà soát phân bổ trợ giá gốc của đơn cũ trước khi xác nhận hoàn tiền.",409);
+            if (payment.Status is not ("PAID" or "PARTIALLY_REFUNDED") || order.Status is not ("DELIVERED" or "COMPLETED" or "RETURNED")
+                || refund.Amount > payment.Amount || refund.Mode == "RETURN_REFUND" && refund.ReturnReceivedAt == null) throw new BusinessException("Giao dịch hoàn tiền không khớp", 409);
+            var refunded = await store.Set<Refund>().Where(r => r.PaymentId == payment.Id && r.Status == "COMPLETED").SumAsync(r => r.Amount,ct);
+            if (refunded+refund.Amount > payment.Amount) throw new BusinessException("Tổng hoàn tiền vượt thanh toán.",409);
+            await MarketplaceLedger.ReleaseReturnAsync(store,refund.Id,accountId,ct);
+            if (refund.Mode == "LEGACY_FULL") { await ReverseRewardsAsync(order, refund.Id, ct);await ReverseSettlementsAsync(order.Id, refund.Id, ct); }
+            else await ReverseCaseAsync(order,refund,input.RestockReturnedItems,ct);
+            if (input.RestockReturnedItems && refund.Mode == "LEGACY_FULL")
             {
                 foreach (var reservation in await store.Set<InventoryReservation>().Where(x => x.OrderId == order.Id && x.Status == "CONSUMED").ToListAsync(ct))
                 {
@@ -72,14 +90,31 @@ public sealed class RefundSettlementService(ICommerceStore store, IConfiguration
                     store.Set<InventoryMovement>().Add(new InventoryMovement { OrderId = order.Id, VariantId = variant.Id, Quantity = reservation.Quantity, Type = "RETURN", CreatedAt = DateTimeOffset.UtcNow });
                 }
             }
+            var oldOrderStatus = order.Status;
+            // Zero-priced sponsored items can remain after all customer cash has been refunded.
+            var allItemsReturned = refund.Mode == "LEGACY_FULL" || !await store.Set<OrderItem>().AnyAsync(i => i.OrderId == order.Id && i.Quantity >
+                ((from l in store.Set<RefundLine>() join r in store.Set<Refund>() on l.RefundId equals r.Id
+                 where l.OrderItemId == i.Id && (r.Status == "COMPLETED" || r.Id == refund.Id) select (int?)l.Quantity).Sum() ?? 0),ct);
             refund.Status = "COMPLETED"; refund.ProviderRefundCode = input.ProviderRefundCode; refund.RestockReturnedItems = input.RestockReturnedItems; refund.CompletedAt = DateTimeOffset.UtcNow;
-            payment.Status = "REFUNDED"; order.PaymentStatus = "REFUNDED"; order.Status = "REFUNDED";
-            foreach (var seller in await store.Set<SellerOrder>().Where(x => x.OrderId == order.Id).ToListAsync(ct)) seller.Status = "REFUNDED";
-            store.Set<PaymentTransaction>().Add(new PaymentTransaction { PaymentId = payment.Id, Provider = "COD", TransactionCode = input.ProviderRefundCode, EventId = "refund:" + refund.Id, Amount = -refund.Amount, Status = "REFUNDED", ResponseData = "{}", CreatedAt = DateTimeOffset.UtcNow });
-            store.Set<OrderStatusHistory>().Add(new OrderStatusHistory { OrderId = order.Id, OldStatus = "COMPLETED", NewStatus = "REFUNDED", ChangedByAccountId = accountId, Note = "Hoàn tiền " + input.ProviderRefundCode, CreatedAt = DateTimeOffset.UtcNow });
+            refund.ClosedAt = refund.CompletedAt;
+            var fullRefund = refunded+refund.Amount == payment.Amount && allItemsReturned;
+            payment.Status = fullRefund ? "REFUNDED" : "PARTIALLY_REFUNDED";order.PaymentStatus = payment.Status;
+            if (fullRefund)
+            {
+                order.Status = "REFUNDED";
+                foreach (var seller in await store.Set<SellerOrder>().Where(x => x.OrderId == order.Id).ToListAsync(ct)) seller.Status = "REFUNDED";
+            }
+            refund.ReturnStage = "COMPLETED";
+            store.Set<PaymentTransaction>().Add(new PaymentTransaction { PaymentId = payment.Id, Provider = payment.PaymentMethod, TransactionCode = input.ProviderRefundCode, EventId = "refund:" + refund.Id, Amount = -refund.Amount, Status = "REFUNDED", ResponseData = "{}", CreatedAt = DateTimeOffset.UtcNow });
+            store.Set<OrderStatusHistory>().Add(new OrderStatusHistory { OrderId = order.Id, OldStatus = oldOrderStatus, NewStatus = order.Status, ChangedByAccountId = accountId, Note = "Hoàn tiền " + input.ProviderRefundCode, CreatedAt = DateTimeOffset.UtcNow });
             await UserNotifications.AddAsync(store, order.UserId, "REFUND_COMPLETED", "Đã hoàn tiền đơn " + order.OrderCode, "Mã xác nhận hoàn tiền: " + input.ProviderRefundCode, "Order", order.Id, ct);
         }
         else throw new BusinessException("Chuyển trạng thái hoàn tiền không hợp lệ", 409);
+        if (refund.Mode != "LEGACY_FULL")
+        {
+            var eventOrder = await store.Set<Payment>().Where(p => p.Id == refund.PaymentId).Select(p => p.OrderId).SingleAsync(ct);
+            store.Set<AfterSalesEvent>().Add(new AfterSalesEvent { ActorAccountId = accountId,OrderId = eventOrder,RefundId = id,Action = "REFUND_"+input.Status,Reason = input.Reason });
+        }
         Audit(accountId, "REFUND_" + input.Status, "Refund", id); await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);
     }
 
@@ -112,8 +147,16 @@ public sealed class RefundSettlementService(ICommerceStore store, IConfiguration
         var settlements = await (from settlement in store.Set<SellerSettlement>() join seller in store.Set<SellerOrder>() on settlement.SellerOrderId equals seller.Id where seller.OrderId == orderId select settlement).ToListAsync(ct);
         foreach (var settlement in settlements)
         {
+            var net = settlement.NetAmount-settlement.RefundedNet;
+            if (settlement.SettledAt != null && settlement.StoreId != null && net > 0)
+            {
+                await MarketplaceLedger.CoordinateAsync(store,settlement.StoreId.Value,ct);
+                MarketplaceLedger.Post(store,settlement.StoreId.Value,"REFUND_DEBIT",-net,$"refund:{refundId}:{settlement.Id}","Hoàn toàn bộ đơn hàng theo yêu cầu trước đây.",orderId);
+            }
             if (settlement.Status == "PENDING") settlement.Status = "CANCELLED";
-            else if (settlement.Status == "PAID" && settlement.NetAmount > 0) store.Set<SellerSettlementAdjustment>().Add(new SellerSettlementAdjustment { SellerSettlementId = settlement.Id, RefundId = refundId, Amount = settlement.NetAmount, RemainingAmount = settlement.NetAmount, Status = "OPEN", CreatedAt = DateTimeOffset.UtcNow });
+            else if (settlement.SettledAt == null && settlement.Status == "PAID" && net > 0) store.Set<SellerSettlementAdjustment>().Add(new SellerSettlementAdjustment { SellerSettlementId = settlement.Id, RefundId = refundId, Amount = net, RemainingAmount = net, Status = "OPEN", CreatedAt = DateTimeOffset.UtcNow });
+            store.Set<SettlementRefundAllocation>().Add(new SettlementRefundAllocation { RefundId = refundId,SettlementId = settlement.Id,GrossAmount = settlement.GrossAmount-settlement.RefundedGross,FeeAmount = settlement.FeeAmount-settlement.RefundedFee,NetAmount = net,PlatformVoucherSubsidy = settlement.PlatformVoucherSubsidy });
+            settlement.RefundedGross = settlement.GrossAmount;settlement.RefundedFee = settlement.FeeAmount;settlement.RefundedNet = settlement.NetAmount;
         }
     }
 
@@ -133,23 +176,7 @@ public sealed class RefundSettlementService(ICommerceStore store, IConfiguration
         await using var tx = await store.BeginTransactionAsync(ct); await RequireAdmin(accountId, ct);
         var settlement = await store.Set<SellerSettlement>().SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw new BusinessException("Không tìm thấy đối soát", 404);
         if (settlement.Status == "PAID") { if (settlement.PaidAmount > 0 && settlement.TransactionReference != input.TransactionReference) throw new BusinessException("Mã giao dịch không khớp", 409); return; }
-        var hold = config.GetValue<int>("Settlement:HoldDays");
-        if (hold < 0) throw new InvalidOperationException("Settlement hold must not be negative.");
-        if (settlement.Status != "PENDING" || settlement.CreatedAt.AddDays(hold) > DateTimeOffset.UtcNow) throw new BusinessException("Đối soát chưa đủ điều kiện thanh toán", 409);
-        var orderId = await store.Set<SellerOrder>().Where(x => x.Id == settlement.SellerOrderId).Select(x => x.OrderId).SingleAsync(ct);
-        if (!await store.Set<Order>().AnyAsync(x => x.Id == orderId && x.Status == "COMPLETED" && x.PaymentStatus == "PAID", ct)
-            || await (from refund in store.Set<Refund>() join payment in store.Set<Payment>() on refund.PaymentId equals payment.Id where payment.OrderId == orderId && (refund.Status == "PENDING" || refund.Status == "APPROVED") select refund.Id).AnyAsync(ct)) throw new BusinessException("Đơn hàng đang hoàn tiền hoặc chưa đủ điều kiện đối soát", 409);
-        var adjustments = await (from adjustment in store.Set<SellerSettlementAdjustment>() join original in store.Set<SellerSettlement>() on adjustment.SellerSettlementId equals original.Id where (settlement.StoreId != null ? original.StoreId == settlement.StoreId : original.StoreId == null && original.BrandId == settlement.BrandId) && adjustment.RemainingAmount > 0 orderby adjustment.CreatedAt, adjustment.Id select adjustment).ToListAsync(ct);
-        var amountToPay = settlement.NetAmount;
-        foreach (var adjustment in adjustments)
-        {
-            var recovered = Math.Min(amountToPay, adjustment.RemainingAmount); if (recovered == 0) break;
-            adjustment.RemainingAmount -= recovered; amountToPay -= recovered; if (adjustment.RemainingAmount == 0) adjustment.Status = "RECOVERED";
-            store.Set<SellerSettlementRecovery>().Add(new SellerSettlementRecovery { AdjustmentId = adjustment.Id, AppliedToSettlementId = id, Amount = recovered, CreatedAt = DateTimeOffset.UtcNow });
-        }
-        if (amountToPay > 0 && (string.IsNullOrWhiteSpace(input.TransactionReference) || input.TransactionReference.Length > 150)) throw new BusinessException("Cần mã chuyển tiền thực tế sau khi cấn trừ công nợ");
-        settlement.PaidAmount = amountToPay; settlement.TransactionReference = amountToPay == 0 ? "OFFSET:" + id : input.TransactionReference; settlement.Status = "PAID"; settlement.PaidAt = DateTimeOffset.UtcNow;
-        Audit(accountId, "PAY_SELLER_SETTLEMENT", "SellerSettlement", id); await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        throw new BusinessException("Doanh thu được tự động quyết toán vào số dư shop. Chuyển tiền qua yêu cầu rút tiền của shop, không thanh toán riêng từng đơn.",409);
     }
 
     public async Task<PageResult<SettlementAdjustmentDto>> AdjustmentsAsync(Guid accountId, CatalogQuery query, CancellationToken ct)

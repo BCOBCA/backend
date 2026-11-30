@@ -3,12 +3,32 @@ using BCOBCA.BLL.Services;
 using BCOBCA.DAL.Entities;
 using BCOBCA.DAL.Interfaces;
 using Microsoft.Extensions.Configuration;
+using Microsoft.EntityFrameworkCore;
+using BCOBCA.BLL.DTOs;
 
 namespace BCOBCA.Tests;
 
 internal static class TestOrders
 {
     public static OrderService Create(ICommerceStore store, IConfiguration config, IFinanceService finance) => new(store, config, finance, new TestShipping(config));
+
+    // Compatibility fixtures for rewards/refund tests representing early completion and
+    // affiliate approval persisted by the pre-protection release. New workflows are tested
+    // through carrier callbacks, receipt matching and the protection worker separately.
+    public static async Task CompleteLegacyAsync(ICommerceStore store,IConfiguration config,IFinanceService finance,Guid admin,Guid id)
+    {
+        await using var tx = await store.BeginTransactionAsync(default);
+        foreach(var shipment in await store.Set<Shipment>().Where(s => s.OrderId == id).ToArrayAsync())
+        { shipment.Status = "delivered";shipment.DeliveredAt = DateTimeOffset.UtcNow; }
+        await store.SaveChangesAsync(default);
+        await Create(store,config,finance).TransitionAsync(admin,id,new OrderStatusRequest("DELIVERED",true),default);
+        var order = await store.Set<Order>().SingleAsync(o => o.Id == id);
+        order.Status = "COMPLETED";order.CompletedAt = DateTimeOffset.UtcNow;order.SettledAt = order.CompletedAt;
+        await store.SaveChangesAsync(default);await tx.CommitAsync(default);
+    }
+
+    public static async Task ReloadSettlementsAsync(BCOBCA.DAL.Context.ApplicationDbContext db)
+    { foreach(var entry in db.ChangeTracker.Entries<SellerSettlement>().ToArray()) await entry.ReloadAsync(); }
 
     private sealed class TestShipping(IConfiguration config) : IShippingQuoteService
     {

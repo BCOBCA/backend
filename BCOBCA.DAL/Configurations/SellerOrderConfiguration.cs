@@ -10,6 +10,7 @@ public sealed class SellerOrderConfiguration : IEntityTypeConfiguration<SellerOr
     {
         builder.ToTable("SellerOrders");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.PlatformVoucherSubsidy).HasPrecision(18,2);
         builder.HasOne<Store>().WithMany().HasForeignKey(x => x.StoreId).OnDelete(DeleteBehavior.Restrict);
         builder.Property(x => x.OrderId).HasColumnType("uuid").IsRequired();
         builder.HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);

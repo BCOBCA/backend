@@ -104,6 +104,7 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
         var allocations = StoreSplitRules.Summarize(lines, pricing.Rates.ToDictionary(x => x.Key, x => x.Value.Fee), voucherSelection.ShippingDiscounts);
         var checkoutGroupId = order.Id;
         var children = new List<Order>();
+        var feeRate = await store.Set<PlatformFeeConfiguration>().Where(c => c.Id == PlatformFeeConfiguration.SingletonId).Select(c => c.PlatformFeeRate).SingleAsync(ct);
         foreach (var amounts in allocations)
         {
             var child = children.Count == 0 ? order : new Order
@@ -113,6 +114,7 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
                 Note = input.Note, IdempotencyKey = "child:" + Guid.NewGuid().ToString("N"), RequestHash = requestHash, CreatedAt = now
             };
             child.CheckoutGroupId = checkoutGroupId;
+            child.PlatformFeeRateSnapshot = feeRate;
             child.Subtotal = amounts.Subtotal; child.DiscountAmount = amounts.DiscountAmount;
             child.ShippingFee = amounts.ShippingFee; child.ShippingDiscountAmount = amounts.ShippingDiscountAmount; child.TotalAmount = amounts.TotalAmount;
             var childLines = lines.Where(x => x.StoreId == amounts.StoreId).ToList();
@@ -132,11 +134,13 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
                 payload["payment_type_id"] = 1;
                 payload["cod_amount"] = (int)child.TotalAmount;
                 payload["note"] = child.Note;
-                store.Set<Shipment>().Add(new Shipment { OrderId = child.Id, Carrier = "GHN", Status = "PENDING",
-                    GhnShopId = draft.ShopId, RequestJson = payload.ToJsonString() });
+                var shipment = new Shipment { OrderId = child.Id, Carrier = "GHN", Status = "PENDING",
+                    GhnShopId = draft.ShopId, RequestJson = payload.ToJsonString() };
+                store.Set<Shipment>().Add(shipment);
+                store.Set<ShippingCharge>().Add(new ShippingCharge { ShipmentId = shipment.Id,StoreId = amounts.StoreId,EstimatedAmount = child.ShippingFee,Payer = "PLATFORM",Reference = "estimate:"+shipment.Id,Reason = "Phí giao hàng dự kiến khi đặt đơn; chờ hóa đơn thực tế." });
             }
             await AffiliateSources.CaptureAsync(store, child, childLines, affiliateVisitToken ?? input.AffiliateVisitToken, ct);
-            foreach (var group in childLines.GroupBy(x => x.BrandId)) store.Set<SellerOrder>().Add(new SellerOrder { OrderId = child.Id, BrandId = group.Key, StoreId = amounts.StoreId, Status = "PENDING", Subtotal = group.Sum(x => x.UnitPrice * x.Quantity), DiscountAmount = group.Sum(x => x.DiscountAmount), TotalAmount = group.Sum(x => x.TotalPrice), CreatedAt = now });
+            foreach (var group in childLines.GroupBy(x => x.BrandId)) store.Set<SellerOrder>().Add(new SellerOrder { OrderId = child.Id, BrandId = group.Key, StoreId = amounts.StoreId, Status = "PENDING", Subtotal = group.Sum(x => x.UnitPrice * x.Quantity), DiscountAmount = group.Sum(x => x.DiscountAmount), TotalAmount = group.Sum(x => x.TotalPrice), PlatformVoucherSubsidy = group.Sum(x => x.PlatformVoucherSubsidy), CreatedAt = now });
             store.Set<Payment>().Add(new Payment { OrderId = child.Id, PaymentMethod = "COD", Amount = child.TotalAmount, Currency = "VND", Status = "PENDING", CreatedAt = now });
             store.Set<OrderStatusHistory>().Add(new OrderStatusHistory { OrderId = child.Id, OldStatus = "", NewStatus = "PENDING", Note = "Tạo đơn hàng", CreatedAt = now });
             await UserNotifications.AddAsync(store, userId, "ORDER_CREATED", "Đã tạo đơn hàng " + child.OrderCode, "Đơn hàng của bạn đang chờ xác nhận.", "Order", child.Id, ct);
@@ -222,7 +226,9 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
         if (string.IsNullOrWhiteSpace(quote.ShippingAddress)) throw new BusinessException("Chưa xác minh được địa chỉ nhận hàng. Vui lòng thử lại", 503);
         order.ShippingAddress = quote.ShippingAddress;
         var rates = quote.Rates;
-        var result = StoreVoucherPricing.Apply(lines, contexts, categories, rates.ToDictionary(x => x.Key, x => x.Value.Fee), level, codes, autoSelect, collected, now);
+        var sponsored = await store.Set<MarketplaceFinanceConfiguration>().Select(c => c.SponsorStandardShipping).SingleAsync(ct);
+        var result = StoreVoucherPricing.Apply(lines, contexts, categories, sponsored ? zeroFees : rates.ToDictionary(x => x.Key, x => x.Value.Fee), level, codes, autoSelect, collected, now);
+        if (sponsored) result = result with { ShippingDiscounts = rates.ToDictionary(x => x.Key,x => x.Value.Fee) };
         order.DiscountAmount = lines.Sum(x => x.DiscountAmount); order.ShippingFee = rates.Values.Sum(x => x.Fee); order.ShippingDiscountAmount = result.ShippingDiscounts.Values.Sum();
         return new(result, rates);
     }
@@ -234,7 +240,7 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
         if (query.CheckoutGroupId is not null) source = source.Where(x => x.CheckoutGroupId == query.CheckoutGroupId);
         if (query.Status is not null)
         {
-            if (query.Status is not ("PENDING" or "CONFIRMED" or "READY" or "SHIPPING" or "COMPLETED" or "CANCELLED" or "REFUNDED")) throw new BusinessException("Trạng thái không hợp lệ", 400);
+            if (query.Status is not ("PENDING" or "CONFIRMED" or "READY" or "SHIPPING" or "DELIVERED" or "COMPLETED" or "RETURNED" or "CANCELLED" or "REFUNDED")) throw new BusinessException("Trạng thái không hợp lệ", 400);
             source = source.Where(x => x.Status == query.Status);
         }
         var summaries = await Summaries(source.OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id).Skip((page - 1) * size).Take(size)).ToListAsync(ct);
@@ -251,7 +257,7 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
     }
 
     private IQueryable<OrderSummaryDto> Summaries(IQueryable<Order> source) => source.Select(x => new OrderSummaryDto(x.Id, x.OrderCode, x.Status, x.PaymentStatus, x.TotalAmount, x.CreatedAt,
-        (from line in store.Set<OrderItem>() join seller in store.Set<Store>().IgnoreQueryFilters() on line.StoreId equals seller.Id where line.OrderId == x.Id orderby line.Id select seller.Name).FirstOrDefault(), null, x.Status != "CANCELLED" && (x.CompletedAt != null || store.Set<Shipment>().Any(s => s.OrderId == x.Id && s.DeliveredAt != null))));
+        (from line in store.Set<OrderItem>() join seller in store.Set<Store>().IgnoreQueryFilters() on line.StoreId equals seller.Id where line.OrderId == x.Id orderby line.Id select seller.Name).FirstOrDefault(), null, x.Status != "CANCELLED" && (x.DeliveredAt != null || x.CompletedAt != null || store.Set<Shipment>().Any(s => s.OrderId == x.Id && s.DeliveredAt != null))));
 
     private async Task<OrderDto> CheckoutResultAsync(Guid userId, Order order, CancellationToken ct)
     {
@@ -274,7 +280,7 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
         var shipments = await store.Set<Shipment>().AsNoTracking().Where(x => x.OrderId == id).OrderBy(x => x.ShippedAt).Take(50).Select(x => new ShipmentDto(x.Id, x.Carrier, x.TrackingCode, x.Status, x.ShippedAt, x.DeliveredAt)).ToListAsync(ct);
         var history = await store.Set<OrderStatusHistory>().AsNoTracking().Where(x => x.OrderId == id).OrderBy(x => x.CreatedAt).Select(x => new OrderHistoryDto(x.OldStatus, x.NewStatus, x.Note, x.CreatedAt)).ToListAsync(ct);
         var paymentMethod = await store.Set<Payment>().AsNoTracking().Where(x => x.OrderId == id).Select(x => x.PaymentMethod).FirstOrDefaultAsync(ct);
-        return new(order.Id, order.OrderCode, order.Status, order.PaymentStatus, order.Subtotal, order.DiscountAmount, order.ShippingFee, order.TotalAmount, order.RecipientName, order.RecipientPhone, order.ShippingAddress, order.CreatedAt, items, shipments, history, order.ShippingDiscountAmount, paymentMethod, order.CheckoutGroupId, CanReview: order.Status != "CANCELLED" && (order.CompletedAt != null || shipments.Any(s => s.DeliveredAt != null)));
+        return new(order.Id, order.OrderCode, order.Status, order.PaymentStatus, order.Subtotal, order.DiscountAmount, order.ShippingFee, order.TotalAmount, order.RecipientName, order.RecipientPhone, order.ShippingAddress, order.CreatedAt, items, shipments, history, order.ShippingDiscountAmount, paymentMethod, order.CheckoutGroupId, CanReview: order.Status != "CANCELLED" && (order.DeliveredAt != null || order.CompletedAt != null || shipments.Any(s => s.DeliveredAt != null)),DeliveredAt: order.DeliveredAt,ProtectionExpiresAt: order.ProtectionExpiresAt,CompletedAt: order.CompletedAt,SettledAt: order.SettledAt);
     }
 
     public async Task<OrderDto?> FindRequestAsync(Guid userId, string key, CancellationToken ct)
@@ -341,9 +347,43 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
             if (order.Status == "CONFIRMED") await ChangeAsync(order, "READY", null, false, ct);
             await ChangeAsync(order, "SHIPPING", null, false, ct);
         }
-        if (status == "delivered" && codCollected && order.Status == "SHIPPING") await ChangeAsync(order, "COMPLETED", null, true, ct);
+        if (status == "delivered")
+        {
+            var deliveryShipments = await store.Set<Shipment>().Where(s => s.OrderId == orderId && s.Status != "CANCELLED" && s.Status != "cancel").ToArrayAsync(ct);
+            if (order.Status == "SHIPPING" && deliveryShipments.All(s => s.Status == "delivered" || s.Status == "DELIVERED")) await ChangeAsync(order,"DELIVERED",null,codCollected,ct);
+            else if ((order.Status is "DELIVERED" or "COMPLETED") && codCollected)
+            {
+                await RecordDeliveryPaymentAsync(order,true,DateTimeOffset.UtcNow,ct);
+                await store.SaveChangesAsync(ct);
+                if (order.PaymentStatus == "PAID") await finance.AccrueOrderAsync(order.Id,ct);
+            }
+        }
         if (status == "cancel" && order.Status is "PENDING" or "CONFIRMED" or "READY" && order.PaymentStatus == "UNPAID")
             await ChangeAsync(order, "CANCELLED", null, false, ct);
+        if (status == "returned" && order.Status == "SHIPPING")
+        {
+            var shipments = await store.Set<Shipment>().Where(s => s.OrderId == orderId).ToArrayAsync(ct);
+            if (shipments.All(s => s.Status is "returned" or "RETURNED" or "cancel" or "CANCELLED"))
+            {
+                foreach (var reservation in await store.Set<InventoryReservation>().Where(r => r.OrderId == orderId && r.Status == "HELD").ToArrayAsync(ct))
+                {
+                    var variant = await store.Set<ProductVariant>().SingleAsync(v => v.Id == reservation.VariantId,ct);
+                    variant.ReservedQuantity -= reservation.Quantity;reservation.Status = "RELEASED";
+                }
+                order.Status = "RETURNED";
+                foreach (var seller in await store.Set<SellerOrder>().Where(s => s.OrderId == orderId).ToArrayAsync(ct)) seller.Status = "RETURNED";
+                var payment = await store.Set<Payment>().SingleAsync(p => p.OrderId == orderId,ct);
+                if (payment.PaidAt != null && !await store.Set<Refund>().AnyAsync(r => r.PaymentId == payment.Id && r.Status != "REJECTED",ct))
+                {
+                    var refund = new Refund { PaymentId = payment.Id,Amount = payment.Amount,Reason = "Vận chuyển đã hoàn hàng về shop, cần admin đối chiếu và hoàn tiền khách đã trả.",Mode = "DELIVERY_FAILURE",ReturnStage = "ESCALATED",Status = "PENDING",IdempotencyKey = "carrier-return:"+orderId,RequestHash = "carrier-return:"+orderId,CreatedAt = DateTimeOffset.UtcNow };
+                    store.Set<Refund>().Add(refund);
+                    foreach (var item in await store.Set<OrderItem>().Where(i => i.OrderId == orderId).ToArrayAsync(ct)) store.Set<RefundLine>().Add(new RefundLine { RefundId = refund.Id,OrderItemId = item.Id,Quantity = item.Quantity,Amount = item.TotalPrice });
+                }
+                store.Set<OrderStatusHistory>().Add(new OrderStatusHistory { OrderId = orderId,OldStatus = "SHIPPING",NewStatus = "RETURNED",CreatedAt = DateTimeOffset.UtcNow,Note = "Vận chuyển xác nhận hoàn hàng về shop. Phí và khoản hoàn tiền được xử lý riêng." });
+                await UserNotifications.AddAsync(store,order.UserId,"ORDER_RETURNED","Đơn hàng "+order.OrderCode,"Vận chuyển đã hoàn hàng về shop. Nếu đã thanh toán, yêu cầu hoàn tiền được chuyển admin kiểm tra.","Order",orderId,ct);
+                await store.SaveChangesAsync(ct);
+            }
+        }
     }
 
     private async Task ChangeAsync(Order order, string status, Guid? accountId, bool confirmCod, CancellationToken ct, string? note = null, string? buyerMessage = null, string? sellerMessage = null)
@@ -352,21 +392,24 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
         await using var tx = store.HasTransaction ? null : await store.BeginTransactionAsync(ct);
         var now = DateTimeOffset.UtcNow;
         if (status == "CANCELLED" && order.PaymentStatus != "UNPAID") throw new BusinessException("Cần quy trình hoàn tiền cho đơn đã thanh toán", 409);
-        if (status is "CANCELLED" or "COMPLETED")
+        if (status == "COMPLETED") throw new BusinessException("Đơn được tự động hoàn thành sau 168 giờ bảo vệ và xác nhận tiền về sàn.",409);
+        if (status is "CANCELLED" or "DELIVERED")
         {
-            if (status == "COMPLETED")
+            if (status == "DELIVERED")
             {
-                var payment = await store.Set<Payment>().SingleAsync(x => x.OrderId == order.Id, ct);
-                if (payment.PaymentMethod != "COD" || !confirmCod) throw new BusinessException("Cần xác nhận đã thu tiền COD", 409);
-                payment.Status = "PAID"; payment.PaidAt = now; order.PaymentStatus = "PAID"; order.CompletedAt = now;
-                store.Set<PaymentTransaction>().Add(new PaymentTransaction { PaymentId = payment.Id, Provider = "COD", TransactionCode = order.OrderCode, EventId = "cod:" + order.Id, Amount = payment.Amount, Status = "SUCCESS", ResponseData = "{}", CreatedAt = now });
+                var shipments = await store.Set<Shipment>().Where(s => s.OrderId == order.Id && s.Status != "CANCELLED" && s.Status != "cancel").ToArrayAsync(ct);
+                if (shipments.Any(s => s.Carrier == "GHN" && s.Status != "delivered" && s.Status != "DELIVERED"))
+                    throw new BusinessException("Đơn chưa được xác nhận giao thành công đủ các vận đơn.",409);
+                order.DeliveredAt ??= shipments.Select(s => s.DeliveredAt).Max() ?? now;
+                order.ProtectionExpiresAt ??= order.DeliveredAt.Value.AddDays(7);
+                await RecordDeliveryPaymentAsync(order,confirmCod,now,ct);
             }
             foreach (var reservation in await store.Set<InventoryReservation>().Where(x => x.OrderId == order.Id && x.Status == "HELD").ToListAsync(ct))
             {
                 var variant = await store.Set<ProductVariant>().SingleAsync(x => x.Id == reservation.VariantId, ct);
                 variant.ReservedQuantity -= reservation.Quantity;
-                if (status == "COMPLETED") { variant.StockQuantity -= reservation.Quantity; store.Set<InventoryMovement>().Add(new InventoryMovement { VariantId = variant.Id, OrderId = order.Id, Quantity = -reservation.Quantity, Type = "SALE", CreatedAt = now }); }
-                reservation.Status = status == "COMPLETED" ? "CONSUMED" : "RELEASED";
+                if (status == "DELIVERED") { variant.StockQuantity -= reservation.Quantity; store.Set<InventoryMovement>().Add(new InventoryMovement { VariantId = variant.Id, OrderId = order.Id, Quantity = -reservation.Quantity, Type = "SALE", CreatedAt = now }); }
+                reservation.Status = status == "DELIVERED" ? "CONSUMED" : "RELEASED";
             }
             if (status == "CANCELLED")
             {
@@ -392,15 +435,23 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
             }
         }
         if (status == "CONFIRMED") order.ConfirmedAt = now;
-        if (status is "COMPLETED" or "CANCELLED")
-            foreach (var shipment in await store.Set<Shipment>().Where(x => x.OrderId == order.Id && x.Status != "CANCELLED").ToListAsync(ct)) { shipment.Status = status == "COMPLETED" ? "DELIVERED" : "CANCELLED"; if (status == "COMPLETED") shipment.DeliveredAt = now; }
+        if (status == "CANCELLED")
+            foreach (var shipment in await store.Set<Shipment>().Where(x => x.OrderId == order.Id && x.Status != "CANCELLED").ToListAsync(ct)) shipment.Status = "CANCELLED";
         store.Set<OrderStatusHistory>().Add(new OrderStatusHistory { OrderId = order.Id, OldStatus = order.Status, NewStatus = status, ChangedByAccountId = accountId, Note = note ?? "", CreatedAt = now });
         order.Status = status;
-        var label = status switch { "CONFIRMED" => "Đơn hàng của bạn đã được xác nhận.", "READY" => "Đơn hàng của bạn đã sẵn sàng giao.", "SHIPPING" => "Đơn hàng của bạn đang được giao.", "COMPLETED" => "Đơn hàng của bạn đã hoàn thành.", "CANCELLED" => "Đơn hàng của bạn đã được hủy.", _ => status };
+        var label = status switch { "CONFIRMED" => "Đơn hàng của bạn đã được xác nhận.", "READY" => "Đơn hàng của bạn đã sẵn sàng giao.", "SHIPPING" => "Đơn hàng của bạn đang được giao.", "DELIVERED" => "Đã giao thành công. Bạn được bảo vệ quyền trả hàng trong 7 ngày.", "COMPLETED" => "Đơn hàng của bạn đã hoàn thành.", "CANCELLED" => "Đơn hàng của bạn đã được hủy.", _ => status };
         await UserNotifications.AddAsync(store, order.UserId, "ORDER_STATUS", "Đơn hàng " + order.OrderCode, buyerMessage ?? label, "Order", order.Id, ct, sellerMessage);
         foreach (var seller in await store.Set<SellerOrder>().Where(x => x.OrderId == order.Id).ToListAsync(ct)) seller.Status = status;
         await store.SaveChangesAsync(ct);
-        if (status == "COMPLETED") await finance.AccrueOrderAsync(order.Id, ct);
+        if (status == "DELIVERED" && order.PaymentStatus == "PAID") await finance.AccrueOrderAsync(order.Id, ct);
         if (tx is not null) await tx.CommitAsync(ct);
+    }
+
+    private async Task RecordDeliveryPaymentAsync(Order order,bool confirmCod,DateTimeOffset now,CancellationToken ct)
+    {
+        var payment = await store.Set<Payment>().SingleAsync(p => p.OrderId == order.Id,ct);
+        if (payment.PaymentMethod != "COD" || !confirmCod || payment.Status != "PENDING") return;
+        payment.Status = "PAID";payment.PaidAt = now;order.PaymentStatus = "PAID";
+        store.Set<PaymentTransaction>().Add(new PaymentTransaction { PaymentId = payment.Id,Provider = "COD",TransactionCode = order.OrderCode,EventId = "cod:"+order.Id,Amount = payment.Amount,Status = "SUCCESS",ResponseData = "{}",CreatedAt = now });
     }
 }

@@ -1,0 +1,110 @@
+using System.Text;
+using BCOBCA.BLL.Common;
+using BCOBCA.BLL.DTOs;
+using BCOBCA.DAL.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace BCOBCA.BLL.Services;
+
+public sealed partial class AdminFinanceService
+{
+    private IQueryable<FinanceRecordDto> RecordsSource(string section,DateTimeOffset at)
+    {
+        var names = store.Set<Store>().IgnoreQueryFilters();
+        switch (section)
+        {
+            case "COD_TRANSFERS":
+                return store.Set<CarrierCodTransfer>().Select(t=>new FinanceRecordDto{Id=t.Id,Type="COD_TRANSFER",Code=t.Code,StoreName="GHN",Amount=t.Amount,FeeAmount=0,SecondaryAmount=0,Status=t.Status,Reference=t.BankReference,Reason=t.Note,CreatedAt=t.CreatedAt});
+            case "COD_SHIPMENTS":
+                return from s in store.Set<Shipment>() join p in store.Set<Payment>() on s.OrderId equals p.OrderId
+                    where s.Carrier=="GHN" && p.PaymentMethod=="COD" && s.CollectedCodAmount>0
+                    let matched=store.Set<PlatformReceipt>().Where(r=>r.PaymentId==p.Id).Sum(r=>(decimal?)r.Amount)??0
+                    let reserved=(from l in store.Set<CarrierCodLine>() join t in store.Set<CarrierCodTransfer>() on l.TransferId equals t.Id join sibling in store.Set<Shipment>() on l.ShipmentId equals sibling.Id where sibling.OrderId==s.OrderId&&t.Status=="PENDING" select (decimal?)l.Amount).Sum()??0
+                    select new FinanceRecordDto{Id=s.Id,Type="SHIPMENT",Code=s.TrackingCode,OrderId=s.OrderId,StoreName="GHN",Amount=s.CollectedCodAmount,FeeAmount=matched+reserved,SecondaryAmount=s.CollectedCodAmount-matched-reserved,Status=s.Status,Reference="",Reason="COD đã thu chưa nhận/chưa phân bổ cho yêu cầu khác.",CreatedAt=s.DeliveredAt??p.PaidAt??p.CreatedAt};
+            case "CLAIMS":
+                return from c in store.Set<CarrierCompensation>() join shipment in store.Set<Shipment>() on c.ShipmentId equals shipment.Id
+                       select new FinanceRecordDto { Id=c.Id,Type="CARRIER_CLAIM",Code=shipment.TrackingCode,OrderId=shipment.OrderId,Amount=c.ClaimedAmount,FeeAmount=c.ApprovedAmount??0,SecondaryAmount=c.Status=="PAID"?c.ApprovedAmount??0:0,Status=c.Status,Reference=c.Reference,Reason=c.Reason+"\n"+c.Resolution,CreatedAt=c.CreatedAt };
+            case "STORES": case "DEBTS":
+                var shops = ShopBalances(at);if (section == "DEBTS") shops = shops.Where(s => s.Debt > 0);
+                return shops.Select(s => new FinanceRecordDto { Id = s.StoreId, Type = "SHOP_BALANCE", Code = s.StoreName, OrderId = null, StoreId = s.StoreId, StoreName = s.StoreName, Amount = s.Available, FeeAmount = s.Debt, SecondaryAmount = s.Pending, Status = s.Debt > 0 ? "DEBT" : "AVAILABLE", Reference = "", Reason = "Tiền chờ gồm khoản tạm giữ do tranh chấp.", CreatedAt = at });
+            case "SETTLEMENTS":
+                var disputed = MarketplaceLedger.DisputedOrderIds(store);var received = MarketplaceLedger.ReceivedOrderIds(store);
+                return from s in store.Set<SellerSettlement>() join so in store.Set<SellerOrder>() on s.SellerOrderId equals so.Id join o in store.Set<Order>() on so.OrderId equals o.Id
+                       select new FinanceRecordDto { Id = s.Id, Type = "SETTLEMENT", Code = o.OrderCode, OrderId = o.Id, StoreId = s.StoreId, StoreName = names.Where(n => n.Id == s.StoreId).Select(n => n.Name).FirstOrDefault() ?? "Cửa hàng cũ", Amount = s.NetAmount-s.RefundedNet, FeeAmount = s.FeeAmount-s.RefundedFee, SecondaryAmount = s.GrossAmount-s.RefundedGross, Status = s.Status == "PAID" ? "PAID" : s.Status == "CANCELLED" ? "CANCELLED" : o.FinanceReviewRequired ? "FINANCE_REVIEW" : disputed.Contains(o.Id) ? "RETURN_HOLD" : s.SettledAt != null ? "SETTLED" : !received.Contains(o.Id) ? "WAITING_FUNDS" : "PROTECTION", Reference = s.TransactionReference, Reason = "Doanh thu tự quyết toán sau bảo vệ và xác nhận tiền thực nhận.", CreatedAt = s.CreatedAt };
+            case "CARRIER":
+                return store.Set<CarrierReconciliation>().Select(b => new FinanceRecordDto { Id = b.Id, Type = "CARRIER_BATCH", Code = b.Reference, OrderId = null, StoreId = null, StoreName = b.Carrier, Amount = b.CashReceived, FeeAmount = b.FeeOffset, SecondaryAmount = b.Difference, Status = b.Status, Reference = b.BankReference, Reason = b.Note, CreatedAt = b.OccurredAt });
+            case "CHARGES":
+                return from c in store.Set<ShippingCharge>() join shipment in store.Set<Shipment>() on c.ShipmentId equals shipment.Id join o in store.Set<Order>() on shipment.OrderId equals o.Id
+                       select new FinanceRecordDto { Id = c.Id, Type = c.Kind, Code = shipment.TrackingCode, OrderId = o.Id, StoreId = c.StoreId, StoreName = names.Where(n => n.Id == c.StoreId).Select(n => n.Name).FirstOrDefault() ?? "", Amount = c.ActualAmount ?? c.EstimatedAmount, FeeAmount = c.OffsetAmount+c.CashPaidAmount, SecondaryAmount = c.EstimatedAmount, Status = c.Payer == "CARRIER" ? "CARRIER_ABSORBED" : c.ActualAmount == null ? "ESTIMATED" : c.OffsetAmount+c.CashPaidAmount == c.ActualAmount ? "PAID" : "PAYABLE", Reference = c.Reference, Reason = c.Payer+": "+c.Reason, CreatedAt = c.CreatedAt };
+            case "WITHDRAWALS":
+                return store.Set<ShopWithdrawal>().Select(w => new FinanceRecordDto { Id = w.Id, Type = "SHOP_WITHDRAWAL", Code = w.BankName+" "+w.MaskedAccountNumber, OrderId = null, StoreId = w.StoreId, StoreName = names.Where(n => n.Id == w.StoreId).Select(n => n.Name).FirstOrDefault() ?? "", Amount = w.Amount, FeeAmount = 0, SecondaryAmount = 0, Status = w.Status, Reference = w.TransferReference, Reason = w.Reason, CreatedAt = w.CreatedAt });
+            case "REFUNDS":
+                return from r in store.Set<Refund>() join p in store.Set<Payment>() on r.PaymentId equals p.Id join o in store.Set<Order>() on p.OrderId equals o.Id
+                       let shop = store.Set<OrderItem>().Where(i => i.OrderId == o.Id).Select(i => i.StoreId).FirstOrDefault()
+                       select new FinanceRecordDto { Id = r.Id, Type = r.ReturnStage, Code = o.OrderCode, OrderId = o.Id, StoreId = shop, StoreName = names.Where(n => n.Id == shop).Select(n => n.Name).FirstOrDefault() ?? "", Amount = r.Amount, FeeAmount = r.FeeReversal, SecondaryAmount = r.SellerNetReversal, Status = r.Status, Reference = r.ProviderRefundCode, Reason = r.Reason, CreatedAt = r.CreatedAt };
+            case "COMPLAINTS":
+                return from c in store.Set<OrderComplaint>() join o in store.Set<Order>() on c.OrderId equals o.Id
+                       let shop = store.Set<OrderItem>().Where(i => i.OrderId == o.Id).Select(i => i.StoreId).FirstOrDefault()
+                       select new FinanceRecordDto { Id = c.Id, Type = "COMPLAINT", Code = o.OrderCode, OrderId = o.Id, StoreId = shop, StoreName = names.Where(n => n.Id == shop).Select(n => n.Name).FirstOrDefault() ?? "", Amount = 0, FeeAmount = 0, SecondaryAmount = 0, Status = c.Status, Reference = c.Resolution, Reason = c.Subject, CreatedAt = c.CreatedAt };
+            case "PAYMENTS":
+                return from p in store.Set<Payment>() join o in store.Set<Order>() on p.OrderId equals o.Id
+                       let shop = store.Set<OrderItem>().Where(i => i.OrderId == o.Id).Select(i => i.StoreId).FirstOrDefault()
+                       let matched = store.Set<PlatformReceipt>().Where(r => r.PaymentId == p.Id).Sum(r => (decimal?)r.Amount) ?? 0
+                       select new FinanceRecordDto { Id = p.Id, Type = p.PaymentMethod, Code = o.OrderCode, OrderId = o.Id, StoreId = shop, StoreName = names.Where(n => n.Id == shop).Select(n => n.Name).FirstOrDefault() ?? "", Amount = p.Amount, FeeAmount = matched, SecondaryAmount = p.Amount-matched, Status = p.Status, Reference = p.ProviderReference, Reason = "Thanh toán khách hàng; không đồng nghĩa tiền đã về sàn.", CreatedAt = p.PaidAt ?? p.CreatedAt };
+            case "SHIPMENTS":
+                return from s in store.Set<Shipment>() join o in store.Set<Order>() on s.OrderId equals o.Id
+                       let shop = store.Set<OrderItem>().Where(i => i.OrderId == o.Id).Select(i => i.StoreId).FirstOrDefault()
+                       let paid = store.Set<Payment>().Where(p => p.OrderId == o.Id).Select(p => p.Amount).FirstOrDefault()
+                       let matched = (from r in store.Set<PlatformReceipt>() join p in store.Set<Payment>() on r.PaymentId equals p.Id where p.OrderId == o.Id select (decimal?)r.Amount).Sum() ?? 0
+                       select new FinanceRecordDto { Id = s.Id, Type = "SHIPMENT", Code = s.TrackingCode, OrderId = o.Id, StoreId = shop, StoreName = names.Where(n => n.Id == shop).Select(n => n.Name).FirstOrDefault() ?? "", Amount = s.CollectedCodAmount, FeeAmount = matched, SecondaryAmount = paid, Status = s.Status, Reference = o.OrderCode, Reason = "Tiền thu hộ phải được đối chiếu với chứng từ chuyển về sàn.", CreatedAt = s.DeliveredAt ?? o.CreatedAt };
+            case "TRANSACTIONS":
+                var internalEntries = from l in store.Set<ShopLedgerEntry>()
+                                      select new FinanceRecordDto { Id = l.Id, Type = l.Type, Code = l.Reference, OrderId = l.OrderId, StoreId = l.StoreId, StoreName = names.Where(n => n.Id == l.StoreId).Select(n => n.Name).FirstOrDefault() ?? "", Amount = l.CashAmount != 0 ? l.CashAmount : l.Amount, FeeAmount = l.OffsetAmount, SecondaryAmount = l.CashAmount, Status = "POSTED", Reference = l.Reference, Reason = l.Reason, CreatedAt = l.CreatedAt };
+                var receipts = from r in store.Set<PlatformReceipt>() join p in store.Set<Payment>() on r.PaymentId equals p.Id join o in store.Set<Order>() on p.OrderId equals o.Id
+                               select new FinanceRecordDto { Id = r.Id, Type = r.Source == "COD" ? "COD_RECEIPT" : "ONLINE_RECEIPT", Code = o.OrderCode, OrderId = o.Id, StoreId = null, StoreName = "", Amount = r.CashAmount, FeeAmount = r.OffsetAmount, SecondaryAmount = r.Amount, Status = "CONFIRMED", Reference = r.Reference, Reason = "Biên nhận khớp thanh toán.", CreatedAt = r.ReceivedAt };
+                var refunds = from r in store.Set<Refund>() join p in store.Set<Payment>() on r.PaymentId equals p.Id join o in store.Set<Order>() on p.OrderId equals o.Id where r.Status == "COMPLETED" && r.CompletedAt != null
+                              select new FinanceRecordDto { Id = r.Id, Type = "REFUND_PAID", Code = o.OrderCode, OrderId = o.Id, StoreId = null, StoreName = "", Amount = -r.Amount, FeeAmount = 0, SecondaryAmount = -r.Amount, Status = "COMPLETED", Reference = r.ProviderRefundCode, Reason = r.Reason, CreatedAt = r.CompletedAt!.Value };
+                var legacy = from s in store.Set<SellerSettlement>() join so in store.Set<SellerOrder>() on s.SellerOrderId equals so.Id join o in store.Set<Order>() on so.OrderId equals o.Id where s.Status == "PAID" && s.PaidAt != null
+                             select new FinanceRecordDto { Id = s.Id, Type = "LEGACY_SHOP_PAID", Code = o.OrderCode, OrderId = o.Id, StoreId = s.StoreId, StoreName = names.Where(n => n.Id == s.StoreId).Select(n => n.Name).FirstOrDefault() ?? "", Amount = -s.PaidAmount, FeeAmount = 0, SecondaryAmount = -s.PaidAmount, Status = "PAID", Reference = s.TransactionReference, Reason = "Chi trả theo quy trình cũ.", CreatedAt = s.PaidAt!.Value };
+                var compensation = from c in store.Set<CarrierCompensation>() join shipment in store.Set<Shipment>() on c.ShipmentId equals shipment.Id
+                                   where c.Status=="PAID"&&c.ReceivedAt!=null
+                                   select new FinanceRecordDto { Id=c.Id,Type="CARRIER_COMPENSATION",Code=shipment.TrackingCode,OrderId=shipment.OrderId,StoreId=null,StoreName="",Amount=c.ApprovedAmount??0,FeeAmount=0,SecondaryAmount=c.ApprovedAmount??0,Status="RECEIVED_COMPENSATION",Reference=c.BankReference,Reason=c.Resolution,CreatedAt=c.ReceivedAt!.Value };
+                return internalEntries.Concat(receipts).Concat(refunds).Concat(legacy).Concat(compensation);
+            default: throw new BusinessException("Nhóm tài chính không hợp lệ.");
+        }
+    }
+    private IQueryable<FinanceRecordDto> Filter(string section,FinancePeriod q)
+    {
+        var (from,end,at) = Range(q);var source = RecordsSource(section,at);
+        if (section is not ("STORES" or "DEBTS")) source = source.Where(r => r.CreatedAt >= from && r.CreatedAt < end);
+        if (!string.IsNullOrWhiteSpace(q.Search)) { var search = q.Search.Trim();source = source.Where(r => r.Code.Contains(search) || r.StoreName.Contains(search) || r.Reference.Contains(search)); }
+        if (q.StoreId != null) source = source.Where(r => r.StoreId == q.StoreId);
+        if (q.Status is not (null or "" or "ALL")) source = source.Where(r => r.Status == q.Status);
+        return source;
+    }
+    public async Task<PageResult<FinanceRecordDto>> RecordsAsync(Guid actor,string section,FinancePeriod q,CancellationToken ct)
+    {
+        await ledger.RequireAdminAsync(actor,ct);var source = Filter(section,q);var total = await source.CountAsync(ct);
+        return new(await source.OrderByDescending(r => r.CreatedAt).ThenBy(r => r.Id).Skip((q.Page-1)*q.PageSize).Take(q.PageSize).ToArrayAsync(ct),q.Page,q.PageSize,total);
+    }
+    public async Task<FinanceShopBalanceDto> ShopAsync(Guid actor,Guid id,FinancePeriod q,CancellationToken ct)
+    {
+        await ledger.RequireAdminAsync(actor,ct);var (_,_,at) = Range(q);
+        return await ShopBalances(at).SingleOrDefaultAsync(s => s.StoreId == id,ct) ?? throw new BusinessException("Không tìm thấy shop.",404);
+    }
+    public async Task<string> ExportAsync(Guid actor,string section,FinancePeriod q,CancellationToken ct)
+    {
+        await ledger.RequireAdminAsync(actor,ct);var source = Filter(section,q);
+        // Entire filtered result, with an explicit cap instead of silently exporting only one page.
+        if (await source.CountAsync(ct) > 50000) throw new BusinessException("Báo cáo vượt 50.000 dòng. Chọn khoảng thời gian nhỏ hơn.",409);
+        var rows = await source.OrderByDescending(r => r.CreatedAt).ThenBy(r => r.Id).ToArrayAsync(ct);
+        static string Cell(string value)
+        {
+            if (value.Length > 0 && "=+-@\t\r".Contains(value[0])) value = "'"+value;
+            return "\""+value.Replace("\"","\"\"")+"\"";
+        }
+        var b = new StringBuilder("Thời gian,Mã,Loại,Shop,Số tiền,Phí hoặc công nợ,Số tiền liên quan,Trạng thái,Tham chiếu,Nội dung\r\n");
+        foreach (var row in rows) b.AppendLine(string.Join(",",new[] { Cell(row.CreatedAt.ToOffset(TimeSpan.FromHours(7)).ToString("yyyy-MM-dd HH:mm:ss")),Cell(row.Code),Cell(row.Type),Cell(row.StoreName),row.Amount.ToString(System.Globalization.CultureInfo.InvariantCulture),row.FeeAmount.ToString(System.Globalization.CultureInfo.InvariantCulture),row.SecondaryAmount.ToString(System.Globalization.CultureInfo.InvariantCulture),Cell(row.Status),Cell(row.Reference),Cell(row.Reason) }));
+        return b.ToString();
+    }
+}

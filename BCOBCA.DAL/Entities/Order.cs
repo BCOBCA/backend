@@ -20,6 +20,11 @@ public sealed class Order
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? ConfirmedAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
+    public DateTimeOffset? DeliveredAt { get; set; }
+    public DateTimeOffset? ProtectionExpiresAt { get; set; }
+    public DateTimeOffset? SettledAt { get; set; }
+    public decimal? PlatformFeeRateSnapshot { get; set; }
+    public bool FinanceReviewRequired { get; set; }
     public DateTimeOffset? CancelledAt { get; set; }
     public string IdempotencyKey { get; set; } = "";
     public string RequestHash { get; set; } = "";

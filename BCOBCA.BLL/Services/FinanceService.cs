@@ -32,7 +32,7 @@ public sealed class FinanceService(ICommerceStore store, IConfiguration config) 
     {
         if (!store.HasTransaction) throw new InvalidOperationException("Order accrual requires the order transaction.");
         var order = await store.Set<Order>().SingleAsync(x => x.Id == orderId, ct);
-        if (order.Status != "COMPLETED" || order.PaymentStatus != "PAID") throw new BusinessException("Chỉ tích lũy cho đơn hoàn thành đã thanh toán", 409);
+        if (order.Status is not ("DELIVERED" or "COMPLETED") || order.PaymentStatus != "PAID") throw new BusinessException("Chỉ tích lũy cho đơn đã giao và đã thu tiền", 409);
         var membership = await store.Set<UserMembership>().SingleAsync(x => x.UserId == order.UserId, ct);
         if (await store.Set<PointTransaction>().AnyAsync(x => x.MembershipId == membership.Id && x.Type == "ORDER_EARN" && x.ReferenceId == orderId, ct)) return;
         var spend = order.Subtotal - order.DiscountAmount;
@@ -80,13 +80,14 @@ public sealed class FinanceService(ICommerceStore store, IConfiguration config) 
             }
             wallet.UpdatedAt = DateTimeOffset.UtcNow;
         }
-        var feeRate = await store.Set<PlatformFeeConfiguration>().AsNoTracking()
+        var feeRate = order.PlatformFeeRateSnapshot ?? await store.Set<PlatformFeeConfiguration>().AsNoTracking()
             .Where(x => x.Id == PlatformFeeConfiguration.SingletonId).Select(x => x.PlatformFeeRate).SingleAsync(ct);
         PlatformFeeRules.Validate(feeRate);
         foreach (var sellerOrder in await store.Set<SellerOrder>().Where(x => x.OrderId == orderId).ToListAsync(ct))
         {
-            var fee = decimal.Round(sellerOrder.TotalAmount * feeRate, 2, MidpointRounding.AwayFromZero);
-            store.Set<SellerSettlement>().Add(new SellerSettlement { BrandId = sellerOrder.BrandId, StoreId = sellerOrder.StoreId, SellerOrderId = sellerOrder.Id, GrossAmount = sellerOrder.TotalAmount, FeeAmount = fee, NetAmount = sellerOrder.TotalAmount - fee, Status = "PENDING", CreatedAt = DateTimeOffset.UtcNow });
+            var gross = sellerOrder.TotalAmount+sellerOrder.PlatformVoucherSubsidy;
+            var fee = decimal.Round(gross * feeRate, 2, MidpointRounding.AwayFromZero);
+            store.Set<SellerSettlement>().Add(new SellerSettlement { BrandId = sellerOrder.BrandId, StoreId = sellerOrder.StoreId, SellerOrderId = sellerOrder.Id, GrossAmount = gross, FeeAmount = fee, NetAmount = gross-fee,PlatformVoucherSubsidy = sellerOrder.PlatformVoucherSubsidy, Status = "PENDING", CreatedAt = DateTimeOffset.UtcNow });
         }
         await store.SaveChangesAsync(ct);
     }
@@ -207,17 +208,18 @@ public sealed class FinanceService(ICommerceStore store, IConfiguration config) 
         var commission = await store.Set<AffiliateCommission>().SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw new BusinessException("Không tìm thấy hoa hồng", 404);
         if (commission.Status is "APPROVED" or "PAID") return;
         var orderId = await store.Set<OrderItem>().Where(x => x.Id == commission.OrderItemId).Select(x => x.OrderId).SingleAsync(ct);
-        if (!await store.Set<Order>().AnyAsync(x => x.Id == orderId && x.Status == "COMPLETED" && x.PaymentStatus == "PAID", ct)
+        if (!await store.Set<Order>().AnyAsync(x => x.Id == orderId && x.Status == "COMPLETED" && x.SettledAt != null && (x.PaymentStatus == "PAID" || x.PaymentStatus == "PARTIALLY_REFUNDED"), ct)
             || await (from refund in store.Set<Refund>() join payment in store.Set<Payment>() on refund.PaymentId equals payment.Id where payment.OrderId == orderId && (refund.Status == "PENDING" || refund.Status == "APPROVED") select refund.Id).AnyAsync(ct)) throw new BusinessException("Đơn hàng đang hoàn tiền hoặc chưa đủ điều kiện duyệt hoa hồng", 409);
         var holdDays = config.GetValue<int>("Affiliate:ApprovalHoldDays");
         if (holdDays < 0) throw new InvalidOperationException("Approval hold must not be negative.");
         if (commission.Status != "PENDING" || commission.CreatedAt.AddDays(holdDays) > DateTimeOffset.UtcNow) throw new BusinessException("Hoa hồng chưa đủ điều kiện duyệt", 409);
         var wallet = await store.Set<AffiliateWallet>().SingleAsync(x => x.AffiliateProfileId == commission.AffiliateProfileId, ct);
-        if (wallet.PendingBalance < commission.CommissionAmount) throw new BusinessException("Số dư chờ duyệt không khớp sổ cái", 409);
-        wallet.PendingBalance -= commission.CommissionAmount; wallet.UpdatedAt = DateTimeOffset.UtcNow;
+        var remainingAmount = commission.CommissionAmount-commission.ReversedAmount;
+        if (wallet.PendingBalance < remainingAmount) throw new BusinessException("Số dư chờ duyệt không khớp sổ cái", 409);
+        wallet.PendingBalance -= remainingAmount; wallet.UpdatedAt = DateTimeOffset.UtcNow;
         commission.Status = "APPROVED"; commission.ApprovedAt = DateTimeOffset.UtcNow;
-        Ledger(wallet, "PENDING_DEBIT", -commission.CommissionAmount, wallet.PendingBalance, "Commission", id);
-        WalletLedger.CreditAvailable(store, wallet, commission.CommissionAmount, "Commission", id); Audit(accountId, "APPROVE_COMMISSION", "AffiliateCommission", id);
+        Ledger(wallet, "PENDING_DEBIT", -remainingAmount, wallet.PendingBalance, "Commission", id);
+        WalletLedger.CreditAvailable(store, wallet, remainingAmount, "Commission", id); Audit(accountId, "APPROVE_COMMISSION", "AffiliateCommission", id);
         await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);
     }
 

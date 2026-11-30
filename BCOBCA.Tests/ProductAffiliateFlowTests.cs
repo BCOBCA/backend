@@ -102,7 +102,7 @@ public sealed class ProductAffiliateFlowTests
             var attribution = await db.AffiliateAttributions.SingleAsync(); Assert.Equal(last.Id, attribution.AffiliateLinkId);
             Assert.Equal(buyer.User.Id, (await db.AffiliateVisits.SingleAsync(x => x.AffiliateLinkId == last.Id)).UserId);
             foreach (var status in new[] { "CONFIRMED", "READY", "SHIPPING" }) await orders.TransitionAsync(other.User.AccountId, order.Id, new(status), default);
-            await orders.TransitionAsync(other.User.AccountId, order.Id, new("COMPLETED", true), default);
+            await TestOrders.CompleteLegacyAsync(store,config,finance,other.User.AccountId,order.Id);
             var commission = await db.AffiliateCommissions.SingleAsync();
             Assert.Equal(90000, commission.BaseAmount); Assert.Equal(0.01m, commission.CommissionRate); Assert.Equal(700, commission.CommissionAmount); Assert.Equal("Đồng", commission.RankName);
             Assert.Equal(700m, (await member.AffiliateAsync(other.User.Id, default)).TotalCommission);
@@ -117,7 +117,7 @@ public sealed class ProductAffiliateFlowTests
             await orders.AddAsync(buyer.User.Id, new(product.Id, variant.Id, 1), default);
             var exhausted = await orders.CheckoutAsync(buyer.User.Id, "budget-exhausted", new(address.Id), default, visit.Token);
             foreach (var status in new[] { "CONFIRMED", "READY", "SHIPPING" }) await orders.TransitionAsync(other.User.AccountId, exhausted.Id, new(status), default);
-            await orders.TransitionAsync(other.User.AccountId, exhausted.Id, new("COMPLETED", true), default);
+            await TestOrders.CompleteLegacyAsync(store,config,finance,other.User.AccountId,exhausted.Id);
             Assert.Single(await db.AffiliateCommissions.ToListAsync());
             var history = (await finance.CommissionsAsync(other.User.Id, new CatalogQuery(), default)).Items.Single();
             Assert.Equal(order.OrderCode, history.OrderCode); Assert.Equal("Linked product", history.ProductName);
@@ -130,10 +130,13 @@ public sealed class ProductAffiliateFlowTests
             Assert.Equal("PAID", commission.Status); Assert.Equal(700, commission.PaidAmount);
             Assert.Equal(700m, (await member.AffiliateAsync(other.User.Id, default)).TotalCommission);
             await finance.ApproveCommissionAsync(other.User.AccountId, commission.Id, default);
-            var refunds = new RefundSettlementService(store, config);
+            var refunds = new RefundSettlementService(store);
             var refund = await refunds.RequestRefundAsync(buyer.User.Id, order.Id, "refund", new("Returned goods"), default);
+            await TestOrders.ReloadSettlementsAsync(db);
             await refunds.SetRefundStatusAsync(other.User.AccountId, refund, new("APPROVED"), default);
+            await TestOrders.ReloadSettlementsAsync(db);
             await refunds.SetRefundStatusAsync(other.User.AccountId, refund, new("COMPLETED", "REFUND-REF", true), default);
+            await TestOrders.ReloadSettlementsAsync(db);
             await refunds.SetRefundStatusAsync(other.User.AccountId, refund, new("COMPLETED", "REFUND-REF", true), default);
             Assert.Equal("REVERSED", commission.Status);
             Assert.Equal(0m, (await member.AffiliateAsync(other.User.Id, default)).TotalCommission);
@@ -141,7 +144,7 @@ public sealed class ProductAffiliateFlowTests
             await orders.AddAsync(buyer.User.Id, new(product.Id, variant.Id, 1), default);
             var recovered = await orders.CheckoutAsync(buyer.User.Id, "budget-after-refund", new(address.Id), default, visit.Token);
             foreach (var status in new[] { "CONFIRMED", "READY", "SHIPPING" }) await orders.TransitionAsync(other.User.AccountId, recovered.Id, new(status), default);
-            await orders.TransitionAsync(other.User.AccountId, recovered.Id, new("COMPLETED", true), default);
+            await TestOrders.CompleteLegacyAsync(store,config,finance,other.User.AccountId,recovered.Id);
             var newCommission = await db.AffiliateCommissions.SingleAsync(x => x.Status == "PENDING"); Assert.Equal(700, newCommission.CommissionAmount);
             await finance.ApproveCommissionAsync(other.User.AccountId, newCommission.Id, default);
             Assert.Equal(0, (await db.AffiliateWallets.SingleAsync(x => x.AffiliateProfileId == commission.AffiliateProfileId)).DebtBalance);
@@ -187,7 +190,7 @@ public sealed class ProductAffiliateFlowTests
                 if (synchronize) builder.AddInterceptors(barrier);
                 await using var concurrent = new ApplicationDbContext(builder.Options);
                 var concurrentStore = new CommerceStore(concurrent);
-                try { await TestOrders.Create(concurrentStore, config, new FinanceService(concurrentStore, config)).TransitionAsync(other.User.AccountId, orderId, new("COMPLETED", true), default); return true; }
+                try { await TestOrders.CompleteLegacyAsync(concurrentStore,config,new FinanceService(concurrentStore,config),other.User.AccountId,orderId); return true; }
                 catch (Exception ex) when (DatabaseConflicts.IsConcurrency(ex)) { return false; }
             }
             var results = await Task.WhenAll(Complete(raceFirst.Id, true), Complete(raceSecond.Id, true));

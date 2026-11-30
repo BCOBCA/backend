@@ -35,7 +35,11 @@ public static class StoreVoucherPricing
             var totals = eligible.Select(x => x.TotalPrice).ToArray();
             var precision = decimal.Truncate(option.DiscountAmount) == option.DiscountAmount && totals.All(x => decimal.Truncate(x) == x) ? 0 : 2;
             var amounts = CommerceRules.AllocateDiscount(totals, option.DiscountAmount, precision);
-            for (var i = 0; i < eligible.Length; i++) { eligible[i].DiscountAmount += amounts[i]; eligible[i].TotalPrice -= amounts[i]; }
+            for (var i = 0; i < eligible.Length; i++)
+            {
+                eligible[i].DiscountAmount += amounts[i];eligible[i].TotalPrice -= amounts[i];
+                if (context.Voucher.StoreId == null) eligible[i].PlatformVoucherSubsidy += amounts[i];
+            }
             applied.Add(new(context.Voucher, option));
         }
         var shopContexts = contexts.Where(x => x.Voucher.StoreId is not null).ToArray();

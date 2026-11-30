@@ -1,0 +1,34 @@
+using BCOBCA.BLL.DTOs;
+using BCOBCA.DAL.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace BCOBCA.BLL.Services;
+
+public sealed partial class AdminFinanceService
+{
+    private sealed class CollectionRow { public decimal Amount { get; init; } public DateTimeOffset At { get; init; } }
+    private IQueryable<CollectionRow> CarrierCollections()=>
+        store.Set<CarrierCodCollection>().Select(c=>new CollectionRow{Amount=c.Amount,At=c.CollectedAt})
+        .Concat(from s in store.Set<Shipment>() join p in store.Set<Payment>() on s.OrderId equals p.OrderId
+            where s.Carrier=="GHN" && p.PaymentMethod=="COD" && s.CollectedCodAmount>0 && !store.Set<CarrierCodCollection>().Any(c=>c.ShipmentId==s.Id)
+            select new CollectionRow{Amount=s.CollectedCodAmount,At=s.DeliveredAt??p.PaidAt??p.CreatedAt});
+
+    public async Task<CarrierPeriodDto> CarrierPeriodAsync(Guid actor,FinancePeriod q,CancellationToken ct)
+    {
+        var (from,_,end)=Range(q);await using var tx=await store.BeginTransactionAsync(ct);await ledger.RequireAdminAsync(actor,ct);
+        var collections=CarrierCollections();var receipts=store.Set<PlatformReceipt>().Where(r=>r.Source=="COD");
+        var fees=store.Set<ShippingCharge>().Where(c=>c.Payer!="CARRIER"&&c.ActualConfirmedAt!=null);
+        var paid=store.Set<ShopLedgerEntry>().Where(e=>e.Type=="CARRIER_CASH");var offsets=store.Set<CarrierChargeAllocation>();
+        var openingCod=await collections.Where(c=>c.At<from).SumAsync(c=>c.Amount,ct)-await receipts.Where(r=>r.ReceivedAt<from).SumAsync(r=>r.Amount,ct);
+        var collected=await collections.Where(c=>c.At>=from&&c.At<end).SumAsync(c=>c.Amount,ct);
+        var received=await receipts.Where(r=>r.ReceivedAt>=from&&r.ReceivedAt<end).SumAsync(r=>r.CashAmount,ct);
+        var legacyCod=await receipts.Where(r=>r.ReceivedAt>=from&&r.ReceivedAt<end).SumAsync(r=>r.OffsetAmount,ct);
+        var openingFees=await fees.Where(c=>c.ActualConfirmedAt<from).SumAsync(c=>c.ActualAmount??0,ct)
+            +await paid.Where(c=>c.CreatedAt<from).SumAsync(c=>c.CashAmount,ct)-await offsets.Where(c=>c.OccurredAt<from).SumAsync(c=>c.Amount,ct);
+        var charged=await fees.Where(c=>c.ActualConfirmedAt>=from&&c.ActualConfirmedAt<end).SumAsync(c=>c.ActualAmount??0,ct);
+        var cash=-await paid.Where(c=>c.CreatedAt>=from&&c.CreatedAt<end).SumAsync(c=>c.CashAmount,ct);
+        var legacyFees=await offsets.Where(c=>c.OccurredAt>=from&&c.OccurredAt<end).SumAsync(c=>c.Amount,ct);
+        await tx.CommitAsync(ct);
+        return new(openingCod,collected,received,legacyCod,openingCod+collected-received-legacyCod,openingFees,charged,cash,legacyFees,openingFees+charged-cash-legacyFees);
+    }
+}

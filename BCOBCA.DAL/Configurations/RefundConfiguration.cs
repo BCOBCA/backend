@@ -14,9 +14,13 @@ public sealed class RefundConfiguration : IEntityTypeConfiguration<Refund>
         builder.Property(x => x.RequestHash).HasMaxLength(64).IsRequired();
         builder.Property(x => x.Version).IsRowVersion();
         builder.HasIndex(x => new { x.PaymentId, x.IdempotencyKey }).IsUnique();
-        builder.HasIndex(x => x.PaymentId).IsUnique().HasFilter("\"Status\" IN ('PENDING','APPROVED','COMPLETED')");
+        builder.HasIndex(x => x.PaymentId).IsUnique().HasFilter("\"Status\" IN ('PENDING','APPROVED')");
+        builder.Property(x => x.Mode).HasDefaultValue("LEGACY_FULL");
+        builder.Property(x => x.ReturnStage).HasDefaultValue("LEGACY");
+        builder.Property(x => x.FeeReversal).HasPrecision(18,2);
+        builder.Property(x => x.SellerNetReversal).HasPrecision(18,2);
         builder.HasIndex(x => x.ProviderRefundCode).IsUnique().HasFilter("\"ProviderRefundCode\" <> ''");
-        builder.ToTable(t => t.HasCheckConstraint("CK_Refunds_Amount", "\"Amount\" > 0"));
+        builder.ToTable(t => t.HasCheckConstraint("CK_Refunds_Amount", "\"Amount\" >= 0"));
         builder.Property(x => x.PaymentId).HasColumnType("uuid").IsRequired();
         builder.HasOne<Payment>().WithMany().HasForeignKey(x => x.PaymentId).OnDelete(DeleteBehavior.Restrict);
         builder.Property(x => x.Amount).HasColumnType("numeric(18,2)").IsRequired();

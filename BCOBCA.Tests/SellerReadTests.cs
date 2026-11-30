@@ -135,14 +135,16 @@ public sealed class SellerReadTests
             Assert.Equal("SHIPPING", pending.Status);
             Assert.Equal("SHIPPING", (await db.Set<SellerOrder>().SingleAsync(s => s.OrderId == pending.Id)).Status);
             Assert.Equal("UNPAID", pending.PaymentStatus);
+            db.Add(new UserMembership { UserId = buyer.Id, TierId = await db.Set<MembershipTier>().OrderBy(t => t.SortOrder).Select(t => t.Id).FirstAsync(), MemberCode = "LIFECYCLE", JoinedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
             await fulfillment.CallbackAsync(picked with { Status = "delivery_fail", Time = at.AddSeconds(2) }, default);
             await fulfillment.CallbackAsync(picked with { Status = "delivered", Time = at.AddSeconds(3) }, default);
-            Assert.Equal("SHIPPING", pending.Status); // A delivery callback alone does not prove COD collection.
-            db.Add(new UserMembership { UserId = buyer.Id, TierId = await db.Set<MembershipTier>().OrderBy(t => t.SortOrder).Select(t => t.Id).FirstAsync(), MemberCode = "LIFECYCLE", JoinedAt = DateTimeOffset.UtcNow });
+            Assert.Equal("DELIVERED", pending.Status); // Delivery starts protection independently of collection.
+
             await db.SaveChangesAsync();
             handler.Collected = true;
             await fulfillment.CallbackAsync(picked with { Type = "cod", Status = "delivered", Time = at.AddSeconds(4) }, default);
-            Assert.Equal("COMPLETED", pending.Status);
+            Assert.Equal("DELIVERED", pending.Status);
             Assert.Equal("PAID", pending.PaymentStatus);
             Assert.Equal("delivered", queued.Status);
             await fulfillment.CallbackAsync(picked with { Status = "picking", Time = at.AddSeconds(5) }, default);

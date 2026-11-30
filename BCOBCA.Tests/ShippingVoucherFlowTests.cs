@@ -25,7 +25,8 @@ public sealed class ShippingVoucherFlowTests
         {
             var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("ConnectionStrings__Default")) { Database = databaseName }.ConnectionString;
             await using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseNpgsql(connection).Options);
-            await db.Database.MigrateAsync(); Assert.False(db.Database.HasPendingModelChanges());
+            await db.Database.MigrateAsync();
+            await db.Set<MarketplaceFinanceConfiguration>().ExecuteUpdateAsync(x => x.SetProperty(c => c.SponsorStandardShipping,false)); Assert.False(db.Database.HasPendingModelChanges());
             var config = new ConfigurationBuilder().AddEnvironmentVariables().AddInMemoryCollection(new Dictionary<string, string?> { ["Checkout:ShippingFee"] = "20000", ["Membership:SpendPerPoint"] = "10000", ["Settlement:PlatformFeeRate"] = "0.1" }).Build();
             var store = new CommerceStore(db);
             var auth = new AuthService(store, config, new RegisterValidator(), new LoginValidator(), new ProfileValidator());
@@ -67,7 +68,7 @@ public sealed class ShippingVoucherFlowTests
             Assert.Equal(20000, (await db.VoucherUsages.SingleAsync(x => x.OrderId == order.Id)).DiscountAmount);
             Assert.Equal(20000, (await db.OrderVoucherApplications.SingleAsync(x => x.OrderId == order.Id)).DiscountAmount);
             foreach (var status in new[] { "CONFIRMED", "READY", "SHIPPING" }) await orders.TransitionAsync(owner.User.AccountId, order.Id, new(status), default);
-            await orders.TransitionAsync(owner.User.AccountId, order.Id, new("COMPLETED", true), default);
+            await TestOrders.CompleteLegacyAsync(store,config,finance,owner.User.AccountId,order.Id);
             Assert.Equal(2050, member.AvailablePoints); Assert.Equal(2050, member.LifetimeEarnedPoints);
             var commission = await db.AffiliateCommissions.SingleAsync(); Assert.Equal(500000, commission.BaseAmount); Assert.Equal(10000, commission.CommissionAmount);
             await members.ClaimAsync(buyer.User.Id, paid.Id, default); await members.ClaimAsync(buyer.User.Id, paid.Id, default);
@@ -79,10 +80,12 @@ public sealed class ShippingVoucherFlowTests
             await orders.CancelAsync(buyer.User.Id, paidOrder.Id, new(BCOBCA.BLL.Common.OrderCancellationReasons.BuyerChoices[0]), default);
             Assert.Equal("AVAILABLE", (await db.UserVouchers.SingleAsync(x => x.VoucherId == paid.Id && x.UserId == buyer.User.Id)).Status);
             Assert.Equal(1050, member.AvailablePoints);
-            var refunds = new RefundSettlementService(store, config);
+            var refunds = new RefundSettlementService(store);
             var refundId = await refunds.RequestRefundAsync(buyer.User.Id, order.Id, "shipping-refund", new("Return"), default);
             Assert.Equal(500000, (await db.Refunds.SingleAsync(x => x.Id == refundId)).Amount);
+            await TestOrders.ReloadSettlementsAsync(db);
             await refunds.SetRefundStatusAsync(owner.User.AccountId, refundId, new("APPROVED"), default);
+            await TestOrders.ReloadSettlementsAsync(db);
             await refunds.SetRefundStatusAsync(owner.User.AccountId, refundId, new("COMPLETED", "SHIP-REFUND", true), default);
             Assert.Equal(2000, member.LifetimeEarnedPoints); Assert.Equal(1000, member.AvailablePoints); Assert.Equal("REVERSED", commission.Status);
             var adminCatalog = new AdminCatalogService(store);

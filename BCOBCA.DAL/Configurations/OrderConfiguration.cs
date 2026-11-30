@@ -10,6 +10,7 @@ public sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
     {
         builder.ToTable("Orders");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.PlatformFeeRateSnapshot).HasPrecision(18,6);
         builder.Property(x => x.OrderCode).HasColumnType("varchar(40)").IsRequired();
         builder.HasIndex(x => x.OrderCode).IsUnique();
         builder.Property(x => x.UserId).HasColumnType("uuid").IsRequired();

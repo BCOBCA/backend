@@ -10,6 +10,7 @@ public sealed class AffiliateCommissionConfiguration : IEntityTypeConfiguration<
     {
         builder.ToTable("AffiliateCommissions");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.ReversedAmount).HasPrecision(18,2);
         builder.ToTable(t => t.HasCheckConstraint("CK_AffiliateCommissions_Amounts", "\"CommissionRate\" BETWEEN 0 AND 1 AND \"BaseAmount\" >= 0 AND \"CommissionAmount\" >= 0"));
         builder.Property(x => x.AffiliateProfileId).HasColumnType("uuid").IsRequired();
         builder.HasOne<AffiliateProfile>().WithMany().HasForeignKey(x => x.AffiliateProfileId).OnDelete(DeleteBehavior.Restrict);

@@ -15,4 +15,9 @@ public sealed class SellerSettlement
     public string Status { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? PaidAt { get; set; }
+    public DateTimeOffset? SettledAt { get; set; }
+    public decimal RefundedGross { get; set; }
+    public decimal RefundedFee { get; set; }
+    public decimal RefundedNet { get; set; }
+    public decimal PlatformVoucherSubsidy { get; set; }
 }

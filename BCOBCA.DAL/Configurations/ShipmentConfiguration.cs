@@ -10,6 +10,7 @@ public sealed class ShipmentConfiguration : IEntityTypeConfiguration<Shipment>
     {
         builder.ToTable("Shipments");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.CollectedCodAmount).HasPrecision(18,2);
         builder.HasIndex(x => new { x.OrderId, x.Carrier, x.TrackingCode }).IsUnique();
         builder.Property(x => x.OrderId).HasColumnType("uuid").IsRequired();
         builder.HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
