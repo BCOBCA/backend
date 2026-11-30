@@ -52,7 +52,8 @@ public sealed partial class MarketplaceFinanceFlowTests
             Assert.Equal(80000,(await f.Reports.OverviewAsync(f.Admin.Id,CurrentPeriod(),default)).Balances["compensationPending"]);
             await Assert.ThrowsAsync<BusinessException>(()=>f.Ledger.DecideClaimAsync(f.Owner.Id,id,new("PAID",80000,"Thử truy cập trái quyền","WRONG-ACTOR"),default));db.ChangeTracker.Clear();
             await Assert.ThrowsAsync<BusinessException>(()=>f.Ledger.DecideClaimAsync(f.Admin.Id,id,new("PAID",100000,"Chứng từ số tiền không đúng","WRONG-AMOUNT"),default));db.ChangeTracker.Clear();
-            var decision=new CarrierClaimDecision("PAID",80000,"Đã đối chiếu tiền bồi thường vào ngân hàng","BANK-COMPENSATION");
+            var decision=new CarrierClaimDecision("PAID",80000,"Đã đối chiếu tiền bồi thường vào ngân hàng","BANK-COMPENSATION",DateTimeOffset.UtcNow,new("compensation.png","image/png",Proof),true,80000);
+            await Assert.ThrowsAsync<BusinessException>(()=>f.Ledger.DecideClaimAsync(f.Admin.Id,id,decision with{Evidence=null},default));db.ChangeTracker.Clear();
             await f.Ledger.DecideClaimAsync(f.Admin.Id,id,decision,default);db.ChangeTracker.Clear();await f.Ledger.DecideClaimAsync(f.Admin.Id,id,decision,default);
             var overview=await f.Reports.OverviewAsync(f.Admin.Id,CurrentPeriod(),default);Assert.Equal(80000,overview.Period["compensationReceived"]);Assert.Equal(80000,overview.Daily.Sum(d=>d.CashReceived));Assert.Equal(0,overview.Balances["compensationPending"]);Assert.Equal(0,overview.Balances["shopAvailable"]);
             Assert.Equal("PAID",(await db.Set<CarrierCompensation>().SingleAsync()).Status);Assert.Empty(await db.Set<PlatformReceipt>().ToArrayAsync());

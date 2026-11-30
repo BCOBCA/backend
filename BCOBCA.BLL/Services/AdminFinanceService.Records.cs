@@ -13,6 +13,7 @@ public sealed partial class AdminFinanceService
         var names = store.Set<Store>().IgnoreQueryFilters();
         switch (section)
         {
+            case "CASH":return CashRecords();
             case "FEE_PAYMENTS":
                 return store.Set<CarrierFeePayment>().Select(p=>new FinanceRecordDto{Id=p.Id,Type="CARRIER_FEE_PAYMENT",Code=p.BankReference,StoreName="GHN",Amount=p.Amount,Status="PAID",Reference=p.BankReference,Reason=p.Reason,CreatedAt=p.PaidAt});
             case "COD_TRANSFERS":
@@ -30,9 +31,7 @@ public sealed partial class AdminFinanceService
                 var shops = ShopBalances(at);if (section == "DEBTS") shops = shops.Where(s => s.Debt > 0);
                 return shops.Select(s => new FinanceRecordDto { Id = s.StoreId, Type = "SHOP_BALANCE", Code = s.StoreName, OrderId = null, StoreId = s.StoreId, StoreName = s.StoreName, Amount = s.Available, FeeAmount = s.Debt, SecondaryAmount = s.Pending, Status = s.Debt > 0 ? "DEBT" : "AVAILABLE", Reference = "", Reason = "Tiền chờ gồm khoản tạm giữ do tranh chấp.", CreatedAt = at });
             case "SETTLEMENTS":
-                var disputed = MarketplaceLedger.DisputedOrderIds(store);var now=DateTimeOffset.UtcNow;
-                return from s in store.Set<SellerSettlement>() join so in store.Set<SellerOrder>() on s.SellerOrderId equals so.Id join o in store.Set<Order>() on so.OrderId equals o.Id
-                       select new FinanceRecordDto { Id = s.Id, Type = "SETTLEMENT", Code = o.OrderCode, OrderId = o.Id, StoreId = s.StoreId, StoreName = names.Where(n => n.Id == s.StoreId).Select(n => n.Name).FirstOrDefault() ?? "Cửa hàng cũ", Amount = s.NetAmount-s.RefundedNet, FeeAmount = s.FeeAmount-s.RefundedFee, SecondaryAmount = s.GrossAmount-s.RefundedGross, Status = s.Status == "PAID" ? "PAID" : s.Status == "CANCELLED" ? "CANCELLED" : o.FinanceReviewRequired ? "FINANCE_REVIEW" : disputed.Contains(o.Id) ? "RETURN_HOLD" : s.SettledAt != null ? "SETTLED" : o.PaymentStatus != "PAID" && o.PaymentStatus != "PARTIALLY_REFUNDED" ? "WAITING_PAYMENT" : o.ProtectionExpiresAt == null || o.ProtectionExpiresAt > now ? "PROTECTION" : "READY_TO_SETTLE", Reference = s.TransactionReference, Reason = "Tự cộng số dư sau 7 ngày từ giao thành công và không còn tranh chấp. Tiền GHN chuyển về đối soát riêng.", CreatedAt = s.CreatedAt };
+                return SettlementRecords();
             case "CARRIER":
                 return store.Set<CarrierReconciliation>().Select(b => new FinanceRecordDto { Id = b.Id, Type = "CARRIER_BATCH", Code = b.Reference, OrderId = null, StoreId = null, StoreName = b.Carrier, Amount = b.CashReceived, FeeAmount = b.FeeOffset, SecondaryAmount = b.Difference, Status = b.Status, Reference = b.BankReference, Reason = b.Note, CreatedAt = b.OccurredAt });
             case "CHARGES": case "CARRIER_FEES":
@@ -86,12 +85,16 @@ public sealed partial class AdminFinanceService
         if (!string.IsNullOrWhiteSpace(q.Search)) { var search = q.Search.Trim();source = source.Where(r => r.Code.Contains(search) || r.StoreName.Contains(search) || r.Reference.Contains(search)); }
         if (q.StoreId != null) source = source.Where(r => r.StoreId == q.StoreId);
         if (q.Status is not (null or "" or "ALL")) source = source.Where(r => r.Status == q.Status);
+        if(q.Direction is not (null or "" or "ALL"))source=source.Where(r=>r.Direction==q.Direction);
+        if(q.TransactionType is not (null or "" or "ALL"))source=source.Where(r=>r.Type==q.TransactionType);
+        if(q.PaymentMethod is not (null or "" or "ALL"))source=source.Where(r=>r.PaymentMethod==q.PaymentMethod);
         return source;
     }
     public async Task<PageResult<FinanceRecordDto>> RecordsAsync(Guid actor,string section,FinancePeriod q,CancellationToken ct)
     {
         await ledger.RequireAdminAsync(actor,ct);var source = Filter(section,q);var total = await source.CountAsync(ct);
-        return new(await source.OrderByDescending(r => r.CreatedAt).ThenBy(r => r.Id).Skip((q.Page-1)*q.PageSize).Take(q.PageSize).ToArrayAsync(ct),q.Page,q.PageSize,total);
+        var rows=await source.OrderByDescending(r => r.CreatedAt).ThenBy(r => r.Id).Skip((q.Page-1)*q.PageSize).Take(q.PageSize).ToArrayAsync(ct);
+        return new(rows.Select(NormalizeSettlementPreview).ToArray(),q.Page,q.PageSize,total);
     }
     public async Task<FinanceShopBalanceDto> ShopAsync(Guid actor,Guid id,FinancePeriod q,CancellationToken ct)
     {
@@ -103,7 +106,7 @@ public sealed partial class AdminFinanceService
         await ledger.RequireAdminAsync(actor,ct);var source = Filter(section,q);
         // Entire filtered result, with an explicit cap instead of silently exporting only one page.
         if (await source.CountAsync(ct) > 50000) throw new BusinessException("Báo cáo vượt 50.000 dòng. Chọn khoảng thời gian nhỏ hơn.",409);
-        var rows = await source.OrderByDescending(r => r.CreatedAt).ThenBy(r => r.Id).ToArrayAsync(ct);
+        var rows = (await source.OrderByDescending(r => r.CreatedAt).ThenBy(r => r.Id).ToArrayAsync(ct)).Select(NormalizeSettlementPreview);
         static string Cell(string value)
         {
             if (value.Length > 0 && "=+-@\t\r".Contains(value[0])) value = "'"+value;

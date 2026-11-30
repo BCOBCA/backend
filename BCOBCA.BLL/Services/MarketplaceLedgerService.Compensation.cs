@@ -29,10 +29,17 @@ public sealed partial class MarketplaceLedgerService
             claim.ApprovedAmount=input.Status=="APPROVED"?input.Amount:0;claim.ResolvedAt=DateTimeOffset.UtcNow;
         }
         else if(claim.Status=="APPROVED"&&input.Status=="PAID")
-        { Reference(input.BankReference);if(input.Amount!=claim.ApprovedAmount)throw new BusinessException("Tiền thực nhận cần khớp kết quả duyệt.",409);claim.BankReference=input.BankReference;claim.ReceivedAt=DateTimeOffset.UtcNow; }
+        {
+            Reference(input.BankReference);if(input.Amount!=claim.ApprovedAmount)throw new BusinessException("Tiền thực nhận cần khớp kết quả duyệt.",409);
+            if(!input.BankResultVerified||input.ReceivedAt==null||input.Evidence==null||input.ReceivedAt.Value.Year<2000)throw new BusinessException("Cần ngày thực nhận, chứng từ và xác nhận đã kiểm tra tiền vào ngân hàng.",409);
+            Occurred(input.ReceivedAt.Value);var cash=input.CashAmount??input.Amount;FinancialCashRules.Validate(input.Amount,cash);
+            if(cash<=0)throw new BusinessException("Khoản chưa có tiền thực nhận cần tiếp tục đối soát, chưa xác nhận đã nhận.",409);
+            MarketplaceBankingService.AddProof(store,actor,actor,"COMPENSATION",id,input.Evidence);
+            claim.BankReference=input.BankReference;claim.ReceivedAt=input.ReceivedAt.Value.ToUniversalTime();claim.ReceivedCashAmount=cash;claim.RoundingDifference=cash-input.Amount;
+        }
         else throw new BusinessException("Chuyển trạng thái bồi thường không hợp lệ.",409);
         // Compensation is incoming platform cash. It neither fabricates COD receipts nor
         // credits seller revenue or marks a customer refund paid.
-        claim.Status=input.Status;claim.Resolution=input.Reason.Trim();Audit(actor,"CARRIER_CLAIM_"+input.Status,id);await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+        claim.Status=input.Status;claim.Resolution=input.Reason.Trim();Audit(actor,"CARRIER_CLAIM_"+input.Status,id,details:new{input.Reason,input.Amount,input.BankReference,claim.ReceivedAt,claim.ReceivedCashAmount,claim.RoundingDifference});await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);
     }
 }

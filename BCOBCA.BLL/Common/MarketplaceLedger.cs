@@ -28,6 +28,7 @@ public static class MarketplaceLedger
     public static void Post(ICommerceStore store,Guid storeId,string type,decimal amount,string reference,string reason,Guid? orderId = null,decimal cash = 0,Guid? actor = null,Guid? sourceId = null,decimal offset = 0)
     {
         if (!store.HasTransaction) throw new InvalidOperationException("Ledger changes require a serializable transaction.");
+        if (amount == 0 && cash == 0 && offset == 0) return;
         store.Set<ShopLedgerEntry>().Add(new ShopLedgerEntry { StoreId = storeId,Type = type,Amount = amount,Reference = reference,Reason = reason,OrderId = orderId,CashAmount = cash,ActorAccountId = actor,SourceId = sourceId,OffsetAmount = offset });
     }
     public static IQueryable<Guid> ReceivedOrderIds(ICommerceStore store) =>

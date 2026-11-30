@@ -14,6 +14,8 @@ public sealed class CarrierCompensation
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ResolvedAt { get; set; }
     public DateTimeOffset? ReceivedAt { get; set; }
+    public decimal? ReceivedCashAmount { get; set; }
+    public decimal? RoundingDifference { get; set; }
     public Guid ActorAccountId { get; set; }
     public uint Version { get; set; }
 }

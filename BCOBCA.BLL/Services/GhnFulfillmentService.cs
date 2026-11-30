@@ -57,12 +57,12 @@ public sealed class GhnFulfillmentService(ICommerceStore store, GhnQuoteClient c
         var order = await store.Set<Order>().SingleAsync(o => o.Id == shipment.OrderId, ct);
         var oldOrderStatus = order.Status;
         if (!string.IsNullOrEmpty(input.ClientOrderCode) && input.ClientOrderCode != order.OrderCode) throw new BusinessException("Mã đơn GHN không khớp", 400);
-        if (input.Status is not ("delivered" or "returned") && await store.Set<ShipmentEvent>().AnyAsync(e => e.ShipmentId == shipment.Id && e.Type == type && e.OccurredAt == input.Time, ct)) return;
+        if (input.Status is not ("delivered" or "returned" or "lost" or "damage" or "scrap") && await store.Set<ShipmentEvent>().AnyAsync(e => e.ShipmentId == shipment.Id && e.Type == type && e.OccurredAt == input.Time, ct)) return;
         if (shipment.ProviderUpdatedAt > input.Time || GhnLifecycleRules.IsTerminal(shipment.Status) && shipment.Status != input.Status) return;
         var collected = false;
         var previousCollected = shipment.CollectedCodAmount;
         var verifiedTime = input.Time;
-        if (input.Status is "delivered" or "returned")
+        if (input.Status is "delivered" or "returned" or "lost" or "damage" or "scrap")
         {
             var verified = await client.ShipmentStateAsync(input.ShopID, input.OrderCode, ct);
             if (verified.Status != input.Status) throw new BusinessException("Trạng thái chưa khớp xác nhận thực tế của GHN", 409);
@@ -70,12 +70,15 @@ public sealed class GhnFulfillmentService(ICommerceStore store, GhnQuoteClient c
             // or conservatively start protection now if that field is unavailable.
             verifiedTime = verified.UpdatedAt ?? (input.Status=="delivered"?shipment.DeliveredAt:null) ?? DateTimeOffset.UtcNow;
             if(verifiedTime > DateTimeOffset.UtcNow.AddMinutes(5))throw new BusinessException("Mốc thời gian vận đơn GHN chưa hợp lệ.",503);
-            if (input.Status == "delivered" && verified.CodCollected && verified.CodAmount > shipment.CollectedCodAmount && verified.CodAmount <= order.TotalAmount)
+            // Verified COD delivery means the courier collected the customer's payment.
+            // GHN remittance is a separate bank receipt; no extra collection flag is required.
+            var codDelivery=input.Status=="delivered"&&await store.Set<Payment>().AnyAsync(p=>p.OrderId==order.Id&&p.PaymentMethod=="COD",ct);
+            if (codDelivery && verified.CodAmount > shipment.CollectedCodAmount && verified.CodAmount <= order.TotalAmount)
             {
                 // Keep a dated immutable collection ledger: late/partial collection must not rewrite prior periods.
                 var recordedAmount=await store.Set<CarrierCodCollection>().Where(c=>c.ShipmentId==shipment.Id).SumAsync(c=>c.Amount,ct);
                 if(recordedAmount==0 && shipment.CollectedCodAmount>0)store.Set<CarrierCodCollection>().Add(new(){ShipmentId=shipment.Id,Amount=shipment.CollectedCodAmount,CollectedAt=shipment.DeliveredAt??verifiedTime});
-                store.Set<CarrierCodCollection>().Add(new(){ShipmentId=shipment.Id,Amount=verified.CodAmount-shipment.CollectedCodAmount,CollectedAt=DateTimeOffset.UtcNow});
+                store.Set<CarrierCodCollection>().Add(new(){ShipmentId=shipment.Id,Amount=verified.CodAmount-shipment.CollectedCodAmount,CollectedAt=shipment.DeliveredAt??verifiedTime});
                 shipment.CollectedCodAmount = verified.CodAmount;
             }
             var siblings = await store.Set<Shipment>().Where(s => s.OrderId == order.Id).ToArrayAsync(ct);

@@ -53,7 +53,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             await using(var tx = await f.Repo.BeginTransactionAsync(default)) { await f.Finance.AccrueOrderAsync(order.Id,default);await db.SaveChangesAsync();await tx.CommitAsync(); }
             db.ChangeTracker.Clear();
             var accrued = await db.SellerSettlements.AsNoTracking().SingleAsync();Assert.Equal(100000,accrued.GrossAmount);Assert.Equal(5000,accrued.FeeAmount);Assert.Equal(95000,accrued.NetAmount);Assert.Equal(subsidy,accrued.PlatformVoucherSubsidy);
-            if(customerPaid>0)await f.Ledger.RecordReceiptAsync(f.Admin.Id,new(payment.Id,customerPaid,"VOUCHER-RECEIPT",DateTimeOffset.UtcNow,"Đã xác minh tiền khách thanh toán"),default);
+            if(customerPaid>0)await f.Ledger.RecordReceiptAsync(f.Admin.Id,new(payment.Id,customerPaid,"VOUCHER-RECEIPT",DateTimeOffset.UtcNow,"Đã xác minh tiền khách thanh toán",new("receipt.png","image/png",Proof),true),default);
             db.ChangeTracker.Clear();
             for(var n=0;n<2;n++)
             {

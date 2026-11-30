@@ -17,7 +17,11 @@ public sealed class RefundSettlementController(IRefundSettlementService refunds,
     [Authorize(Roles = "Admin,SuperAdmin"), HttpGet("admin/refunds")]
     public async Task<IActionResult> AdminRefunds([FromQuery] CatalogQuery query, CancellationToken ct) => Ok(ApiResponse<PageResult<RefundDto>>.Ok(await refunds.AdminRefundsAsync(AccountId, query, ct)));
     [Authorize(Roles = "Admin,SuperAdmin"), HttpPut("admin/refunds/{id:guid}/status")]
-    public async Task<IActionResult> Status(Guid id, RefundStatusRequest input, CancellationToken ct) { await refunds.SetRefundStatusAsync(AccountId, id, input, ct); return Ok(ApiResponse<object>.Ok(new { })); }
+    public async Task<IActionResult> Status(Guid id, RefundStatusRequest input, CancellationToken ct)
+    {
+        if(input.Status=="COMPLETED")throw new BusinessException("Cần xác nhận hoàn tiền qua lần thực hiện có chứng từ hoặc quy trình không phát sinh tiền chuyển.",409);
+        await refunds.SetRefundStatusAsync(AccountId, id, input, ct);return Ok(ApiResponse<object>.Ok(new { }));
+    }
     [HttpGet("seller/settlements")]
     public async Task<IActionResult> SellerSettlements([FromQuery] CatalogQuery query, CancellationToken ct) => Ok(ApiResponse<PageResult<SettlementDto>>.Ok(await refunds.SettlementsAsync(AccountId, false, query, ct)));
     [Authorize(Roles = "Admin,SuperAdmin"), HttpGet("admin/settlements")]

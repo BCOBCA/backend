@@ -11,8 +11,10 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
     private static (DateTimeOffset From,DateTimeOffset End,DateTimeOffset AsOf) Range(FinancePeriod q)
     {
         var now = DateTimeOffset.UtcNow;
-        if (q.From.Year < 2000 || q.From > q.To || q.To > CommerceRules.VietnamDate(now) || q.To.DayNumber-q.From.DayNumber > 92
-            || q.Page is < 1 or > 100000 || q.PageSize is < 1 or > 50 || q.Search?.Length > 200 || q.Status?.Length > 40) throw new BusinessException("Khoảng ngày tối đa 93 ngày và phân trang không hợp lệ.");
+        if (q.From.Year < 2000 || q.From > q.To || q.To > CommerceRules.VietnamDate(now) || q.To.DayNumber-q.From.DayNumber >= 366
+            || q.Page is < 1 or > 100000 || q.PageSize is < 1 or > 50 || q.Search?.Length > 200 || q.Status?.Length > 40
+            || q.Direction is not (null or "" or "ALL" or "IN" or "OUT") || q.TransactionType?.Length>40 || q.PaymentMethod?.Length>30)
+            throw new BusinessException("Khoảng ngày tối đa một năm và bộ lọc/phân trang không hợp lệ.");
         var from = new DateTimeOffset(q.From.ToDateTime(TimeOnly.MinValue),TimeSpan.FromHours(7)).ToUniversalTime();
         var end = new DateTimeOffset(q.To.AddDays(1).ToDateTime(TimeOnly.MinValue),TimeSpan.FromHours(7)).ToUniversalTime();
         return (from,end,end < now ? end : now);
@@ -50,7 +52,7 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
                let net = posted-legacyDebt
                let returnHolds = store.Set<ShopLedgerEntry>().Where(l => l.StoreId == shop.Id && l.CreatedAt < at && (l.Type == "RETURN_HOLD" || l.Type == "RETURN_RELEASE")).Sum(l => (decimal?)-l.Amount) ?? 0
                let reserved = store.Set<ShopWithdrawal>().Where(w => w.StoreId == shop.Id && w.CreatedAt < at && (w.CompletedAt == null || w.CompletedAt >= at)).Sum(w => (decimal?)w.Amount) ?? 0
-               select new FinanceShopBalanceDto { StoreId = shop.Id, StoreName = shop.Name, Available = net > 0 ? net : 0, Pending = earnings.Where(e => e.StoreId == shop.Id && e.Pending).Sum(e => (decimal?)e.Net) ?? 0, Disputed = (earnings.Where(e => e.StoreId == shop.Id && e.Pending && e.Disputed).Sum(e => (decimal?)e.Net) ?? 0)+returnHolds, Reserved = reserved, Paid = (store.Set<ShopWithdrawal>().Where(w => w.StoreId == shop.Id && w.Status == "PAID" && w.CompletedAt < at).Sum(w => (decimal?)w.Amount) ?? 0)
+               select new FinanceShopBalanceDto { StoreId = shop.Id, StoreName = shop.Name, Available = net > 0 ? net : 0, Pending = earnings.Where(e => e.StoreId == shop.Id && e.Pending).Sum(e => (decimal?)e.Net) ?? 0, Disputed = (earnings.Where(e => e.StoreId == shop.Id && e.Pending && e.Disputed).Sum(e => (decimal?)e.Net) ?? 0)+returnHolds, Reserved = reserved, Paid = (store.Set<ShopWithdrawal>().Where(w => w.StoreId == shop.Id && w.Status == "PAID" && w.CompletedAt < at).Sum(w => (decimal?)(w.ActualCashAmount??w.Amount)) ?? 0)
                     + (store.Set<SellerSettlement>().Where(s => s.StoreId == shop.Id && s.Status == "PAID" && s.PaidAt < at).Sum(s => (decimal?)s.PaidAmount) ?? 0), Debt = net+returnHolds+reserved < 0 ? -(net+returnHolds+reserved) : 0 };
     }
     public async Task<FinanceOverviewDto> OverviewAsync(Guid actor,FinancePeriod q,CancellationToken ct)
@@ -63,6 +65,7 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
         var posted = postings.Where(l => l.CreatedAt >= from && l.CreatedAt < end);
         var actualFees = charges.Where(c => c.ActualConfirmedAt >= from && c.ActualConfirmedAt < end);
         var matured = settlements.Where(s => s.SettledAt >= from && s.SettledAt < end);
+        var cashSource = CashRecords();var periodCash = cashSource.Where(r => r.CreatedAt >= from && r.CreatedAt < end);
         var period = new Dictionary<string,decimal>
         {
             ["customerPaid"] = await collected.SumAsync(p => p.Amount,ct),
@@ -89,13 +92,33 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
             ["platformFee"] = (await matured.SumAsync(s => s.FeeAmount,ct))
                 - (await (from a in adjustments join s in matured on a.SettlementId equals s.Id where a.CreatedAt <= s.SettledAt select (decimal?)a.FeeAmount).SumAsync(ct) ?? 0)
                 - (await (from a in adjustments join s in settlements on a.SettlementId equals s.Id where s.SettledAt < a.CreatedAt && a.CreatedAt >= @from && a.CreatedAt < end select (decimal?)a.FeeAmount).SumAsync(ct) ?? 0),
-            ["compensationReceived"] = await store.Set<CarrierCompensation>().Where(c => c.Status=="PAID" && c.ReceivedAt>=from && c.ReceivedAt<end).SumAsync(c => c.ApprovedAmount??0,ct),
+            ["compensationReceived"] = await store.Set<CarrierCompensation>().Where(c => c.Status=="PAID" && c.ReceivedAt>=from && c.ReceivedAt<end).SumAsync(c => c.ReceivedCashAmount??c.ApprovedAmount??0,ct),
             ["platformVoucherSubsidy"] = await matured.SumAsync(s => s.PlatformVoucherSubsidy,ct)
                 - (await (from a in adjustments join s in matured on a.SettlementId equals s.Id where a.CreatedAt <= s.SettledAt select (decimal?)a.PlatformVoucherSubsidy).SumAsync(ct) ?? 0)
                 - (await (from a in adjustments join s in settlements on a.SettlementId equals s.Id where s.SettledAt < a.CreatedAt && a.CreatedAt >= @from && a.CreatedAt < end select (decimal?)a.PlatformVoucherSubsidy).SumAsync(ct) ?? 0),
             ["debtRecovered"] = -(await posted.Where(l => l.Type == "LEGACY_DEBT_RECOVERY").SumAsync(l => l.Amount,ct)) + await posted.Where(l => l.Type == "DEBT_OFFSET").SumAsync(l => l.OffsetAmount,ct),
             ["reconciliationExceptions"] = await batches.Where(b => b.Status == "EXCEPTION" && b.OccurredAt >= from && b.OccurredAt < end).CountAsync(ct)
         };
+        period["cashIncoming"] = await periodCash.Where(r => r.Amount > 0).SumAsync(r => r.Amount,ct);
+        period["cashOutgoing"] = -await periodCash.Where(r => r.Amount < 0).SumAsync(r => r.Amount,ct);
+        period["cashNet"] = period["cashIncoming"]-period["cashOutgoing"];
+        period["shopPaid"] = -await periodCash.Where(r=>r.Type=="WITHDRAW_PAID"||r.Type=="LEGACY_SHOP_PAID").SumAsync(r=>r.Amount,ct);
+        period["refundPaid"] = -await periodCash.Where(r=>r.Type=="REFUND_PAID").SumAsync(r=>r.Amount,ct);
+        period["carrierCashPaid"] = -await periodCash.Where(r=>r.Type=="CARRIER_FEE_PAYMENT"||r.Type=="CARRIER_CASH").SumAsync(r=>r.Amount,ct);
+        var refundedRounding=refunds.Where(r=>r.Status=="COMPLETED"&&r.CompletedAt>=from&&r.CompletedAt<end);
+        var withdrawalRounding=store.Set<ShopWithdrawal>().Where(w=>w.Status=="PAID"&&w.CompletedAt>=from&&w.CompletedAt<end);
+        var compensationRounding=store.Set<CarrierCompensation>().Where(c=>c.Status=="PAID"&&c.ReceivedAt>=from&&c.ReceivedAt<end);
+        period["roundingGain"] = await compensationRounding.Where(c=>c.RoundingDifference>0).SumAsync(c=>c.RoundingDifference??0,ct)+await refundedRounding.Where(r=>r.RoundingDifference>0).SumAsync(r=>r.RoundingDifference??0,ct)+await withdrawalRounding.Where(w=>w.RoundingDifference>0).SumAsync(w=>w.RoundingDifference??0,ct);
+        period["roundingCost"] = -await compensationRounding.Where(c=>c.RoundingDifference<0).SumAsync(c=>c.RoundingDifference??0,ct)+-await refundedRounding.Where(r=>r.RoundingDifference<0).SumAsync(r=>r.RoundingDifference??0,ct)-await withdrawalRounding.Where(w=>w.RoundingDifference<0).SumAsync(w=>w.RoundingDifference??0,ct);
+        period["affiliateCashPaid"] = -await periodCash.Where(r => r.Type == "AFFILIATE_PAID").SumAsync(r => r.Amount,ct);
+        // Customer payment status and verified carrier collection are different facts. Legacy
+        // PAID rows without collection evidence stay visible as unknown, never as bank cash.
+        var codCustomerPayments=collected.Where(p=>p.PaymentMethod=="COD");
+        var collections=CarrierCollections();
+        var unverifiedCod=await codCustomerPayments.Select(p=>new{p.Amount,Verified=collections.Where(c=>c.OrderId==p.OrderId&&c.At<at).Sum(c=>(decimal?)c.Amount)??0}).ToArrayAsync(ct);
+        period["codPaidUnverified"] = unverifiedCod.Sum(p=>Math.Max(0,p.Amount-p.Verified));
+        period["codPaidConfirmed"] = unverifiedCod.Sum(p=>p.Amount)-period["codPaidUnverified"];
+        period["codPaidUnverifiedCount"] = unverifiedCod.Count(p=>p.Amount>p.Verified);
         var shops = ShopBalances(at);
         var codPaid = await CarrierCollections().Where(c=>c.At<at).SumAsync(c=>c.Amount,ct);
         var codMatched = await receipts.Where(r => r.Source == "COD" && r.ReceivedAt < at).SumAsync(r => r.Amount,ct);
@@ -113,17 +136,20 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
             ["unverifiedShippingFees"] = await charges.Where(c => c.CreatedAt < at && (c.ActualConfirmedAt == null || c.ActualConfirmedAt >= at)).SumAsync(c => c.EstimatedAmount,ct)
         };
         balances["compensationPending"] = await store.Set<CarrierCompensation>().Where(c => c.CreatedAt<at && (c.ResolvedAt==null || c.ResolvedAt>=at || c.Status=="APPROVED" || c.ReceivedAt>=at)).SumAsync(c => c.ResolvedAt < at ? c.ApprovedAmount ?? c.ClaimedAmount : c.ClaimedAmount,ct);
+        balances["financialReviewCount"] = await store.Set<Order>().CountAsync(o=>o.CreatedAt<at&&(o.FinanceReviewRequired||(o.DeliveredAt!=null&&o.DeliveredAt<at&&o.PlatformFeeRateSnapshot==null)),ct);
         // Group at the database boundary, never from a paginated screen.
         var paidDays = await collected.GroupBy(p => p.PaidAt!.Value.AddHours(7).Date).Select(g => new { Day = g.Key,Amount = g.Sum(p => p.Amount) }).ToArrayAsync(ct);
-        var receiptDays = await receipts.Where(r => r.ReceivedAt >= from && r.ReceivedAt < end).GroupBy(r => r.ReceivedAt.AddHours(7).Date).Select(g => new { Day = g.Key,Amount = g.Sum(r => r.CashAmount) }).ToArrayAsync(ct);
-        var compensationDays = await store.Set<CarrierCompensation>().Where(c=>c.Status=="PAID"&&c.ReceivedAt>=from&&c.ReceivedAt<end).GroupBy(c=>c.ReceivedAt!.Value.AddHours(7).Date).Select(g=>new{Day=g.Key,Amount=g.Sum(c=>c.ApprovedAmount??0)}).ToArrayAsync(ct);
-        var cashDays = await posted.GroupBy(l => l.CreatedAt.AddHours(7).Date).Select(g => new { Day = g.Key,Shop = -g.Where(l => l.Type == "WITHDRAW_PAID").Sum(l => l.CashAmount),Shipping = -g.Where(l => l.Type == "CARRIER_CASH").Sum(l => l.CashAmount) }).ToArrayAsync(ct);
-        var refundDays = await refunds.Where(r => r.Status == "COMPLETED" && r.CompletedAt >= from && r.CompletedAt < end).GroupBy(r => r.CompletedAt!.Value.AddHours(7).Date).Select(g => new { Day = g.Key,Amount = g.Sum(r => r.Amount) }).ToArrayAsync(ct);
+        var cashDays = await periodCash.GroupBy(r => r.CreatedAt.AddHours(7).Date).Select(g => new {
+            Day=g.Key,Incoming=g.Where(r=>r.Amount>0).Sum(r=>r.Amount),Outgoing=-g.Where(r=>r.Amount<0).Sum(r=>r.Amount),
+            Shop=-g.Where(r=>r.Type=="WITHDRAW_PAID"||r.Type=="LEGACY_SHOP_PAID").Sum(r=>r.Amount),
+            Shipping=-g.Where(r=>r.Type=="CARRIER_FEE_PAYMENT"||r.Type=="CARRIER_CASH").Sum(r=>r.Amount),
+            Refunded=-g.Where(r=>r.Type=="REFUND_PAID").Sum(r=>r.Amount),Affiliate=-g.Where(r=>r.Type=="AFFILIATE_PAID").Sum(r=>r.Amount) }).ToArrayAsync(ct);
         var daily = Enumerable.Range(0,q.To.DayNumber-q.From.DayNumber+1).Select(i => {
             var day = q.From.AddDays(i);var key = day.ToDateTime(TimeOnly.MinValue);
-            return new FinanceDayDto(day.ToString("yyyy-MM-dd"),paidDays.FirstOrDefault(d => d.Day == key)?.Amount ?? 0,(receiptDays.FirstOrDefault(d => d.Day == key)?.Amount ?? 0)+(compensationDays.FirstOrDefault(d=>d.Day==key)?.Amount??0),cashDays.FirstOrDefault(d => d.Day == key)?.Shop ?? 0,cashDays.FirstOrDefault(d => d.Day == key)?.Shipping ?? 0,refundDays.FirstOrDefault(d => d.Day == key)?.Amount ?? 0);
+            var cash=cashDays.FirstOrDefault(d=>d.Day==key);
+            return new FinanceDayDto(day.ToString("yyyy-MM-dd"),paidDays.FirstOrDefault(d => d.Day == key)?.Amount ?? 0,cash?.Incoming??0,cash?.Shop??0,cash?.Shipping??0,cash?.Refunded??0,cash?.Outgoing??0,cash?.Affiliate??0);
         }).ToArray();
-        var recent = await RecordsSource("TRANSACTIONS",at).Where(r => r.CreatedAt >= from && r.CreatedAt < end).OrderByDescending(r => r.CreatedAt).ThenBy(r => r.Id).Take(6).ToArrayAsync(ct);
+        var recent = await periodCash.OrderByDescending(r => r.CreatedAt).ThenBy(r => r.Id).Take(6).ToArrayAsync(ct);
         await tx.CommitAsync(ct);
         return new(q.From.ToString("yyyy-MM-dd"),q.To.ToString("yyyy-MM-dd"),at,period,balances,daily,recent,
             ["Shop được cộng số dư sau 7 ngày từ giao thành công khi khách đã thanh toán và không còn tranh chấp; không chờ GHN chuyển COD. Công nợ COD đối soát riêng theo đợt.","Số phát sinh tính trong kỳ; số dư tính đến cuối kỳ đã chọn. Tiền tranh chấp gồm khoản chưa quyết toán và khoản tạm giữ từ doanh thu đã vào số dư.","Cổng thanh toán online và xác minh chuyển khoản tự động chưa được cấu hình trong dự án; biên nhận, đối soát và chi tiền hiện cần chứng từ do admin xác nhận."]);

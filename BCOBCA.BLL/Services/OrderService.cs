@@ -11,7 +11,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace BCOBCA.BLL.Services;
 
-public sealed class OrderService(ICommerceStore store, IConfiguration config, IFinanceService finance, IShippingQuoteService shipping) : IOrderService
+public sealed partial class OrderService(ICommerceStore store, IConfiguration config, IFinanceService finance, IShippingQuoteService shipping, IShipmentCancellationService? cancellations = null) : IOrderService
 {
     private static string CartHash(CartDto cart) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
         cart.Items.Where(x => x.IsSelected).OrderBy(x => x.Id).Select(x => new { x.Id, x.ProductId, x.VariantId, x.Quantity, x.UnitPrice })))));
@@ -296,7 +296,7 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
         await using var tx = await store.BeginTransactionAsync(ct);
         var order = await store.Set<Order>().SingleOrDefaultAsync(x => x.Id == id && x.UserId == userId, ct) ?? throw new BusinessException("Không tìm thấy đơn hàng", 404);
         if (order.Status == "CANCELLED") return;
-        if (order.Status != "PENDING" || order.PaymentStatus != "UNPAID") throw new BusinessException("Đơn hàng không thể tự hủy ở trạng thái hiện tại", 409);
+        if (order.Status != "PENDING" || order.PaymentStatus is not ("UNPAID" or "PAID")) throw new BusinessException("Đơn hàng không thể tự hủy ở trạng thái hiện tại", 409);
         var accountId = await store.Set<User>().Where(x => x.Id == userId).Select(x => x.AccountId).SingleAsync(ct);
         await ChangeAsync(order, "CANCELLED", accountId, false, ct, "Người mua đã hủy đơn với lý do: " + reason,
             "Bạn đã hủy đơn thành công với lý do: " + reason, "Khách hàng đã hủy đơn với lý do: " + reason);
@@ -314,8 +314,8 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
             throw new BusinessException("Không tìm thấy đơn hàng thuộc cửa hàng của bạn", 404);
         var order = await store.Set<Order>().SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw new BusinessException("Không tìm thấy đơn hàng", 404);
         if (order.Status == "CANCELLED") return;
-        if (order.Status != "PENDING" || order.PaymentStatus != "UNPAID")
-            throw new BusinessException("Cửa hàng chỉ được hủy đơn chưa thanh toán và đang chờ xác nhận.", 409);
+        if (order.Status != "PENDING" || order.PaymentStatus is not ("UNPAID" or "PAID"))
+            throw new BusinessException("Cửa hàng chỉ được hủy đơn đang chờ xác nhận và chưa có hoàn tiền.", 409);
         await ChangeAsync(order, "CANCELLED", accountId, false, ct, "Cửa hàng đã hủy đơn với lý do: " + reason,
             "Cửa hàng đã hủy đơn của bạn với lý do: " + reason, "Bạn đã hủy đơn của khách hàng với lý do: " + reason);
         if (tx is not null) await tx.CommitAsync(ct);
@@ -342,6 +342,19 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
     public async Task ApplyCarrierStatusAsync(Guid orderId, string status, bool codCollected, CancellationToken ct)
     {
         var order = await store.Set<Order>().SingleAsync(o => o.Id == orderId, ct);
+        if(status is "lost" or "damage" or "scrap")
+        {
+            // An authenticated carrier incident is an investigation, never automatic
+            // compensation, restored stock, customer payment or merchant revenue.
+            if(!await store.Set<OrderComplaint>().AnyAsync(c=>c.OrderId==orderId&&c.Subject.StartsWith("Sự cố GHN:"),ct))
+            {
+                var incident=new OrderComplaint{OrderId=orderId,UserId=order.UserId,Subject="Sự cố GHN: "+GhnLifecycleRules.Label(status),Status="OPEN",EvidenceJson="[]"};
+                store.Set<OrderComplaint>().Add(incident);
+                store.Set<AfterSalesEvent>().Add(new(){OrderId=orderId,ComplaintId=incident.Id,Action="CARRIER_INCIDENT",Reason="GHN đã xác minh sự cố. Cần đối chiếu hàng hóa, tiền khách đã trả và trách nhiệm bồi thường trước khi ra quyết định."});
+                await store.Set<SellerSettlement>().Where(s=>store.Set<SellerOrder>().Any(so=>so.Id==s.SellerOrderId&&so.OrderId==orderId)).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.NetAmount,x=>x.NetAmount),ct);
+                await store.SaveChangesAsync(ct);
+            }
+        }
         if (GhnLifecycleRules.HasPickedUp(status) && order.Status is "CONFIRMED" or "READY")
         {
             if (order.Status == "CONFIRMED") await ChangeAsync(order, "READY", null, false, ct);
@@ -358,7 +371,7 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
                 if (order.PaymentStatus == "PAID") await finance.AccrueOrderAsync(order.Id,ct);
             }
         }
-        if (status == "cancel" && order.Status is "PENDING" or "CONFIRMED" or "READY" && order.PaymentStatus == "UNPAID")
+        if (status == "cancel" && order.Status is "PENDING" or "CONFIRMED" or "READY" && order.PaymentStatus is "UNPAID" or "PAID")
             await ChangeAsync(order, "CANCELLED", null, false, ct);
         if (status == "returned" && order.Status == "SHIPPING")
         {
@@ -393,7 +406,7 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
         if (!CommerceRules.CanTransition(order.Status, status)) throw new BusinessException("Chuyển trạng thái không hợp lệ", 409);
         await using var tx = store.HasTransaction ? null : await store.BeginTransactionAsync(ct);
         var now = DateTimeOffset.UtcNow;
-        if (status == "CANCELLED" && order.PaymentStatus != "UNPAID") throw new BusinessException("Cần quy trình hoàn tiền cho đơn đã thanh toán", 409);
+        if (status == "CANCELLED") await PrepareCancellationAsync(order, accountId, now, ct);
         if (status is "CANCELLED" or "COMPLETED")
         {
             if (status == "COMPLETED")
@@ -452,7 +465,14 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
     private async Task RecordDeliveryPaymentAsync(Order order,bool confirmCod,DateTimeOffset now,CancellationToken ct)
     {
         var payment = await store.Set<Payment>().SingleAsync(p => p.OrderId == order.Id,ct);
+        if (payment.Amount == 0 && payment.Status == "PENDING")
+        {
+            // No customer money is due. This eligibility marker creates no payment/cash entry.
+            payment.Status = "PAID";payment.PaidAt = now;order.PaymentStatus = "PAID";return;
+        }
         if (payment.PaymentMethod != "COD" || !confirmCod || payment.Status != "PENDING") return;
+        var collections=await store.Set<Shipment>().Where(s=>s.OrderId==order.Id&&s.Carrier=="GHN").ToArrayAsync(ct);
+        if(collections.Sum(s=>s.CollectedCodAmount)!=payment.Amount)throw new BusinessException("Chưa có xác nhận GHN thu đủ COD. Có thể hoàn thành giao hàng nhưng chưa xác nhận khách đã thanh toán.",409);
         payment.Status = "PAID";payment.PaidAt = now;order.PaymentStatus = "PAID";
         store.Set<PaymentTransaction>().Add(new PaymentTransaction { PaymentId = payment.Id,Provider = "COD",TransactionCode = order.OrderCode,EventId = "cod:"+order.Id,Amount = payment.Amount,Status = "SUCCESS",ResponseData = "{}",CreatedAt = now });
     }

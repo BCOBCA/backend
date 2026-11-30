@@ -53,6 +53,7 @@ builder.Services.AddScoped<IOrderService, OrderService>();
 builder.Services.AddHttpClient<GhnQuoteClient>(client => client.Timeout = TimeSpan.FromSeconds(15))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddScoped<IShippingQuoteService, GhnShippingQuoteService>();
+builder.Services.AddScoped<IShipmentCancellationService>(sp => sp.GetRequiredService<GhnQuoteClient>());
 builder.Services.AddDataProtection();
 builder.Services.AddScoped<GhnFulfillmentService>();
 builder.Services.AddScoped<LiveNotificationService>();
@@ -67,6 +68,11 @@ builder.Services.AddScoped<ISellerWalletService, SellerWalletService>();
 builder.Services.AddScoped<MarketplaceLedgerService>();
 builder.Services.AddScoped<AfterSalesService>();
 builder.Services.AddScoped<AdminFinanceService>();
+builder.Services.AddSingleton<IOnlinePaymentGateway>(new UnavailableOnlineGateway("PAYOS"));
+builder.Services.AddSingleton<IOnlinePaymentGateway>(new UnavailableOnlineGateway("MOMO"));
+builder.Services.AddScoped<OnlinePaymentService>();
+builder.Services.AddScoped<MarketplaceBankingService>();
+builder.Services.AddScoped<MarketplaceTransferService>();
 builder.Services.AddHostedService<MarketplaceProtectionWorker>();
 builder.Services.AddScoped<IReviewService, ReviewService>();
 builder.Services.AddScoped<IAdminOperationsService, AdminOperationsService>();
@@ -113,6 +119,8 @@ builder.Services.AddAuthorization();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = 429;
+    options.AddPolicy("payment-webhook", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ =>
+        new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.AddPolicy("ghn-webhook", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ =>
         new FixedWindowRateLimiterOptions { PermitLimit = 300, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.AddPolicy("live-notifications", context => RateLimitPartition.GetFixedWindowLimiter(context.User.FindFirst("sub")?.Value ?? "unknown", _ =>

@@ -34,7 +34,7 @@ public sealed class AfterSalesService(ICommerceStore store,MarketplaceLedgerServ
         if (input.Mode is not ("RETURN_REFUND" or "REFUND_ONLY") || input.Items == null || input.Items.Length > 100
             || input.Items.Any(i => i == null) || input.Items.Select(i => i.OrderItemId).Distinct().Count() != input.Items.Length || string.IsNullOrWhiteSpace(key) || key.Length > 100) throw new BusinessException("Yêu cầu trả hàng không hợp lệ.");
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(input))));
-        await using var tx = await store.BeginTransactionAsync(ct);
+        await using var tx = store.HasTransaction?null:await store.BeginTransactionAsync(ct);
         if (adminActor != null) await ledger.RequireAdminAsync(adminActor.Value,ct);
         var order = await store.Set<Order>().SingleOrDefaultAsync(o => o.Id == orderId && o.UserId == userId,ct) ?? throw new BusinessException("Không tìm thấy đơn của bạn.",404);
         var payment = await store.Set<Payment>().SingleAsync(p => p.OrderId == orderId,ct);
@@ -81,7 +81,7 @@ public sealed class AfterSalesService(ICommerceStore store,MarketplaceLedgerServ
         }
         Event(actor,orderId,adminActor != null ? "ADMIN_EXCEPTION_REFUND" : "REQUEST_RETURN",input.Reason,refund.Id);
         await UserNotifications.AddAsync(store,userId,"RETURN_REQUEST","Yêu cầu trả hàng đơn "+order.OrderCode,"Đã tiếp nhận yêu cầu. Shop cần phản hồi trong "+hours+" giờ.","Order",orderId,ct,"Khách gửi yêu cầu trả hàng. Vui lòng phản hồi trong "+hours+" giờ.");
-        await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);return refund.Id;
+        await store.SaveChangesAsync(ct);if(tx!=null)await tx.CommitAsync(ct);return refund.Id;
     }
     private async Task<(Refund Refund,Order Order)> CaseAsync(Guid id,CancellationToken ct)
     {
@@ -159,14 +159,40 @@ public sealed class AfterSalesService(ICommerceStore store,MarketplaceLedgerServ
         await using var tx = await store.BeginTransactionAsync(ct);await ledger.RequireAdminAsync(actor,ct);
         var c = await store.Set<OrderComplaint>().SingleOrDefaultAsync(c => c.Id == id,ct) ?? throw new BusinessException("Không tìm thấy khiếu nại.",404);
         if (c.Status is "RESOLVED" or "REJECTED") throw new BusinessException("Khiếu nại đã có kết luận.",409);
+        if(input.Status=="RESOLVED")
+        {
+            if(input.Outcome is not("NO_REFUND" or "REFUND_ONLY" or "RETURN_REFUND"))throw new BusinessException("Cần chọn rõ kết quả xử lý: không hoàn tiền, chỉ hoàn tiền hoặc trả hàng và hoàn tiền.");
+            if(input.Outcome is "REFUND_ONLY" or "RETURN_REFUND")
+            {
+                if(c.RefundId==null)
+                {
+                    var request=input.Refund??throw new BusinessException("Cần xác định sản phẩm và phạm vi hoàn theo kết luận khiếu nại.");
+                    if(request.Mode!=input.Outcome)throw new BusinessException("Phạm vi hoàn không khớp kết luận khiếu nại.");
+                    c.RefundId=await RequestCoreAsync(c.UserId,c.OrderId,"complaint:"+c.Id,request,actor,ct);
+                }
+                await ApplyAdminDecisionAsync(actor,c.RefundId.Value,new(input.Outcome=="RETURN_REFUND"?"ACCEPT_RETURN":"REFUND_ONLY",input.Reason,[]),ct);
+            }
+            else if(c.RefundId!=null)
+            {
+                var linked=await store.Set<Refund>().SingleAsync(r=>r.Id==c.RefundId,ct);
+                if(linked.Status is "PENDING" or "APPROVED")await ApplyAdminDecisionAsync(actor,linked.Id,new("REJECT",input.Reason,[]),ct);
+            }
+        }
         c.Status = input.Status;c.Resolution = input.Reason.Trim();if (input.Status != "AWAITING_EVIDENCE") c.ResolvedAt = DateTimeOffset.UtcNow;
-        Event(actor,c.OrderId,"COMPLAINT_"+input.Status,input.Reason,c.RefundId,id);await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+        Event(actor,c.OrderId,"COMPLAINT_"+input.Status,input.Reason+(input.Outcome==null?"":"\nKết luận: "+input.Outcome),c.RefundId,id);await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);
     }
     public async Task AdminDecisionAsync(Guid actor,Guid id,ShopReturnDecision input,CancellationToken ct)
     {
         Reason(input.Reason);_ = Evidence(input.Evidence);await using var tx = await store.BeginTransactionAsync(ct);await ledger.RequireAdminAsync(actor,ct);
+        await ApplyAdminDecisionAsync(actor,id,input,ct);await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+    }
+    private async Task ApplyAdminDecisionAsync(Guid actor,Guid id,ShopReturnDecision input,CancellationToken ct)
+    {
         var (r,o) = await CaseAsync(id,ct);
         if (r.Status is "COMPLETED" or "REJECTED") throw new BusinessException("Yêu cầu đã có kết quả cuối cùng.",409);
+        if(await store.Set<MarketplaceTransfer>().AnyAsync(t=>t.SubjectType=="REFUND"&&t.SubjectId==id&&t.Status!="VERIFIED_FAILED",ct))throw new BusinessException("Khoản hoàn đã chuyển sang thực hiện thanh toán. Cần đối soát lần chuyển trước khi thay đổi kết luận.",409);
+        var online=await store.Set<AuditLog>().Where(a=>a.EntityType=="Refund"&&a.EntityId==id&&a.Action.StartsWith("ONLINE_REFUND_")).OrderByDescending(a=>a.CreatedAt).Select(a=>a.Action).FirstOrDefaultAsync(ct);
+        if(online is "ONLINE_REFUND_PROCESSING" or "ONLINE_REFUND_UNKNOWN")throw new BusinessException("Cổng chưa xác minh kết quả hoàn tiền; không được thay đổi nghĩa vụ đang xử lý.",409);
         if (input.Decision == "ACCEPT_RETURN") { r.Status = "PENDING";r.ReturnStage = "WAITING_RETURN";r.Mode = "RETURN_REFUND"; }
         else if (input.Decision == "REFUND_ONLY") { r.Status = "APPROVED";r.Mode = "REFUND_ONLY";r.ReturnStage = "APPROVED_REFUND"; }
         else if (input.Decision == "REJECT") { r.Status = "REJECTED";r.ReturnStage = "REJECTED";r.ClosedAt = DateTimeOffset.UtcNow; }
@@ -174,7 +200,7 @@ public sealed class AfterSalesService(ICommerceStore store,MarketplaceLedgerServ
         else throw new BusinessException("Quyết định không hợp lệ.");
         if (input.Decision == "REJECT") await MarketplaceLedger.ReleaseReturnAsync(store,r.Id,actor,ct);
         Event(actor,o.Id,"ADMIN_"+input.Decision,input.Reason+"\nMinh chứng: "+JsonSerializer.Serialize(input.Evidence),r.Id);
-        await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+        await store.SaveChangesAsync(ct);
     }
     public async Task<ReturnCaseDto> DetailAsync(Guid actor,Guid id,Guid? shop,bool admin,CancellationToken ct)
     {
@@ -183,8 +209,12 @@ public sealed class AfterSalesService(ICommerceStore store,MarketplaceLedgerServ
         else if (shop != null) await ShopOrderAsync(actor,shop.Value,o.Id,ct);
         else if (!await store.Set<User>().AnyAsync(u => u.Id == o.UserId && u.AccountId == actor,ct)) throw new BusinessException("Không tìm thấy yêu cầu.",404);
         var lines = await (from l in store.Set<RefundLine>() join i in store.Set<OrderItem>() on l.OrderItemId equals i.Id where l.RefundId == id select new ReturnCaseLineDto(i.Id,i.ProductName,i.SKU,l.Quantity,l.Amount)).ToArrayAsync(ct);
-        var events = await store.Set<AfterSalesEvent>().Where(e => e.RefundId == id).OrderBy(e => e.CreatedAt).Select(e => new CaseEventDto(e.Id,e.Action,e.Reason,e.CreatedAt)).ToArrayAsync(ct);
-        return new(r.Id,o.Id,o.OrderCode,r.Mode,r.Status,r.ReturnStage,r.Amount,r.Reason,JsonSerializer.Deserialize<string[]>(r.EvidenceJson) ?? [],r.CreatedAt,r.ShopResponseDueAt,r.ShopResponse,r.ReturnCarrier,r.ReturnTrackingCode,r.ReturnReceivedAt,lines,events);
+        var events = await store.Set<AfterSalesEvent>().Where(e => e.RefundId == id).OrderBy(e => e.CreatedAt).Select(e => new CaseEventDto(e.Id,e.Action,e.Reason,e.CreatedAt,admin?e.ActorAccountId:null,
+            e.ActorAccountId==null?"Hệ thống":admin?store.Set<Account>().Where(a=>a.Id==e.ActorAccountId).Select(a=>a.Email).FirstOrDefault()??"Nhân viên sàn"
+                :store.Set<User>().Any(u=>u.Id==o.UserId&&u.AccountId==e.ActorAccountId)?"Người mua"
+                :(from item in store.Set<OrderItem>() join s in store.Set<Store>().IgnoreQueryFilters() on item.StoreId equals s.Id where item.OrderId==o.Id&&s.OwnerAccountId==e.ActorAccountId select s.Name).FirstOrDefault()??"Nhân viên sàn")).ToArrayAsync(ct);
+        var transferStatus=await store.Set<MarketplaceTransfer>().Where(t=>t.SubjectType=="REFUND"&&t.SubjectId==id).OrderByDescending(t=>t.CreatedAt).Select(t=>t.Status).FirstOrDefaultAsync(ct)??"";
+        return new(r.Id,o.Id,o.OrderCode,r.Mode,r.Status,r.ReturnStage,r.Amount,r.Reason,JsonSerializer.Deserialize<string[]>(r.EvidenceJson) ?? [],r.CreatedAt,r.ShopResponseDueAt,r.ShopResponse,r.ReturnCarrier,r.ReturnTrackingCode,r.ReturnReceivedAt,lines,events,r.ActualCashAmount,r.RoundingDifference,transferStatus);
     }
     public async Task<ReturnCaseDto[]> BuyerCasesAsync(Guid actor,Guid order,CancellationToken ct)
     {
@@ -206,7 +236,7 @@ public sealed class AfterSalesService(ICommerceStore store,MarketplaceLedgerServ
         if (admin) await ledger.RequireAdminAsync(actor,ct);
         else if (shop != null) await ShopOrderAsync(actor,shop.Value,c.OrderId,ct);
         else if (!await store.Set<User>().AnyAsync(u => u.Id == c.UserId && u.AccountId == actor,ct)) throw new BusinessException("Không tìm thấy khiếu nại.",404);
-        return new(new(c.Id,c.OrderId,c.RefundId,c.Subject,c.Status,c.Resolution,c.CreatedAt,c.ResolvedAt),JsonSerializer.Deserialize<string[]>(c.EvidenceJson) ?? [],await store.Set<AfterSalesEvent>().Where(e => e.ComplaintId == id).OrderBy(e => e.CreatedAt).Select(e => new CaseEventDto(e.Id,e.Action,e.Reason,e.CreatedAt)).ToArrayAsync(ct));
+        return new(new(c.Id,c.OrderId,c.RefundId,c.Subject,c.Status,c.Resolution,c.CreatedAt,c.ResolvedAt),JsonSerializer.Deserialize<string[]>(c.EvidenceJson) ?? [],await store.Set<AfterSalesEvent>().Where(e => e.ComplaintId == id).OrderBy(e => e.CreatedAt).Select(e => new CaseEventDto(e.Id,e.Action,e.Reason,e.CreatedAt,admin?e.ActorAccountId:null,admin?store.Set<Account>().Where(a=>a.Id==e.ActorAccountId).Select(a=>a.Email).FirstOrDefault()??"Hệ thống":"Nhân viên xử lý")).ToArrayAsync(ct));
     }
     public async Task<ComplaintDto[]> BuyerComplaintsAsync(Guid actor,Guid order,CancellationToken ct)
     {

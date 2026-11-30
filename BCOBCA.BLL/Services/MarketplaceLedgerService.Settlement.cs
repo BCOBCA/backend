@@ -31,14 +31,16 @@ public sealed partial class MarketplaceLedgerService
         await using var tx = await store.BeginTransactionAsync(ct);
         var now = DateTimeOffset.UtcNow;
         var disputed = MarketplaceLedger.DisputedOrderIds(store);
-        var order = await store.Set<Order>().Where(o => (o.Status == "DELIVERED" || o.Status == "COMPLETED") && o.SettledAt == null && !o.FinanceReviewRequired
+        var order = await store.Set<Order>().Where(o => (o.Status == "DELIVERED" || o.Status == "COMPLETED") && o.SettledAt == null && !o.FinanceReviewRequired && o.PlatformFeeRateSnapshot != null
             && (o.PaymentStatus == "PAID" || o.PaymentStatus == "PARTIALLY_REFUNDED")
             && !store.Set<SellerSettlement>().Any(s => s.StoreId == null && s.Status == "PENDING" && store.Set<SellerOrder>().Any(so => so.Id == s.SellerOrderId && so.OrderId == o.Id))
             && o.ProtectionExpiresAt != null && o.ProtectionExpiresAt <= now && !disputed.Contains(o.Id))
             .OrderBy(o => o.ProtectionExpiresAt).ThenBy(o => o.Id).FirstOrDefaultAsync(ct);
         if (order == null) return false;
-        if (!await store.Set<SellerSettlement>().AnyAsync(s => store.Set<SellerOrder>().Any(o => o.Id == s.SellerOrderId && o.OrderId == order.Id),ct))
+        if (await store.Set<SellerOrder>().AnyAsync(seller => seller.OrderId == order.Id && !store.Set<SellerSettlement>().Any(s => s.SellerOrderId == seller.Id),ct))
             await finance.AccrueOrderAsync(order.Id,ct);
+        if (order.FinanceReviewRequired)
+        { await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);return true; }
         var settlements = await store.Set<SellerSettlement>().Where(s => s.Status == "PENDING" && s.SettledAt == null
             && store.Set<SellerOrder>().Any(o => o.Id == s.SellerOrderId && o.OrderId == order.Id)).OrderBy(s => s.StoreId).ToArrayAsync(ct);
         // All merchandise may be refunded while customer-paid shipping remains. Complete this
@@ -95,9 +97,9 @@ public sealed partial class MarketplaceLedgerService
         store.Set<ShopWithdrawal>().Add(withdrawal);MarketplaceLedger.Post(store,shop,"WITHDRAW_HOLD",-input.Amount,"withdraw-hold:"+withdrawal.Id,"Tạm giữ cho yêu cầu rút tiền.",actor: actor);
         Audit(actor,"REQUEST_SHOP_WITHDRAWAL",withdrawal.Id);await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);return withdrawal.Id;
     }
-    public async Task DecideWithdrawalAsync(Guid actor,Guid id,ShopWithdrawalDecision input,CancellationToken ct)
+    public async Task DecideWithdrawalAsync(Guid actor,Guid id,ShopWithdrawalDecision input,CancellationToken ct,bool actualBankPaymentVerified = false)
     {
-        Reason(input.Reason);await using var tx = await store.BeginTransactionAsync(ct);await RequireAdminAsync(actor,ct);
+        Reason(input.Reason);await using var tx = store.HasTransaction ? null : await store.BeginTransactionAsync(ct);await RequireAdminAsync(actor,ct);
         var w = await store.Set<ShopWithdrawal>().SingleOrDefaultAsync(w => w.Id == id,ct) ?? throw new BusinessException("Không tìm thấy yêu cầu rút.",404);
         if (w.Status == input.Status)
         { if (w.Reason != input.Reason || w.TransferReference != input.TransferReference) throw new BusinessException("Kết quả xử lý không khớp.",409);return; }
@@ -112,12 +114,16 @@ public sealed partial class MarketplaceLedgerService
         else if (input.Status == "PAID" && w.Status == "APPROVED")
         {
             Reference(input.TransferReference);
-            if (await MarketplaceLedger.NetAsync(store,w.StoreId,ct)-await LegacyDebtAsync(w.StoreId,ct) < 0) throw new BusinessException("Cửa hàng phát sinh công nợ sau khi giữ tiền. Cần xử lý trước khi chi trả.",409);
-            w.Status = "PAID";w.CompletedAt = DateTimeOffset.UtcNow;w.TransferReference = input.TransferReference;
-            MarketplaceLedger.Post(store,w.StoreId,"WITHDRAW_PAID",0,"withdraw-paid:"+w.Id,input.Reason,cash: -w.Amount,actor: actor);
+            if (!actualBankPaymentVerified&&await MarketplaceLedger.NetAsync(store,w.StoreId,ct)-await LegacyDebtAsync(w.StoreId,ct) < 0) throw new BusinessException("Cửa hàng phát sinh công nợ sau khi giữ tiền. Cần xử lý trước khi chi trả.",409);
+            var executedAt=(input.ExecutedAt??DateTimeOffset.UtcNow).ToUniversalTime();executedAt=executedAt.AddTicks(-(executedAt.Ticks%10));
+            if(executedAt<w.CreatedAt||executedAt>DateTimeOffset.UtcNow.AddMinutes(5))throw new BusinessException("Ngày chuyển tiền thực tế không hợp lệ.",409);
+            if(input.ActualCashAmount!=null)FinancialCashRules.Validate(w.Amount,input.ActualCashAmount.Value);
+            w.Status = "PAID";w.CompletedAt = executedAt;w.TransferReference = input.TransferReference;
+            w.ActualCashAmount=input.ActualCashAmount;w.RoundingDifference=input.ActualCashAmount!=null?w.Amount-input.ActualCashAmount:null;
+            MarketplaceLedger.Post(store,w.StoreId,"WITHDRAW_PAID",0,"withdraw-paid:"+w.Id,input.Reason,cash: -(input.ActualCashAmount??w.Amount),actor: actor);
         }
         else throw new BusinessException("Chuyển trạng thái rút tiền không hợp lệ.",409);
-        w.Reason = input.Reason.Trim();Audit(actor,"SHOP_WITHDRAWAL_"+input.Status,id);await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+        w.Reason = input.Reason.Trim();Audit(actor,"SHOP_WITHDRAWAL_"+input.Status,id,details:new{input.Reason,input.Status,input.TransferReference,input.ExecutedAt,input.ActualCashAmount});await store.SaveChangesAsync(ct);if(tx!=null)await tx.CommitAsync(ct);
     }
     public async Task<BankDetailsDto> BankDetailsAsync(Guid actor,Guid id,CancellationToken ct)
     {
@@ -130,6 +136,6 @@ public sealed partial class MarketplaceLedgerService
         await OwnStoreAsync(actor,shop,ct);var (page,size) = CatalogService.Paging(q);
         var source = store.Set<ShopWithdrawal>().AsNoTracking().Where(w => w.StoreId == shop);
         return new(await source.OrderByDescending(w => w.CreatedAt).Skip((page-1)*size).Take(size)
-            .Select(w => new ShopWithdrawalDto(w.Id,w.StoreId,"",w.Amount,w.BankName,w.MaskedAccountNumber,w.Status,w.TransferReference,w.Reason,w.CreatedAt,w.ReviewedAt,w.CompletedAt)).ToArrayAsync(ct),page,size,await source.CountAsync(ct));
+            .Select(w => new ShopWithdrawalDto(w.Id,w.StoreId,"",w.Amount,w.BankName,w.MaskedAccountNumber,w.Status,w.TransferReference,w.Reason,w.CreatedAt,w.ReviewedAt,w.CompletedAt,w.ActualCashAmount,w.RoundingDifference,store.Set<MarketplaceTransfer>().Where(t=>t.SubjectType=="WITHDRAWAL"&&t.SubjectId==w.Id).OrderByDescending(t=>t.CreatedAt).Select(t=>t.Status).FirstOrDefault()??"")).ToArrayAsync(ct),page,size,await source.CountAsync(ct));
     }
 }

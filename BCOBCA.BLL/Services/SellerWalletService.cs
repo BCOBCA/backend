@@ -50,7 +50,7 @@ public sealed class SellerWalletService(ICommerceStore store) : ISellerWalletSer
                           join original in store.Set<SellerSettlement>() on adjustment.SellerSettlementId equals original.Id
                           where original.StoreId == storeId && adjustment.RemainingAmount > 0 select (decimal?)adjustment.RemainingAmount).SumAsync(ct) ?? 0;
         var reserved = await store.Set<ShopWithdrawal>().Where(w => w.StoreId == storeId && (w.Status == "PENDING" || w.Status == "APPROVED")).SumAsync(w => w.Amount,ct);
-        var paid = await store.Set<ShopWithdrawal>().Where(w => w.StoreId == storeId && w.Status == "PAID").SumAsync(w => w.Amount,ct);
+        var paid = await store.Set<ShopWithdrawal>().Where(w => w.StoreId == storeId && w.Status == "PAID").SumAsync(w => w.ActualCashAmount??w.Amount,ct);
         var creditedHolds = await MarketplaceLedger.ReturnHoldAsync(store,storeId,ct);
         var held = (await source.Where(s => s.PendingEarning && s.Status == "RETURN_HOLD").SumAsync(s => (decimal?)s.NetAmount,ct) ?? 0)+creditedHolds;
         // Retain the legacy waiting-funds field as zero for existing API clients.

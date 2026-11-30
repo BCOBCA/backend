@@ -7,10 +7,22 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace BCOBCA.API.Controllers;
 
-[ApiController,Authorize(Roles = "Admin,SuperAdmin"),Route("api/admin/marketplace-finance")]
+[ApiController,Authorize(Roles = "Admin,SuperAdmin"),Route("api/admin/marketplace-finance"),ResponseCache(NoStore=true,Location=ResponseCacheLocation.None),RequestSizeLimit(8388608)]
 public sealed class MarketplaceFinanceController(AdminFinanceService reports,MarketplaceLedgerService ledger,AfterSalesService cases) : ControllerBase
 {
     private Guid Actor => Guid.Parse(User.FindFirst("sub")!.Value);
+    [HttpGet("settlements/{id:guid}")]
+    public async Task<IActionResult> SettlementDetail(Guid id,CancellationToken ct)
+        => Ok(ApiResponse<FinanceSettlementDetail>.Ok(await reports.SettlementDetailAsync(Actor,id,ct)));
+    [HttpGet("shops/{id:guid}/history")]
+    public async Task<IActionResult> ShopHistory(Guid id,[FromQuery]FinancePeriod query,CancellationToken ct)
+        => Ok(ApiResponse<PageResult<CaseEventDto>>.Ok(await reports.ShopHistoryAsync(Actor,id,query,ct)));
+    [HttpGet("execution-summary/{type}")]
+    public async Task<IActionResult> ExecutionSummary(string type,[FromQuery]FinancePeriod query,CancellationToken ct)
+        => Ok(ApiResponse<FinanceExecutionSummary>.Ok(await reports.ExecutionSummaryAsync(Actor,type,query,ct)));
+    [HttpGet("cash-flow/summary")]
+    public async Task<IActionResult> CashSummary([FromQuery]FinancePeriod query,CancellationToken ct)
+    {Response.Headers.CacheControl="no-store";return Ok(ApiResponse<FinanceCashSummary>.Ok(await reports.CashSummaryAsync(Actor,query,ct)));}
     [HttpGet("orders/{id:guid}/funding-review")]
     public async Task<IActionResult> Funding(Guid id,CancellationToken ct) => Ok(ApiResponse<FundingReviewDto>.Ok(await ledger.FundingAsync(Actor,id,ct)));
     [HttpPut("orders/{id:guid}/funding-review")]
@@ -50,7 +62,11 @@ public sealed class MarketplaceFinanceController(AdminFinanceService reports,Mar
     [HttpPost("shipping-charges/{id:guid}/payment")]
     public IActionResult ChargePayment(Guid id,ChargePaymentInput input,CancellationToken ct) => throw new BusinessException("Ghi nhận thanh toán phí GHN theo kỳ kèm ảnh chứng từ tại mục Thanh toán phí GHN.",409);
     [HttpPut("withdrawals/{id:guid}/status")]
-    public async Task<IActionResult> Withdrawal(Guid id,ShopWithdrawalDecision input,CancellationToken ct) { await ledger.DecideWithdrawalAsync(Actor,id,input,ct);return Ok(ApiResponse<object>.Ok(new { })); }
+    public async Task<IActionResult> Withdrawal(Guid id,ShopWithdrawalDecision input,CancellationToken ct)
+    {
+        if(input.Status is "PAID" or "FAILED")throw new BusinessException("Cần xử lý qua lần chuyển tiền có đối chiếu kết quả ngân hàng và chứng từ.",409);
+        await ledger.DecideWithdrawalAsync(Actor,id,input,ct);return Ok(ApiResponse<object>.Ok(new { }));
+    }
     [HttpGet("withdrawals/{id:guid}/bank-details")]
     public async Task<IActionResult> Bank(Guid id,CancellationToken ct)
     { Response.Headers.CacheControl = "no-store";return Ok(ApiResponse<BankDetailsDto>.Ok(await ledger.BankDetailsAsync(Actor,id,ct))); }

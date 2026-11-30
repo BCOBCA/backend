@@ -21,12 +21,20 @@ internal static class TestOrders
         var shipments = await store.Set<Shipment>().Where(s => s.OrderId == id).ToArrayAsync();
         if (shipments.Length == 0)
         {
-            var shipment = new Shipment { OrderId = id, Carrier = "TEST", TrackingCode = "TEST-" + id };
+            var shipment = new Shipment { OrderId = id, Carrier = "GHN", TrackingCode = "TEST-" + id };
             store.Set<Shipment>().Add(shipment);
             shipments = [shipment];
         }
         foreach(var shipment in shipments)
         { shipment.Status = "delivered";shipment.DeliveredAt = DateTimeOffset.UtcNow; }
+        var payment=await store.Set<Payment>().SingleAsync(p=>p.OrderId==id);
+        if(payment.PaymentMethod=="COD")
+        {
+            // These compatibility fixtures represent recorded carrier collection, not an
+            // admin boolean inventing a customer payment without collection data.
+            var amounts=BCOBCA.BLL.Common.CommerceRules.AllocateDiscount(Enumerable.Repeat(payment.Amount,shipments.Length).ToArray(),payment.Amount,2);
+            for(var i=0;i<shipments.Length;i++){shipments[i].Carrier="GHN";shipments[i].CollectedCodAmount=amounts[i];}
+        }
         await store.SaveChangesAsync(default);
         await Create(store,config,finance).TransitionAsync(admin,id,new OrderStatusRequest("DELIVERED",true),default);
         var order = await store.Set<Order>().SingleAsync(o => o.Id == id);

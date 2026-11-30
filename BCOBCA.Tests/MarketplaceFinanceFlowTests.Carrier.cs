@@ -21,7 +21,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             var first=await db.Shipments.SingleAsync();first.Status="delivering";first.DeliveredAt=null;
             var second=new Shipment{OrderId=order.Id,Carrier="GHN",GhnShopId=123,TrackingCode="MULTI-SECOND",Status="delivering"};db.Add(second);await db.SaveChangesAsync();db.ChangeTracker.Clear();
             var at=DateTimeOffset.UtcNow.AddHours(-4);at=at.AddTicks(-(at.Ticks%10));
-            using var http=new HttpClient(new Handler(r=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(System.Text.Json.JsonSerializer.Serialize(new{code=200,data=new{order_code=r.RequestUri!.ToString().Contains("MULTI-SECOND")?"MULTI-SECOND":"MULTI-CARRIER",shop_id=123,status="delivered",is_cod_collected=true,cod_amount=50000,updated_date=r.RequestUri!.ToString().Contains("MULTI-SECOND")?at.AddHours(2):at}}),Encoding.UTF8,"application/json")})));
+            using var http=new HttpClient(new Handler(r=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(System.Text.Json.JsonSerializer.Serialize(new{code=200,data=new{order_code=r.RequestUri!.ToString().Contains("MULTI-SECOND")?"MULTI-SECOND":"MULTI-CARRIER",shop_id=123,status="delivered",is_cod_collected=false,cod_amount=50000,updated_date=r.RequestUri!.ToString().Contains("MULTI-SECOND")?at.AddHours(2):at}}),Encoding.UTF8,"application/json")})));
             var service=new GhnFulfillmentService(f.Repo,new GhnQuoteClient(http,f.Config),TestOrders.Create(f.Repo,f.Config,f.Finance));
             var callback=new GhnCallback(123,"MULTI-CARRIER","MULTI-CARRIER","switch_status","delivered",at);
             await service.CallbackAsync(callback,default);db.ChangeTracker.Clear();Assert.Equal("SHIPPING",(await db.Orders.AsNoTracking().SingleAsync()).Status);Assert.Empty(await db.SellerSettlements.ToArrayAsync());
@@ -36,7 +36,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task VerifiedCarrierDeliveryStartsProtectionWithoutBuyerConfirmationOrCollectionDependency(bool initiallyCollected)
+    public async Task VerifiedCodDeliveryMarksCustomerPaidWithoutWaitingForCollectionFlag(bool initiallyCollected)
     {
         await SellerVerificationTests.WithDatabase(async options => {
             await using var db = new ApplicationDbContext(options);var f = new Fixture(db);await f.Initialize();var data = await f.Add("CARRIER-VERIFIED",0,paid:false,earnings:false);
@@ -51,15 +51,18 @@ public sealed partial class MarketplaceFinanceFlowTests
             await service.CallbackAsync(input,default);db.ChangeTracker.Clear();
             order = await db.Orders.AsNoTracking().SingleAsync();Assert.Equal("COMPLETED",order.Status);Assert.Equal(first,order.CompletedAt);Assert.Equal(first,order.DeliveredAt);Assert.Equal(first.AddDays(7),order.ProtectionExpiresAt);
             var window=await f.Wallet.BuyerReturnWindowAsync(f.Buyer.Id,order.Id,default);Assert.Equal(initiallyCollected,window.CanRequestReturn);
-            Assert.Equal(initiallyCollected?"PAID":"UNPAID",order.PaymentStatus);
-            Assert.False(await f.Ledger.SettleOneAsync(default));db.ChangeTracker.Clear();
+            Assert.Equal("PAID",order.PaymentStatus);
+            Assert.Equal(100000,(await db.Shipments.SingleAsync()).CollectedCodAmount);
+            Assert.Empty(await db.Set<PlatformReceipt>().ToArrayAsync());
+            Assert.Equal(!initiallyCollected,await f.Ledger.SettleOneAsync(default));db.ChangeTracker.Clear();
             Assert.False(await f.Ledger.CompleteLegacyDeliveryOneAsync(default));db.ChangeTracker.Clear();
             collected = true;await service.CallbackAsync(input with {Type = "cod",Time = first.AddMinutes(10)},default);db.ChangeTracker.Clear();
             await service.CallbackAsync(input with {Type = "cod",Time = first.AddMinutes(10)},default);
             await service.CallbackAsync(input with {Status = "picked",Time = first.AddMinutes(-10)},default);db.ChangeTracker.Clear();
             order = await db.Orders.AsNoTracking().SingleAsync();Assert.Equal("COMPLETED",order.Status);Assert.Equal(first,order.CompletedAt);Assert.Equal("PAID",order.PaymentStatus);Assert.Equal(first.AddDays(7),order.ProtectionExpiresAt);
             Assert.Equal(1,await db.PaymentTransactions.CountAsync(t => t.EventId == "cod:"+order.Id));Assert.Equal(1,await db.SellerSettlements.CountAsync());
-            Assert.Equal(!initiallyCollected,await f.Ledger.SettleOneAsync(default));Assert.Equal(initiallyCollected?0:95000,(await f.Wallet.WalletAsync(f.Owner.Id,f.Shop.Id,new(),default)).Summary.AvailableBalance);
+            Assert.False(await f.Ledger.SettleOneAsync(default));Assert.Equal(initiallyCollected?0:95000,(await f.Wallet.WalletAsync(f.Owner.Id,f.Shop.Id,new(),default)).Summary.AvailableBalance);
+            var collection=Assert.Single(await db.Set<CarrierCodCollection>().ToArrayAsync());Assert.Equal(100000,collection.Amount);Assert.Equal(first,collection.CollectedAt);
             if(initiallyCollected)
             {
                 var request=await f.Cases.RequestAsync(f.Buyer.Id,order.Id,"completed-return",new("Yêu cầu hoàn trong bảy ngày sau khi đơn hoàn thành","REFUND_ONLY",[new(data.Item.Id,1)],[]),default);
@@ -110,7 +113,7 @@ public sealed partial class MarketplaceFinanceFlowTests
         await SellerVerificationTests.WithDatabase(async options => {
             await using var db = new ApplicationDbContext(options);var f = new Fixture(db);await f.Initialize();var order = await f.Add("LATE-ONLINE",8,"ONLINE",paid:false,earnings:false,quantity:3);
             Assert.True(await f.Ledger.CompleteLegacyDeliveryOneAsync(default));db.ChangeTracker.Clear();
-            await f.Ledger.RecordReceiptAsync(f.Admin.Id,new(order.Payment.Id,100000,"ONLINE-RECEIPT-LATE",DateTimeOffset.UtcNow,"Đối chiếu tiền online đã vào ngân hàng"),default);
+            await f.Ledger.RecordReceiptAsync(f.Admin.Id,new(order.Payment.Id,100000,"ONLINE-RECEIPT-LATE",DateTimeOffset.UtcNow,"Đối chiếu tiền online đã vào ngân hàng",new("receipt.png","image/png",Proof),true),default);
             Assert.Equal(1,await db.SellerSettlements.CountAsync());
             db.ChangeTracker.Clear(); // Each public call represents a separate HTTP request scope.
             var id = await f.Cases.ExceptionAsync(f.Admin.Id,order.Order.Id,"online-partial",new("Hoàn một sản phẩm sai mẫu","REFUND_ONLY",[new(order.Item.Id,1)],[]),default);

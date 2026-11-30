@@ -21,6 +21,8 @@ public sealed class RefundConfiguration : IEntityTypeConfiguration<Refund>
         builder.Property(x => x.SellerNetReversal).HasPrecision(18,2);
         builder.HasIndex(x => x.ProviderRefundCode).IsUnique().HasFilter("\"ProviderRefundCode\" <> ''");
         builder.ToTable(t => t.HasCheckConstraint("CK_Refunds_Amount", "\"Amount\" >= 0"));
+        builder.Property(x=>x.ActualCashAmount).HasPrecision(18,2);builder.Property(x=>x.RoundingDifference).HasPrecision(18,2);
+        builder.ToTable(t=>t.HasCheckConstraint("CK_Refunds_Cash","(\"ActualCashAmount\" IS NULL AND \"RoundingDifference\" IS NULL) OR (\"ActualCashAmount\" IS NOT NULL AND \"RoundingDifference\" IS NOT NULL AND \"ActualCashAmount\" >= 0 AND trunc(\"ActualCashAmount\") = \"ActualCashAmount\" AND \"RoundingDifference\" = \"Amount\" - \"ActualCashAmount\")"));
         builder.Property(x => x.PaymentId).HasColumnType("uuid").IsRequired();
         builder.HasOne<Payment>().WithMany().HasForeignKey(x => x.PaymentId).OnDelete(DeleteBehavior.Restrict);
         builder.Property(x => x.Amount).HasColumnType("numeric(18,2)").IsRequired();

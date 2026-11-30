@@ -88,6 +88,8 @@ public sealed class ShopLedgerEntry
 
 public sealed class ShopWithdrawal
 {
+    public decimal? ActualCashAmount { get; set; }
+    public decimal? RoundingDifference { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid StoreId { get; set; }
     public string IdempotencyKey { get; set; } = "";

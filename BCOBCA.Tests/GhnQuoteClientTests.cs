@@ -10,6 +10,30 @@ namespace BCOBCA.Tests;
 
 public sealed class GhnQuoteClientTests
 {
+    [Theory]
+    [InlineData("{\"code\":200,\"data\":[{\"order_code\":\"CANCEL1\",\"result\":true}]}", true)]
+    [InlineData("{\"code\":200,\"data\":[{\"order_code\":\"CANCEL1\",\"result\":false}]}", false)]
+    [InlineData("{\"code\":200,\"data\":[{\"order_code\":\"OTHER\",\"result\":true}]}", false)]
+    [InlineData("{\"code\":200,\"data\":[]}", false)]
+    [InlineData("{\"code\":200,\"data\":{\"result\":true}}", false)]
+    [InlineData("{\"code\":400,\"data\":null}", false)]
+    [InlineData("invalid-json", false)]
+    public async Task CarrierCancellationChecksAuthenticatedPerOrderResult(string reply, bool confirmed)
+    {
+        using var http = new HttpClient(new Handler(async request => {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("https://dev-online-gateway.ghn.vn/shiip/public-api/v2/switch-status/cancel", request.RequestUri!.AbsoluteUri);
+            Assert.Equal("test-token", request.Headers.GetValues("Token").Single());
+            Assert.Equal("123", request.Headers.GetValues("ShopId").Single());
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            Assert.Equal("CANCEL1", body.RootElement.GetProperty("order_codes")[0].GetString());
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(reply) };
+        }));
+        var client = new GhnQuoteClient(http, Config());
+        if (confirmed) await client.CancelAsync(123, "CANCEL1", default);
+        else await Assert.ThrowsAsync<BusinessException>(() => client.CancelAsync(123, "CANCEL1", default));
+    }
+
     private sealed class Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => respond(request);

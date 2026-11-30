@@ -6,12 +6,12 @@ namespace BCOBCA.BLL.Services;
 
 public sealed partial class AdminFinanceService
 {
-    private sealed class CollectionRow { public decimal Amount { get; init; } public DateTimeOffset At { get; init; } }
+    private sealed class CollectionRow { public Guid OrderId { get; init; } public decimal Amount { get; init; } public DateTimeOffset At { get; init; } }
     private IQueryable<CollectionRow> CarrierCollections()=>
-        store.Set<CarrierCodCollection>().Select(c=>new CollectionRow{Amount=c.Amount,At=c.CollectedAt})
+        (from c in store.Set<CarrierCodCollection>() join s in store.Set<Shipment>() on c.ShipmentId equals s.Id select new CollectionRow{OrderId=s.OrderId,Amount=c.Amount,At=c.CollectedAt})
         .Concat(from s in store.Set<Shipment>() join p in store.Set<Payment>() on s.OrderId equals p.OrderId
             where s.Carrier=="GHN" && p.PaymentMethod=="COD" && s.CollectedCodAmount>0 && !store.Set<CarrierCodCollection>().Any(c=>c.ShipmentId==s.Id)
-            select new CollectionRow{Amount=s.CollectedCodAmount,At=s.DeliveredAt??p.PaidAt??p.CreatedAt});
+            select new CollectionRow{OrderId=s.OrderId,Amount=s.CollectedCodAmount,At=s.DeliveredAt??p.PaidAt??p.CreatedAt});
 
     public async Task<CarrierPeriodDto> CarrierPeriodAsync(Guid actor,FinancePeriod q,CancellationToken ct)
     {

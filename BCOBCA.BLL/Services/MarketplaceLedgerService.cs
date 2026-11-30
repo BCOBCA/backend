@@ -21,8 +21,8 @@ public sealed partial class MarketplaceLedgerService(ICommerceStore store,IConfi
         if (!await store.Set<Account>().AnyAsync(a => a.Id == actor && a.Status == 1,ct)
             || !await store.Set<Store>().AnyAsync(s => s.Id == shop && s.OwnerAccountId == actor && s.StoreType == 1 && s.DeletedAt == null,ct)) throw new BusinessException("Không tìm thấy cửa hàng của bạn.",404);
     }
-    private void Audit(Guid actor,string action,Guid id,string entity = "MarketplaceFinance")
-        => store.Set<AuditLog>().Add(new AuditLog { AccountId = actor,Action = action,EntityType = entity,EntityId = id,CreatedAt = DateTimeOffset.UtcNow });
+    private void Audit(Guid actor,string action,Guid id,string entity = "MarketplaceFinance",object? details=null)
+        => store.Set<AuditLog>().Add(new AuditLog { AccountId = actor,Action = action,EntityType = entity,EntityId = id,CreatedAt = DateTimeOffset.UtcNow,Details=details==null?null:JsonSerializer.Serialize(details) });
     private static void Reference(string reference)
     { if (string.IsNullOrWhiteSpace(reference) || reference.Length > 150) throw new BusinessException("Cần mã tham chiếu từ 1–150 ký tự."); }
     private static void Reason(string reason)
@@ -48,23 +48,30 @@ public sealed partial class MarketplaceLedgerService(ICommerceStore store,IConfi
     public async Task<Guid> RecordReceiptAsync(Guid actor,ReceiptInput input,CancellationToken ct)
     {
         Reference(input.Reference);Reason(input.Reason);Occurred(input.ReceivedAt);MarketplaceMoneyRules.Money(input.Amount);
+        var receivedAt=input.ReceivedAt.ToUniversalTime();
+        input=input with{ReceivedAt=receivedAt.AddTicks(-(receivedAt.Ticks%10))};
         await using var tx = await store.BeginTransactionAsync(ct);await RequireAdminAsync(actor,ct);
         var existing = await store.Set<PlatformReceipt>().SingleOrDefaultAsync(r => r.Reference == input.Reference,ct);
         if (existing != null)
         { if (existing.PaymentId != input.PaymentId || existing.Amount != input.Amount || existing.ReceivedAt != input.ReceivedAt) throw new BusinessException("Mã biên nhận đã dùng cho giao dịch khác.",409);return existing.Id; }
+        if(input.Evidence==null||!input.BankResultVerified||decimal.Truncate(input.Amount)!=input.Amount)throw new BusinessException("Cần số tiền nguyên đồng thực nhận, ảnh chứng từ và xác nhận đã kiểm tra ngân hàng.",409);
         var payment = await store.Set<Payment>().SingleOrDefaultAsync(p => p.Id == input.PaymentId,ct) ?? throw new BusinessException("Không tìm thấy thanh toán.",404);
         if (payment.PaymentMethod == "COD") throw new BusinessException("Tiền COD phải được phân bổ qua phiên đối soát vận chuyển.",409);
         var received = await store.Set<PlatformReceipt>().Where(r => r.PaymentId == payment.Id).SumAsync(r => r.Amount,ct);
         if (input.Amount <= 0 || input.Amount > payment.Amount-received) throw new BusinessException("Biên nhận vượt số tiền còn thiếu.",409);
         var receipt = new PlatformReceipt { PaymentId = payment.Id,Source = "ONLINE",Reference = input.Reference,Amount = input.Amount,CashAmount = input.Amount,ReceivedAt = input.ReceivedAt.ToUniversalTime(),ActorAccountId = actor };
         store.Set<PlatformReceipt>().Add(receipt);
+        MarketplaceBankingService.AddProof(store,actor,actor,"RECEIPT",receipt.Id,input.Evidence);
         // Explicit admin evidence workflow; a browser redirect alone never marks payment successful.
-        if (received+input.Amount == payment.Amount)
+        if (received+input.Amount == payment.Amount && payment.Status is not("PAID" or "PARTIALLY_REFUNDED" or "REFUNDED"))
         {
             payment.Status = "PAID";payment.PaidAt ??= input.ReceivedAt;
             var order = await store.Set<Order>().SingleAsync(o => o.Id == payment.OrderId,ct);order.PaymentStatus = "PAID";
+            store.Set<PaymentTransaction>().Add(new(){PaymentId=payment.Id,Provider="BANK_RECONCILIATION",TransactionCode=input.Reference,EventId="bank-receipt:"+payment.Id,Amount=payment.Amount,Status="SUCCESS",CreatedAt=input.ReceivedAt.ToUniversalTime(),ResponseData="{}"});
+            if(order.Status=="CANCELLED"&&!await store.Set<Refund>().AnyAsync(r=>r.PaymentId==payment.Id&&r.Status!="REJECTED",ct))
+                store.Set<Refund>().Add(new(){PaymentId=payment.Id,Amount=payment.Amount,Mode="CANCELLATION",Status="APPROVED",ReturnStage="APPROVED_REFUND",Reason="Tiền vào ngân hàng sau khi đơn đã hủy; hoàn lại khách theo chứng từ thực nhận.",IdempotencyKey="late-receipt:"+payment.Id,RequestHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("late-receipt:"+payment.Id))),CreatedAt=DateTimeOffset.UtcNow});
         }
-        Audit(actor,"RECORD_PLATFORM_RECEIPT",receipt.Id);await store.SaveChangesAsync(ct);
+        Audit(actor,"RECORD_PLATFORM_RECEIPT",receipt.Id,details:new{input.Reason,input.Amount,input.ReceivedAt,input.Reference});await store.SaveChangesAsync(ct);
         if (received+input.Amount == payment.Amount && await store.Set<Order>().AnyAsync(o => o.Id == payment.OrderId && (o.Status == "DELIVERED" || o.Status == "COMPLETED"),ct)
             && !await store.Set<SellerSettlement>().AnyAsync(s=>store.Set<SellerOrder>().Any(so=>so.Id==s.SellerOrderId&&so.OrderId==payment.OrderId),ct))
             await finance.AccrueOrderAsync(payment.OrderId,ct);

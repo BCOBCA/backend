@@ -1211,6 +1211,10 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<DateTimeOffset?>("ReceivedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<decimal?>("ReceivedCashAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
                     b.Property<string>("Reference")
                         .IsRequired()
                         .HasMaxLength(150)
@@ -1222,6 +1226,10 @@ namespace BCOBCA.DAL.Migrations
 
                     b.Property<DateTimeOffset?>("ResolvedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal?>("RoundingDifference")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
 
                     b.Property<Guid>("ShipmentId")
                         .HasColumnType("uuid");
@@ -1252,6 +1260,8 @@ namespace BCOBCA.DAL.Migrations
                     b.ToTable("CarrierCompensations", null, t =>
                         {
                             t.HasCheckConstraint("CK_CarrierCompensation_Amounts", "\"ClaimedAmount\" > 0 AND (\"ApprovedAmount\" IS NULL OR (\"ApprovedAmount\" >= 0 AND \"ApprovedAmount\" <= \"ClaimedAmount\"))");
+
+                            t.HasCheckConstraint("CK_CarrierCompensation_Cash", "(\"ReceivedCashAmount\" IS NULL AND \"RoundingDifference\" IS NULL) OR (\"ReceivedCashAmount\" >= 0 AND trunc(\"ReceivedCashAmount\") = \"ReceivedCashAmount\" AND \"ReceivedCashAmount\" - \"ApprovedAmount\" = \"RoundingDifference\")");
                         });
                 });
 
@@ -1715,6 +1725,98 @@ namespace BCOBCA.DAL.Migrations
                         });
                 });
 
+            modelBuilder.Entity("BCOBCA.DAL.Entities.MarketplaceBankAccount", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("BankName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DetailsEncrypted")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("MaskedAccountNumber")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)");
+
+                    b.Property<Guid>("OwnerAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ReviewHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ReviewReason")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<Guid>("Revision")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("VerificationProofId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("VerifiedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("VerifiedByAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("VerificationProofId");
+
+                    b.HasIndex("VerifiedByAccountId");
+
+                    b.HasIndex("OwnerAccountId", "Status", "Purpose");
+
+                    b.ToTable("MarketplaceBankAccounts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_MarketplaceBankAccount_Purpose", "(\"Purpose\" = 'SHOP_WITHDRAWAL' AND \"StoreId\" IS NOT NULL) OR (\"Purpose\" = 'CUSTOMER_REFUND' AND \"StoreId\" IS NULL)");
+
+                            t.HasCheckConstraint("CK_MarketplaceBankAccount_Status", "\"Status\" IN ('PENDING','VERIFIED','REJECTED','REVOKED')");
+
+                            t.HasCheckConstraint("CK_MarketplaceBankAccount_Verified", "\"Status\" <> 'VERIFIED' OR (\"VerifiedAt\" IS NOT NULL AND \"VerifiedByAccountId\" IS NOT NULL AND \"VerificationProofId\" IS NOT NULL)");
+                        });
+                });
+
             modelBuilder.Entity("BCOBCA.DAL.Entities.MarketplaceFinanceConfiguration", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1780,6 +1882,207 @@ namespace BCOBCA.DAL.Migrations
                             Revision = new Guid("9cb9bd15-e718-4496-97a4-e1c6e8a003ba"),
                             ShopResponseHours = 24,
                             SponsorStandardShipping = true
+                        });
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.MarketplaceFinancialProof", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Content")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<Guid>("OwnerAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("SubjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SubjectType")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("UploadedByAccountId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerAccountId");
+
+                    b.HasIndex("UploadedByAccountId");
+
+                    b.HasIndex("SubjectType", "SubjectId");
+
+                    b.ToTable("MarketplaceFinancialProofs", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_MarketplaceFinancialProof_Size", "octet_length(\"Content\") BETWEEN 12 AND 5242880");
+
+                            t.HasCheckConstraint("CK_MarketplaceFinancialProof_Type", "\"ContentType\" IN ('image/png','image/jpeg','image/webp')");
+                        });
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.MarketplaceTransfer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal?>("ActualCashAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid?>("BankAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("BankName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<string>("BankReference")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<string>("BankSnapshotEncrypted")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("CheckedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CheckedByAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("ExecutedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("ExpectedCashAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("MaskedAccountNumber")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)");
+
+                    b.Property<string>("OutcomeHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("OwnerAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PreparedByAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ProofId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("Revision")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal?>("RoundingDifference")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SubjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SubjectType")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BankAccountId");
+
+                    b.HasIndex("BankReference")
+                        .IsUnique()
+                        .HasFilter("\"Status\" = 'SUCCEEDED' AND \"BankReference\" <> ''");
+
+                    b.HasIndex("CheckedByAccountId");
+
+                    b.HasIndex("OwnerAccountId");
+
+                    b.HasIndex("PreparedByAccountId");
+
+                    b.HasIndex("ProofId");
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("SubjectType", "SubjectId")
+                        .IsUnique()
+                        .HasFilter("\"Status\" IN ('PROCESSING','UNKNOWN','SUCCEEDED')");
+
+                    b.ToTable("MarketplaceTransfers", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_MarketplaceTransfer_Amount", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("CK_MarketplaceTransfer_ExpectedCash", "\"ExpectedCashAmount\" >= 0 AND trunc(\"ExpectedCashAmount\") = \"ExpectedCashAmount\"");
+
+                            t.HasCheckConstraint("CK_MarketplaceTransfer_Proof", "\"Status\" NOT IN ('VERIFIED_FAILED','SUCCEEDED') OR (\"CheckedAt\" IS NOT NULL AND \"CheckedByAccountId\" IS NOT NULL AND (\"ProofId\" IS NOT NULL OR (\"Status\" = 'SUCCEEDED' AND \"ActualCashAmount\" = 0)))");
+
+                            t.HasCheckConstraint("CK_MarketplaceTransfer_Status", "\"Status\" IN ('PROCESSING','UNKNOWN','VERIFIED_FAILED','SUCCEEDED')");
+
+                            t.HasCheckConstraint("CK_MarketplaceTransfer_Subject", "\"SubjectType\" IN ('WITHDRAWAL','REFUND')");
+
+                            t.HasCheckConstraint("CK_MarketplaceTransfer_Success", "\"Status\" <> 'SUCCEEDED' OR (\"BankReference\" <> '' AND \"ExecutedAt\" IS NOT NULL AND \"ActualCashAmount\" IS NOT NULL AND \"RoundingDifference\" IS NOT NULL AND \"ActualCashAmount\" = \"ExpectedCashAmount\" AND \"RoundingDifference\" = \"Amount\" - \"ActualCashAmount\" AND (\"ActualCashAmount\" = 0 OR \"BankAccountId\" IS NOT NULL))");
                         });
                 });
 
@@ -2889,6 +3192,10 @@ namespace BCOBCA.DAL.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<decimal?>("ActualCashAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
                     b.Property<decimal>("Amount")
                         .HasColumnType("numeric(18,2)");
 
@@ -2959,6 +3266,10 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<long>("ReversedPoints")
                         .HasColumnType("bigint");
 
+                    b.Property<decimal?>("RoundingDifference")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
                     b.Property<decimal>("SellerNetReversal")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
@@ -2996,6 +3307,8 @@ namespace BCOBCA.DAL.Migrations
                     b.ToTable("Refunds", null, t =>
                         {
                             t.HasCheckConstraint("CK_Refunds_Amount", "\"Amount\" >= 0");
+
+                            t.HasCheckConstraint("CK_Refunds_Cash", "(\"ActualCashAmount\" IS NULL AND \"RoundingDifference\" IS NULL) OR (\"ActualCashAmount\" IS NOT NULL AND \"RoundingDifference\" IS NOT NULL AND \"ActualCashAmount\" >= 0 AND trunc(\"ActualCashAmount\") = \"ActualCashAmount\" AND \"RoundingDifference\" = \"Amount\" - \"ActualCashAmount\")");
                         });
                 });
 
@@ -3659,6 +3972,10 @@ namespace BCOBCA.DAL.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<decimal?>("ActualCashAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
                     b.Property<decimal>("Amount")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
@@ -3698,6 +4015,10 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<DateTimeOffset?>("ReviewedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<decimal?>("RoundingDifference")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasColumnType("text");
@@ -3728,6 +4049,8 @@ namespace BCOBCA.DAL.Migrations
                     b.ToTable("ShopWithdrawals", null, t =>
                         {
                             t.HasCheckConstraint("CK_ShopWithdrawal_Amounts", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("CK_ShopWithdrawal_Cash", "(\"ActualCashAmount\" IS NULL AND \"RoundingDifference\" IS NULL) OR (\"ActualCashAmount\" IS NOT NULL AND \"RoundingDifference\" IS NOT NULL AND \"ActualCashAmount\" >= 0 AND trunc(\"ActualCashAmount\") = \"ActualCashAmount\" AND \"RoundingDifference\" = \"Amount\" - \"ActualCashAmount\")");
                         });
                 });
 
@@ -4884,6 +5207,80 @@ namespace BCOBCA.DAL.Migrations
                         .HasForeignKey("VariantId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.MarketplaceBankAccount", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.Store", null)
+                        .WithMany()
+                        .HasForeignKey("StoreId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.MarketplaceFinancialProof", null)
+                        .WithMany()
+                        .HasForeignKey("VerificationProofId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("VerifiedByAccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.MarketplaceFinancialProof", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("UploadedByAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.MarketplaceTransfer", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.MarketplaceBankAccount", null)
+                        .WithMany()
+                        .HasForeignKey("BankAccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("CheckedByAccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("PreparedByAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.MarketplaceFinancialProof", null)
+                        .WithMany()
+                        .HasForeignKey("ProofId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.Store", null)
+                        .WithMany()
+                        .HasForeignKey("StoreId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.Notification", b =>

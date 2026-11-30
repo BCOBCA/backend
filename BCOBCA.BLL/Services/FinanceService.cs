@@ -11,7 +11,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace BCOBCA.BLL.Services;
 
-public sealed class FinanceService(ICommerceStore store, IConfiguration config) : IFinanceService
+public sealed partial class FinanceService(ICommerceStore store, IConfiguration config) : IFinanceService
 {
     private async Task<AffiliateWallet> Wallet(Guid userId, CancellationToken ct) => await (from p in store.Set<AffiliateProfile>() join w in store.Set<AffiliateWallet>() on p.Id equals w.AffiliateProfileId where p.UserId == userId && p.Status == "ACTIVE" select w).SingleOrDefaultAsync(ct) ?? throw new BusinessException("Affiliate chưa hoạt động", 409);
     private async Task RequireAdmin(Guid accountId, CancellationToken ct)
@@ -33,8 +33,20 @@ public sealed class FinanceService(ICommerceStore store, IConfiguration config) 
         if (!store.HasTransaction) throw new InvalidOperationException("Order accrual requires the order transaction.");
         var order = await store.Set<Order>().SingleAsync(x => x.Id == orderId, ct);
         if (order.Status is not ("DELIVERED" or "COMPLETED") || order.PaymentStatus != "PAID") throw new BusinessException("Chỉ tích lũy cho đơn đã giao và đã thu tiền", 409);
+        var originalFeeRate = order.PlatformFeeRateSnapshot;
+        if (originalFeeRate == null)
+        {
+            await FlagAccrualReviewAsync(order,"MISSING_FEE",ct);return;
+        }
         var membership = await store.Set<UserMembership>().SingleAsync(x => x.UserId == order.UserId, ct);
-        if (await store.Set<PointTransaction>().AnyAsync(x => x.MembershipId == membership.Id && x.Type == "ORDER_EARN" && x.ReferenceId == orderId, ct)) return;
+        if (await store.Set<PointTransaction>().AnyAsync(x => x.MembershipId == membership.Id && x.Type == "ORDER_EARN" && x.ReferenceId == orderId, ct))
+        {
+            if (await store.Set<SellerOrder>().AnyAsync(seller => seller.OrderId == orderId && !store.Set<SellerSettlement>().Any(s => s.SellerOrderId == seller.Id), ct))
+            { await FlagAccrualReviewAsync(order,"INCOMPLETE_ACCRUAL",ct); }
+            return;
+        }
+        if (await store.Set<SellerSettlement>().AnyAsync(s => store.Set<SellerOrder>().Any(seller => seller.Id == s.SellerOrderId && seller.OrderId == orderId), ct))
+        { await FlagAccrualReviewAsync(order,"INCOMPLETE_ACCRUAL",ct);return; }
         var spend = order.Subtotal - order.DiscountAmount;
         var spendPerPoint = config.GetValue<decimal>("Membership:SpendPerPoint");
         if (spendPerPoint < 0) throw new InvalidOperationException("Membership spend-per-point must not be negative.");
@@ -80,8 +92,7 @@ public sealed class FinanceService(ICommerceStore store, IConfiguration config) 
             }
             wallet.UpdatedAt = DateTimeOffset.UtcNow;
         }
-        var feeRate = order.PlatformFeeRateSnapshot ?? await store.Set<PlatformFeeConfiguration>().AsNoTracking()
-            .Where(x => x.Id == PlatformFeeConfiguration.SingletonId).Select(x => x.PlatformFeeRate).SingleAsync(ct);
+        var feeRate = originalFeeRate.Value;
         PlatformFeeRules.Validate(feeRate);
         foreach (var sellerOrder in await store.Set<SellerOrder>().Where(x => x.OrderId == orderId).ToListAsync(ct))
         {

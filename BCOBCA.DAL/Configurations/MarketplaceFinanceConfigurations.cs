@@ -69,6 +69,7 @@ public sealed class ShopWithdrawalConfiguration : IEntityTypeConfiguration<ShopW
     public void Configure(EntityTypeBuilder<ShopWithdrawal> b)
     {
         b.ToTable("ShopWithdrawals",t => t.HasCheckConstraint("CK_ShopWithdrawal_Amounts","\"Amount\" > 0"));b.HasKey(x => x.Id);FinanceColumns.Amounts(b);b.Property(x => x.Version).IsRowVersion();
+        b.ToTable(t=>t.HasCheckConstraint("CK_ShopWithdrawal_Cash","(\"ActualCashAmount\" IS NULL AND \"RoundingDifference\" IS NULL) OR (\"ActualCashAmount\" IS NOT NULL AND \"RoundingDifference\" IS NOT NULL AND \"ActualCashAmount\" >= 0 AND trunc(\"ActualCashAmount\") = \"ActualCashAmount\" AND \"RoundingDifference\" = \"Amount\" - \"ActualCashAmount\")"));
         b.Property(x => x.IdempotencyKey).HasMaxLength(100);b.Property(x => x.RequestHash).HasMaxLength(64);b.Property(x => x.TransferReference).HasMaxLength(150);
         b.HasIndex(x => new { x.StoreId,x.IdempotencyKey }).IsUnique();b.HasIndex(x => x.TransferReference).IsUnique().HasFilter("\"TransferReference\" <> ''");
         b.HasOne<Store>().WithMany().HasForeignKey(x => x.StoreId).OnDelete(DeleteBehavior.Restrict);
