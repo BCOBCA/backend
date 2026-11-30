@@ -22,7 +22,7 @@ public static class CommerceRules
         ("PENDING", "CONFIRMED" or "CANCELLED") => true,
         ("CONFIRMED", "READY" or "CANCELLED") => true,
         ("READY", "SHIPPING" or "CANCELLED") => true,
-        ("SHIPPING", "DELIVERED") => true,
+        ("SHIPPING", "COMPLETED") => true,
         ("DELIVERED", "COMPLETED") => true,
         _ => false
     };

@@ -24,9 +24,9 @@ public sealed partial class MarketplaceFinanceFlowTests
             await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();var data=await f.Add("PROTECTION-RECEIPT-GATES",days,method);
             if(method=="COD")await f.Match(data.Shipment,100000,"COD-GATE-RECEIPT",100000);
             else await f.Ledger.RecordReceiptAsync(f.Admin.Id,new(data.Payment.Id,100000,"ONLINE-GATE-RECEIPT",DateTimeOffset.UtcNow,"Đã xác minh thanh toán online thực nhận"),default);
-            db.ChangeTracker.Clear();Assert.Equal(mature,await f.Ledger.CompleteProtectionOneAsync(default));db.ChangeTracker.Clear();Assert.Equal(mature,await f.Ledger.SettleOneAsync(default));db.ChangeTracker.Clear();
+            db.ChangeTracker.Clear();Assert.True(await f.Ledger.CompleteLegacyDeliveryOneAsync(default));db.ChangeTracker.Clear();Assert.Equal(mature,await f.Ledger.SettleOneAsync(default));db.ChangeTracker.Clear();
             Assert.False(await f.Ledger.SettleOneAsync(default));var wallet=await f.Wallet.WalletAsync(f.Owner.Id,f.Shop.Id,new(),default);Assert.Equal(mature?95000:0,wallet.Summary.AvailableBalance);Assert.Equal(0,wallet.Summary.DebtBalance);
-            Assert.Equal(mature?1:0,await db.Set<ShopLedgerEntry>().CountAsync(l=>l.Type=="SETTLEMENT_CREDIT"));Assert.Equal(mature?"COMPLETED":"DELIVERED",(await db.Orders.AsNoTracking().SingleAsync()).Status);
+            Assert.Equal(mature?1:0,await db.Set<ShopLedgerEntry>().CountAsync(l=>l.Type=="SETTLEMENT_CREDIT"));Assert.Equal("COMPLETED",(await db.Orders.AsNoTracking().SingleAsync()).Status);
         });
     }
     private sealed class Fixture(ApplicationDbContext db)

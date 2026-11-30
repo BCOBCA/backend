@@ -16,7 +16,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options=>{
             await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();var data=await f.Add("COMPLETED-WAITING-MONEY");
-            Assert.True(await f.Ledger.CompleteProtectionOneAsync(default));db.ChangeTracker.Clear();Assert.False(await f.Ledger.CompleteProtectionOneAsync(default));
+            Assert.True(await f.Ledger.CompleteLegacyDeliveryOneAsync(default));db.ChangeTracker.Clear();Assert.False(await f.Ledger.CompleteLegacyDeliveryOneAsync(default));
             var order=await db.Orders.AsNoTracking().SingleAsync();Assert.Equal("COMPLETED",order.Status);Assert.NotNull(order.CompletedAt);Assert.Null(order.SettledAt);
             Assert.False(await f.Ledger.SettleOneAsync(default));Assert.Empty(await db.Set<PlatformReceipt>().ToArrayAsync());Assert.Empty(await db.Set<ShopLedgerEntry>().ToArrayAsync());
             var wallet=await f.Wallet.WalletAsync(f.Owner.Id,f.Shop.Id,new(),default);Assert.Equal(0,wallet.Summary.AvailableBalance);Assert.Equal(95000,wallet.Summary.WaitingFundsBalance);

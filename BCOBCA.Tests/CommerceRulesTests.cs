@@ -53,8 +53,8 @@ public sealed class CommerceRulesTests
     [InlineData("PENDING", "CONFIRMED", true)]
     [InlineData("PENDING", "COMPLETED", false)]
     [InlineData("COMPLETED", "CANCELLED", false)]
-    [InlineData("SHIPPING", "COMPLETED", false)]
-    [InlineData("SHIPPING", "DELIVERED", true)]
+    [InlineData("SHIPPING", "DELIVERED", false)]
+    [InlineData("SHIPPING", "COMPLETED", true)]
     [InlineData("DELIVERED", "COMPLETED", true)]
     public void OrderTransitionsAreExplicit(string from, string to, bool allowed)
         => Assert.Equal(allowed, CommerceRules.CanTransition(from, to));

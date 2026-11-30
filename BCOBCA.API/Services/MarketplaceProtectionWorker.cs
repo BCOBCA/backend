@@ -15,7 +15,7 @@ public sealed class MarketplaceProtectionWorker(IServiceScopeFactory scopes,ILog
                 {
                     using var scope = scopes.CreateScope();
                     var ledger = scope.ServiceProvider.GetRequiredService<MarketplaceLedgerService>();
-                    var completed = await ledger.CompleteProtectionOneAsync(stoppingToken);
+                    var completed = await ledger.CompleteLegacyDeliveryOneAsync(stoppingToken);
                     var settled = await ledger.SettleOneAsync(stoppingToken);
                     var escalated = await scope.ServiceProvider.GetRequiredService<AfterSalesService>().EscalateOneAsync(stoppingToken);
                     if (!completed && !settled && !escalated) break;

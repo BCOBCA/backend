@@ -10,18 +10,20 @@ namespace BCOBCA.BLL.Services;
 
 public sealed partial class MarketplaceLedgerService
 {
-    public async Task<bool> CompleteProtectionOneAsync(CancellationToken ct)
+    public async Task<bool> CompleteLegacyDeliveryOneAsync(CancellationToken ct)
     {
         await using var tx=await store.BeginTransactionAsync(ct);
-        var now=DateTimeOffset.UtcNow;var disputed=MarketplaceLedger.DisputedOrderIds(store);
-        var order=await store.Set<Order>().Where(o=>o.Status=="DELIVERED"&&o.ProtectionExpiresAt!=null&&o.ProtectionExpiresAt<=now&&!disputed.Contains(o.Id))
-            .OrderBy(o=>o.ProtectionExpiresAt).ThenBy(o=>o.Id).FirstOrDefaultAsync(ct);
+        var now=DateTimeOffset.UtcNow;
+        var order=await store.Set<Order>().Where(o=>o.Status=="DELIVERED"&&(o.DeliveredAt!=null||o.CompletedAt!=null||store.Set<Shipment>().Any(s=>s.OrderId==o.Id&&s.DeliveredAt!=null&&(s.Status=="delivered"||s.Status=="DELIVERED"))))
+            .OrderBy(o=>o.CreatedAt).ThenBy(o=>o.Id).FirstOrDefaultAsync(ct);
         if(order==null)return false;
         await store.Set<SellerSettlement>().Where(s=>store.Set<SellerOrder>().Any(so=>so.Id==s.SellerOrderId&&so.OrderId==order.Id))
             .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.NetAmount,x=>x.NetAmount),ct);
-        order.Status="COMPLETED";order.CompletedAt=now;
+        order.DeliveredAt??=await SellerWalletRules.DeliveredAtAsync(store,order.Id,order.CompletedAt,ct);
+        order.ProtectionExpiresAt??=order.DeliveredAt!.Value.AddDays(7);
+        order.Status="COMPLETED";order.CompletedAt??=order.DeliveredAt;
         foreach(var seller in await store.Set<SellerOrder>().Where(s=>s.OrderId==order.Id).ToArrayAsync(ct))seller.Status="COMPLETED";
-        store.Set<OrderStatusHistory>().Add(new OrderStatusHistory{OrderId=order.Id,OldStatus="DELIVERED",NewStatus="COMPLETED",CreatedAt=now,Note="Tự động hoàn thành sau 168 giờ bảo vệ, không có tranh chấp. Việc nhận tiền và quyết toán được theo dõi riêng."});
+        store.Set<OrderStatusHistory>().Add(new OrderStatusHistory{OrderId=order.Id,OldStatus="DELIVERED",NewStatus="COMPLETED",CreatedAt=now,Note="Chuẩn hóa đơn cũ: giao thành công là hoàn thành. Hạn trả hàng và quyết toán được theo dõi riêng."});
         await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);return true;
     }
     public async Task<bool> SettleOneAsync(CancellationToken ct)
@@ -66,8 +68,8 @@ public sealed partial class MarketplaceLedgerService
         }
         if (order.Status != "COMPLETED")
         {
-            store.Set<OrderStatusHistory>().Add(new OrderStatusHistory { OrderId = order.Id,OldStatus = order.Status,NewStatus = "COMPLETED",CreatedAt = now,Note = "Tự động hoàn thành sau thời hạn bảo vệ và đối soát đủ tiền." });
-            order.Status = "COMPLETED";order.CompletedAt = now;
+            store.Set<OrderStatusHistory>().Add(new OrderStatusHistory { OrderId = order.Id,OldStatus = order.Status,NewStatus = "COMPLETED",CreatedAt = now,Note = "Chuẩn hóa đơn giao thành công; khoản quyết toán được ghi nhận riêng sau thời hạn bảo vệ." });
+            order.Status = "COMPLETED";order.CompletedAt ??= order.DeliveredAt ?? now;
             foreach (var seller in await store.Set<SellerOrder>().Where(s => s.OrderId == order.Id).ToArrayAsync(ct)) seller.Status = "COMPLETED";
         }
         order.SettledAt = now;

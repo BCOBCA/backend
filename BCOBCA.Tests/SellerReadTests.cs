@@ -139,12 +139,12 @@ public sealed class SellerReadTests
             await db.SaveChangesAsync();
             await fulfillment.CallbackAsync(picked with { Status = "delivery_fail", Time = at.AddSeconds(2) }, default);
             await fulfillment.CallbackAsync(picked with { Status = "delivered", Time = at.AddSeconds(3) }, default);
-            Assert.Equal("DELIVERED", pending.Status); // Delivery starts protection independently of collection.
+            Assert.Equal("COMPLETED", pending.Status); // Delivery starts protection independently of collection.
 
             await db.SaveChangesAsync();
             handler.Collected = true;
             await fulfillment.CallbackAsync(picked with { Type = "cod", Status = "delivered", Time = at.AddSeconds(4) }, default);
-            Assert.Equal("DELIVERED", pending.Status);
+            Assert.Equal("COMPLETED", pending.Status);
             Assert.Equal("PAID", pending.PaymentStatus);
             Assert.Equal("delivered", queued.Status);
             await fulfillment.CallbackAsync(picked with { Status = "picking", Time = at.AddSeconds(5) }, default);

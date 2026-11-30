@@ -18,7 +18,14 @@ internal static class TestOrders
     public static async Task CompleteLegacyAsync(ICommerceStore store,IConfiguration config,IFinanceService finance,Guid admin,Guid id)
     {
         await using var tx = await store.BeginTransactionAsync(default);
-        foreach(var shipment in await store.Set<Shipment>().Where(s => s.OrderId == id).ToArrayAsync())
+        var shipments = await store.Set<Shipment>().Where(s => s.OrderId == id).ToArrayAsync();
+        if (shipments.Length == 0)
+        {
+            var shipment = new Shipment { OrderId = id, Carrier = "TEST", TrackingCode = "TEST-" + id };
+            store.Set<Shipment>().Add(shipment);
+            shipments = [shipment];
+        }
+        foreach(var shipment in shipments)
         { shipment.Status = "delivered";shipment.DeliveredAt = DateTimeOffset.UtcNow; }
         await store.SaveChangesAsync(default);
         await Create(store,config,finance).TransitionAsync(admin,id,new OrderStatusRequest("DELIVERED",true),default);

@@ -241,7 +241,7 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
         if (query.Status is not null)
         {
             if (query.Status is not ("PENDING" or "CONFIRMED" or "READY" or "SHIPPING" or "DELIVERED" or "COMPLETED" or "RETURNED" or "CANCELLED" or "REFUNDED")) throw new BusinessException("Trạng thái không hợp lệ", 400);
-            source = source.Where(x => x.Status == query.Status);
+            source = query.Status == "COMPLETED" ? source.Where(x => x.Status == "COMPLETED" || x.Status == "DELIVERED") : source.Where(x => x.Status == query.Status);
         }
         var summaries = await Summaries(source.OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id).Skip((page - 1) * size).Take(size)).ToListAsync(ct);
         var orderIds = summaries.Select(x => x.Id).ToArray();
@@ -350,7 +350,7 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
         if (status == "delivered")
         {
             var deliveryShipments = await store.Set<Shipment>().Where(s => s.OrderId == orderId && s.Status != "CANCELLED" && s.Status != "cancel").ToArrayAsync(ct);
-            if (order.Status == "SHIPPING" && deliveryShipments.All(s => s.Status == "delivered" || s.Status == "DELIVERED")) await ChangeAsync(order,"DELIVERED",null,codCollected,ct);
+            if (order.Status == "SHIPPING" && deliveryShipments.All(s => s.Status == "delivered" || s.Status == "DELIVERED")) await ChangeAsync(order,"COMPLETED",null,codCollected,ct);
             else if ((order.Status is "DELIVERED" or "COMPLETED") && codCollected)
             {
                 await RecordDeliveryPaymentAsync(order,true,DateTimeOffset.UtcNow,ct);
@@ -388,28 +388,30 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
 
     private async Task ChangeAsync(Order order, string status, Guid? accountId, bool confirmCod, CancellationToken ct, string? note = null, string? buyerMessage = null, string? sellerMessage = null)
     {
+        // Older clients may still submit DELIVERED; orders now complete on verified delivery.
+        if (status == "DELIVERED") status = "COMPLETED";
         if (!CommerceRules.CanTransition(order.Status, status)) throw new BusinessException("Chuyển trạng thái không hợp lệ", 409);
         await using var tx = store.HasTransaction ? null : await store.BeginTransactionAsync(ct);
         var now = DateTimeOffset.UtcNow;
         if (status == "CANCELLED" && order.PaymentStatus != "UNPAID") throw new BusinessException("Cần quy trình hoàn tiền cho đơn đã thanh toán", 409);
-        if (status == "COMPLETED") throw new BusinessException("Đơn được tự động hoàn thành sau 168 giờ bảo vệ và xác nhận tiền về sàn.",409);
-        if (status is "CANCELLED" or "DELIVERED")
+        if (status is "CANCELLED" or "COMPLETED")
         {
-            if (status == "DELIVERED")
+            if (status == "COMPLETED")
             {
                 var shipments = await store.Set<Shipment>().Where(s => s.OrderId == order.Id && s.Status != "CANCELLED" && s.Status != "cancel").ToArrayAsync(ct);
-                if (shipments.Any(s => s.Carrier == "GHN" && s.Status != "delivered" && s.Status != "DELIVERED"))
+                if (shipments.Length == 0 || shipments.Any(s => s.DeliveredAt == null || (s.Status != "delivered" && s.Status != "DELIVERED")))
                     throw new BusinessException("Đơn chưa được xác nhận giao thành công đủ các vận đơn.",409);
                 order.DeliveredAt ??= shipments.Select(s => s.DeliveredAt).Max() ?? now;
                 order.ProtectionExpiresAt ??= order.DeliveredAt.Value.AddDays(7);
+                order.CompletedAt ??= order.DeliveredAt;
                 await RecordDeliveryPaymentAsync(order,confirmCod,now,ct);
             }
             foreach (var reservation in await store.Set<InventoryReservation>().Where(x => x.OrderId == order.Id && x.Status == "HELD").ToListAsync(ct))
             {
                 var variant = await store.Set<ProductVariant>().SingleAsync(x => x.Id == reservation.VariantId, ct);
                 variant.ReservedQuantity -= reservation.Quantity;
-                if (status == "DELIVERED") { variant.StockQuantity -= reservation.Quantity; store.Set<InventoryMovement>().Add(new InventoryMovement { VariantId = variant.Id, OrderId = order.Id, Quantity = -reservation.Quantity, Type = "SALE", CreatedAt = now }); }
-                reservation.Status = status == "DELIVERED" ? "CONSUMED" : "RELEASED";
+                if (status == "COMPLETED") { variant.StockQuantity -= reservation.Quantity; store.Set<InventoryMovement>().Add(new InventoryMovement { VariantId = variant.Id, OrderId = order.Id, Quantity = -reservation.Quantity, Type = "SALE", CreatedAt = now }); }
+                reservation.Status = status == "COMPLETED" ? "CONSUMED" : "RELEASED";
             }
             if (status == "CANCELLED")
             {
@@ -439,11 +441,11 @@ public sealed class OrderService(ICommerceStore store, IConfiguration config, IF
             foreach (var shipment in await store.Set<Shipment>().Where(x => x.OrderId == order.Id && x.Status != "CANCELLED").ToListAsync(ct)) shipment.Status = "CANCELLED";
         store.Set<OrderStatusHistory>().Add(new OrderStatusHistory { OrderId = order.Id, OldStatus = order.Status, NewStatus = status, ChangedByAccountId = accountId, Note = note ?? "", CreatedAt = now });
         order.Status = status;
-        var label = status switch { "CONFIRMED" => "Đơn hàng của bạn đã được xác nhận.", "READY" => "Đơn hàng của bạn đã sẵn sàng giao.", "SHIPPING" => "Đơn hàng của bạn đang được giao.", "DELIVERED" => "Đã giao thành công. Bạn được bảo vệ quyền trả hàng trong 7 ngày.", "COMPLETED" => "Đơn hàng của bạn đã hoàn thành.", "CANCELLED" => "Đơn hàng của bạn đã được hủy.", _ => status };
+        var label = status switch { "CONFIRMED" => "Đơn hàng của bạn đã được xác nhận.", "READY" => "Đơn hàng của bạn đã sẵn sàng giao.", "SHIPPING" => "Đơn hàng của bạn đang được giao.", "DELIVERED" => "Đã giao thành công. Bạn được bảo vệ quyền trả hàng trong 7 ngày.", "COMPLETED" => "Đơn hàng đã giao thành công và hoàn thành. Bạn có thể yêu cầu trả hàng trong 7 ngày từ lúc giao.", "CANCELLED" => "Đơn hàng của bạn đã được hủy.", _ => status };
         await UserNotifications.AddAsync(store, order.UserId, "ORDER_STATUS", "Đơn hàng " + order.OrderCode, buyerMessage ?? label, "Order", order.Id, ct, sellerMessage);
         foreach (var seller in await store.Set<SellerOrder>().Where(x => x.OrderId == order.Id).ToListAsync(ct)) seller.Status = status;
         await store.SaveChangesAsync(ct);
-        if (status == "DELIVERED" && order.PaymentStatus == "PAID") await finance.AccrueOrderAsync(order.Id, ct);
+        if (status == "COMPLETED" && order.PaymentStatus == "PAID") await finance.AccrueOrderAsync(order.Id, ct);
         if (tx is not null) await tx.CommitAsync(ct);
     }
 
