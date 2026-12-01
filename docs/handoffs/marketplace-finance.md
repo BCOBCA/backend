@@ -1,5 +1,7 @@
 # Chuẩn hóa Marketplace — bàn giao kỹ thuật
 
+
+> 2026-12-01: Manual online payment confirmation removed; verified gateway notifications remain authoritative. Shared COD/cash history retained. See [removal handoff](remove-manual-online-receipts.md).
 > Quy tắc quyết toán mới nhất: cộng số dư shop sau 168 giờ từ giao thành công, khách đã thanh toán và không còn tranh chấp; không chờ GHN chuyển COD. Xem [quyết toán độc lập với tiền GHN chuyển về](settlement-independent-of-remittance.md). Các điều kiện chờ thực nhận trong nội dung cũ bên dưới đã được thay thế.
 
 > Luồng mới nhất: GHN chuyển COD theo tài khoản hợp đồng; admin ghi nhận trực tiếp ngày, số tiền thực nhận và phân bổ, không tạo QR. Trả phí GHN riêng theo kỳ và bắt buộc ảnh chứng từ. Xem [bàn giao nhận COD và trả phí](carrier-receipts-and-fee-payments.md); nội dung QR dưới đây chỉ mô tả lịch sử.
@@ -97,7 +99,7 @@ Tiền dùng decimal(18,2), tỷ lệ snapshot(18,6). Giao dịch SERIALIZABLE, 
 
 ## API và giao diện
 
-- Admin: `/api/admin/marketplace-finance/overview`, `/records/{section}`, `/shops/{id}`, `/report/{section}`, `/export/{section}`, `/configuration`; receipts, carrier-reconciliations và chi tiết phân bổ, shipping-charges/payment, carrier-claims/status, withdrawals/status/bank-details, returns/decision/messages, complaints/decision, exception-refund, funding-review.
+- Admin: `/api/admin/marketplace-finance/overview`, `/records/{section}`, `/shops/{id}`, `/report/{section}`, `/export/{section}`, `/configuration`; carrier-reconciliations và chi tiết phân bổ, shipping-charges/payment, carrier-claims/status, withdrawals/status/bank-details, returns/decision/messages, complaints/decision, exception-refund, funding-review.
 - Seller: `/api/seller/stores/{storeId}/wallet`, `/returns`, `/finance-settings`, `/withdrawals`, `/returns/{id}` và decision/inspection/messages.
 - Buyer: `/api/orders/{id}/return-window`, `/refunds` (khóa Idempotency-Key), `/returns`, `/returnable-items`, `/complaints`; `/api/returns/{id}` và shipment/messages; chi tiết khiếu nại.
 - Admin có chín tab: tổng quan, giao dịch, quyết toán, đối soát vận chuyển, số dư shop, yêu cầu rút, hoàn tiền/khiếu nại, công nợ, cấu hình. Cấn trừ, phí và bồi thường là nhóm riêng trong vận chuyển. Nhấn cả dòng mở chi tiết trong trang.

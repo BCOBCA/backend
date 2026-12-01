@@ -53,7 +53,6 @@ public sealed partial class MarketplaceFinanceFlowTests
             await using(var tx = await f.Repo.BeginTransactionAsync(default)) { await f.Finance.AccrueOrderAsync(order.Id,default);await db.SaveChangesAsync();await tx.CommitAsync(); }
             db.ChangeTracker.Clear();
             var accrued = await db.SellerSettlements.AsNoTracking().SingleAsync();Assert.Equal(100000,accrued.GrossAmount);Assert.Equal(5000,accrued.FeeAmount);Assert.Equal(95000,accrued.NetAmount);Assert.Equal(subsidy,accrued.PlatformVoucherSubsidy);
-            if(customerPaid>0)await f.Ledger.RecordReceiptAsync(f.Admin.Id,new(payment.Id,customerPaid,"VOUCHER-RECEIPT",DateTimeOffset.UtcNow,"Đã xác minh tiền khách thanh toán",new("receipt.png","image/png",Proof),true),default);
             db.ChangeTracker.Clear();
             for(var n=0;n<2;n++)
             {
@@ -63,7 +62,7 @@ public sealed partial class MarketplaceFinanceFlowTests
                 var refund=await db.Refunds.AsNoTracking().SingleAsync(r=>r.Id==id);Assert.Equal(customerPaid/2,refund.Amount);
                 Assert.Equal(subsidy/2,(await db.Set<RefundLine>().AsNoTracking().SingleAsync(l=>l.RefundId==id)).PlatformVoucherSubsidy);
                 if(customerPaid==0)Assert.StartsWith("NO-CASH-REFUND:",refund.ProviderRefundCode);
-                if(n==0){Assert.Equal("PARTIALLY_REFUNDED",(await db.Payments.AsNoTracking().SingleAsync()).Status);Assert.Contains(order.Id,await MarketplaceLedger.ReceivedOrderIds(f.Repo).ToArrayAsync());}
+                if(n==0){Assert.Equal("PARTIALLY_REFUNDED",(await db.Payments.AsNoTracking().SingleAsync()).Status);Assert.Empty(await db.Set<PlatformReceipt>().ToArrayAsync());}
             }
             Assert.Equal(customerPaid,await db.Refunds.SumAsync(r=>r.Amount));
             Assert.Equal(subsidy,await db.Set<SettlementRefundAllocation>().SumAsync(a=>a.PlatformVoucherSubsidy));

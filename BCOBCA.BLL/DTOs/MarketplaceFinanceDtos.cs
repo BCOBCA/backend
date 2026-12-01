@@ -4,7 +4,6 @@ namespace BCOBCA.BLL.DTOs;
 
 public sealed record FinancePeriod(DateOnly From,DateOnly To,int Page = 1,int PageSize = 10,string? Search = null,string? Status = null,Guid? StoreId = null,string? Direction = null,string? TransactionType = null,string? PaymentMethod = null);
 public sealed record FinanceCashSummary(decimal Incoming,decimal Outgoing,decimal Net,int Count);
-public sealed record ReceiptInput(Guid PaymentId,decimal Amount,string Reference,DateTimeOffset ReceivedAt,string Reason,FinancialProofInput? Evidence=null,bool BankResultVerified=false);
 public sealed record CarrierAllocation(Guid ShipmentId,decimal CodAmount);
 public sealed record CarrierBatchInput(string Reference,string BankReference,DateTimeOffset OccurredAt,decimal CashReceived,CarrierAllocation[] Allocations,Guid[] ChargeIds,string Note);
 public sealed record CarrierBatchDetailDto(CarrierBatchInput Input,string Status,decimal CodAmount,decimal FeeOffset,decimal Difference,CarrierBatchLineDto[] Lines);

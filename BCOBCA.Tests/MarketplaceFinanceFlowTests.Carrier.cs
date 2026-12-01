@@ -108,12 +108,12 @@ public sealed partial class MarketplaceFinanceFlowTests
         });
     }
     [Fact]
-    public async Task LateOnlineReceiptAccruesBeforePartialRefundAndZeroCreditOrdersCannotStarveWorker()
+    public async Task LateOnlineWebhookAccruesBeforePartialRefundAndZeroCreditOrdersCannotStarveWorker()
     {
         await SellerVerificationTests.WithDatabase(async options => {
-            await using var db = new ApplicationDbContext(options);var f = new Fixture(db);await f.Initialize();var order = await f.Add("LATE-ONLINE",8,"ONLINE",paid:false,earnings:false,quantity:3);
+            await using var db = new ApplicationDbContext(options);var f = new Fixture(db);await f.Initialize();var order = await f.Add("LATE-ONLINE",8,"MOMO",paid:false,earnings:false,quantity:3);
             Assert.True(await f.Ledger.CompleteLegacyDeliveryOneAsync(default));db.ChangeTracker.Clear();
-            await f.Ledger.RecordReceiptAsync(f.Admin.Id,new(order.Payment.Id,100000,"ONLINE-RECEIPT-LATE",DateTimeOffset.UtcNow,"Đối chiếu tiền online đã vào ngân hàng",new("receipt.png","image/png",Proof),true),default);
+            await CaptureOnlineAsync(db,f,order.Payment.Id);
             Assert.Equal(1,await db.SellerSettlements.CountAsync());
             db.ChangeTracker.Clear(); // Each public call represents a separate HTTP request scope.
             var id = await f.Cases.ExceptionAsync(f.Admin.Id,order.Order.Id,"online-partial",new("Hoàn một sản phẩm sai mẫu","REFUND_ONLY",[new(order.Item.Id,1)],[]),default);

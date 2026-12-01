@@ -47,8 +47,6 @@ public sealed class MarketplaceFinanceController(AdminFinanceService reports,Mar
     { await ledger.RequireAdminAsync(Actor,ct);return Ok(ApiResponse<FinanceSettingsDto>.Ok(await ledger.SettingsAsync(ct))); }
     [HttpPut("configuration")]
     public async Task<IActionResult> Configure(FinanceSettingsInput input,CancellationToken ct) => Ok(ApiResponse<FinanceSettingsDto>.Ok(await ledger.ConfigureAsync(Actor,input,ct)));
-    [HttpPost("receipts")]
-    public async Task<IActionResult> Receipt(ReceiptInput input,CancellationToken ct) => StatusCode(201,ApiResponse<ResourceIdDto>.Ok(new(await ledger.RecordReceiptAsync(Actor,input,ct))));
     [HttpPost("carrier-reconciliations")]
     public IActionResult Reconcile(CarrierBatchInput input,CancellationToken ct) => throw new BusinessException("Tạo giao dịch nhận COD, đính kèm chứng từ và xác nhận tiền vào ngân hàng tại mục Nhận COD.",409);
     [HttpGet("carrier-reconciliations/{id:guid}")]
