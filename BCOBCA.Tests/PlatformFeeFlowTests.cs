@@ -49,7 +49,7 @@ public sealed class PlatformFeeFlowTests
             var finance = new FinanceService(store, config);
             async Task<SellerSettlement> Complete(decimal gross)
             {
-                var order = new Order { UserId = user.Id, OrderCode = Guid.NewGuid().ToString("N"), IdempotencyKey = Guid.NewGuid().ToString("N"), Status = "COMPLETED", PaymentStatus = "PAID", Subtotal = gross, ShippingFee = 100m, TotalAmount = gross + 100m };
+                var order = new Order { UserId = user.Id, OrderCode = Guid.NewGuid().ToString("N"), IdempotencyKey = Guid.NewGuid().ToString("N"), Status = "COMPLETED", PaymentStatus = "PAID", PlatformFeeRateSnapshot = (await settings.GetAsync(admin.Id, default)).PlatformFeeRate, Subtotal = gross, ShippingFee = 100m, TotalAmount = gross + 100m };
                 var sellerOrder = new SellerOrder { OrderId = order.Id, BrandId = brand.Id, StoreId = storeId, Status = "PENDING", Subtotal = gross, TotalAmount = gross };
                 db.AddRange(order, sellerOrder); await db.SaveChangesAsync();
                 await using var tx = await store.BeginTransactionAsync(default);

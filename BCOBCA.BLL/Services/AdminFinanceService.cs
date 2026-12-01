@@ -26,6 +26,7 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
         public decimal Net { get; init; }
         public bool Pending { get; init; }
         public bool Disputed { get; init; }
+        public DateTimeOffset CreatedAt { get; init; }
     }
     private IQueryable<EarningAt> EarningsAt(DateTimeOffset at)
     {
@@ -37,7 +38,7 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
                let reversed = store.Set<SettlementRefundAllocation>().Where(a => a.SettlementId == s.Id && a.CreatedAt < at).Sum(a => (decimal?)a.NetAmount) ?? 0
                let legacyCancelled = s.Status == "CANCELLED" && !store.Set<SettlementRefundAllocation>().Any(a => a.SettlementId == s.Id)
                     && (from r in store.Set<Refund>() join p in store.Set<Payment>() on r.PaymentId equals p.Id where p.OrderId == o.OrderId && r.CompletedAt < at select r.Id).Any()
-               select new EarningAt { StoreId = s.StoreId!.Value,OrderId = o.OrderId,Net = legacyCancelled ? 0 : s.NetAmount-reversed,
+               select new EarningAt { StoreId = s.StoreId!.Value,OrderId = o.OrderId,CreatedAt=s.CreatedAt,Net = legacyCancelled ? 0 : s.NetAmount-reversed,
                    Pending = (s.SettledAt == null || s.SettledAt >= at) && !(s.Status == "PAID" && s.PaidAt < at),Disputed = disputed.Contains(o.OrderId) };
     }
     private IQueryable<FinanceShopBalanceDto> ShopBalances(DateTimeOffset at)
@@ -57,20 +58,44 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
     }
     public async Task<FinanceOverviewDto> OverviewAsync(Guid actor,FinancePeriod q,CancellationToken ct)
     {
-        var (from,end,at) = Range(q);await using var tx = await store.BeginTransactionAsync(ct);await ledger.RequireAdminAsync(actor,ct);
+        await using var tx=await store.BeginTransactionAsync(ct);await ledger.RequireAdminAsync(actor,ct);
+        var result=await ReadOverviewAsync(q,ct);await tx.CommitAsync(ct);return result;
+    }
+    private async Task<FinanceInsightsDto> OverviewWithInsightsAsync(Guid actor,FinancePeriod q,CancellationToken ct)
+    {
+        await using var tx=await store.BeginTransactionAsync(ct);await ledger.RequireAdminAsync(actor,ct);
+        var overview=await ReadOverviewAsync(q,ct);var result=await BuildInsightsAsync(overview,q,ct);await tx.CommitAsync(ct);return result;
+    }
+    private async Task<FinanceOverviewDto> ReadOverviewAsync(FinancePeriod q,CancellationToken ct)
+    {
+        var (from,end,at) = Range(q);
         var payments = store.Set<Payment>().AsNoTracking();var receipts = store.Set<PlatformReceipt>().AsNoTracking();var postings = store.Set<ShopLedgerEntry>().AsNoTracking();
-        var settlements = store.Set<SellerSettlement>().AsNoTracking();var refunds = store.Set<Refund>().AsNoTracking();var charges = store.Set<ShippingCharge>().AsNoTracking();
+        var settlements = store.Set<SellerSettlement>().AsNoTracking();var refunds = store.Set<Refund>().AsNoTracking();var charges = ShippingChargeRules.Fees(store).AsNoTracking();
+        var collectionSource=CarrierCollections();
+        if(q.StoreId!=null){
+            payments=payments.Where(p=>store.Set<OrderItem>().Any(i=>i.OrderId==p.OrderId&&i.StoreId==q.StoreId));
+            receipts=receipts.Where(r=>payments.Any(p=>p.Id==r.PaymentId));postings=postings.Where(p=>p.StoreId==q.StoreId);
+            settlements=settlements.Where(s=>s.StoreId==q.StoreId);refunds=refunds.Where(r=>payments.Any(p=>p.Id==r.PaymentId));charges=charges.Where(c=>c.Charge.StoreId==q.StoreId);
+            collectionSource=collectionSource.Where(c=>payments.Any(p=>p.OrderId==c.OrderId));
+        }
+        if(q.PaymentMethod is not(null or "" or "ALL")){
+            payments=payments.Where(p=>p.PaymentMethod==q.PaymentMethod);receipts=receipts.Where(r=>payments.Any(p=>p.Id==r.PaymentId));
+            settlements=settlements.Where(s=>store.Set<SellerOrder>().Any(o=>o.Id==s.SellerOrderId&&payments.Any(p=>p.OrderId==o.OrderId)));
+            charges=charges.Where(c=>store.Set<Shipment>().Any(s=>s.Id==c.Charge.ShipmentId&&payments.Any(p=>p.OrderId==s.OrderId)));refunds=refunds.Where(r=>payments.Any(p=>p.Id==r.PaymentId));
+            collectionSource=collectionSource.Where(c=>payments.Any(p=>p.OrderId==c.OrderId));
+        }
         var batches = store.Set<CarrierReconciliation>().AsNoTracking();var adjustments = store.Set<SettlementRefundAllocation>().AsNoTracking();
-        var collected = payments.Where(p => p.PaidAt >= from && p.PaidAt < end);
+        var collected = payments.Where(p => p.PaidAt >= from && p.PaidAt < end&&(p.Status=="PAID"||p.Status=="PARTIALLY_REFUNDED"||p.Status=="REFUNDED"));
         var posted = postings.Where(l => l.CreatedAt >= from && l.CreatedAt < end);
-        var actualFees = charges.Where(c => c.ActualConfirmedAt >= from && c.ActualConfirmedAt < end);
+        var actualFees = charges.Where(c => c.At >= from && c.At < end);
         var matured = settlements.Where(s => s.SettledAt >= from && s.SettledAt < end);
-        var cashSource = CashRecords();var periodCash = cashSource.Where(r => r.CreatedAt >= from && r.CreatedAt < end);
+        var cashSource = CashRecords();if(q.StoreId!=null)cashSource=cashSource.Where(r=>r.StoreId==q.StoreId);if(q.PaymentMethod is not(null or "" or "ALL"))cashSource=cashSource.Where(r=>r.PaymentMethod==q.PaymentMethod);
+        var periodCash = cashSource.Where(r => r.CreatedAt >= from && r.CreatedAt < end);
         var period = new Dictionary<string,decimal>
         {
-            ["customerPaid"] = await collected.SumAsync(p => p.Amount,ct),
+            ["customerPaid"] = await collected.Where(p=>p.PaymentMethod!="COD").SumAsync(p=>p.Amount,ct)+await collectionSource.Where(c=>c.At>=from&&c.At<end).SumAsync(c=>c.Amount,ct),
             ["onlinePaid"] = await collected.Where(p => p.PaymentMethod != "COD").SumAsync(p => p.Amount,ct),
-            ["codCollected"] = await CarrierCollections().Where(c=>c.At>=from&&c.At<end).SumAsync(c=>c.Amount,ct),
+            ["codCollected"] = await collectionSource.Where(c=>c.At>=from&&c.At<end).SumAsync(c=>c.Amount,ct),
             ["onlineCashReceived"] = await receipts.Where(r => r.Source == "ONLINE" && r.ReceivedAt >= from && r.ReceivedAt < end).SumAsync(r => r.CashAmount,ct),
             ["codCashReceived"] = await receipts.Where(r => r.Source == "COD" && r.ReceivedAt >= from && r.ReceivedAt < end).SumAsync(r => r.CashAmount,ct),
             ["codMatchedGross"] = await receipts.Where(r => r.Source == "COD" && r.ReceivedAt >= from && r.ReceivedAt < end).SumAsync(r => r.Amount,ct),
@@ -80,15 +105,15 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
                 + await settlements.Where(s => s.Status == "PAID" && s.PaidAt >= from && s.PaidAt < end).SumAsync(s => s.PaidAmount,ct),
             ["refundPaid"] = await refunds.Where(r => r.Status == "COMPLETED" && r.CompletedAt >= from && r.CompletedAt < end).SumAsync(r => r.Amount,ct),
             ["carrierCashPaid"] = -(await posted.Where(l => l.Type == "CARRIER_CASH").SumAsync(l => l.CashAmount,ct)),
-            ["shippingFees"] = await actualFees.Where(c => c.Kind == "OUTBOUND").SumAsync(c => c.ActualAmount ?? 0,ct),
-            ["shippingTotal"] = await actualFees.SumAsync(c => c.ActualAmount ?? 0,ct),
-            ["failedReturnFees"] = await actualFees.Where(c => c.Kind == "RETURN_TO_SENDER").SumAsync(c => c.ActualAmount ?? 0,ct),
-            ["customerReturnFees"] = await actualFees.Where(c => c.Kind == "CUSTOMER_RETURN").SumAsync(c => c.ActualAmount ?? 0,ct),
-            ["otherShippingFees"] = await actualFees.Where(c => c.Kind != "OUTBOUND" && c.Kind != "RETURN_TO_SENDER" && c.Kind != "CUSTOMER_RETURN").SumAsync(c => c.ActualAmount ?? 0,ct),
-            ["platformShippingCost"] = await actualFees.Where(c => c.Payer == "PLATFORM").SumAsync(c => c.ActualAmount ?? 0,ct),
-            ["shopShippingCost"] = await actualFees.Where(c => c.Payer == "SHOP").SumAsync(c => c.ActualAmount ?? 0,ct),
-            ["customerShippingCost"] = await actualFees.Where(c => c.Payer == "CUSTOMER").SumAsync(c => c.ActualAmount ?? 0,ct),
-            ["carrierShippingCost"] = await actualFees.Where(c => c.Payer == "CARRIER").SumAsync(c => c.ActualAmount ?? 0,ct),
+            ["shippingFees"] = await actualFees.Where(c => c.Charge.Kind == "OUTBOUND").SumAsync(c => c.Amount,ct),
+            ["shippingTotal"] = await actualFees.SumAsync(c => c.Amount,ct),
+            ["failedReturnFees"] = await actualFees.Where(c => c.Charge.Kind == "RETURN_TO_SENDER").SumAsync(c => c.Amount,ct),
+            ["customerReturnFees"] = await actualFees.Where(c => c.Charge.Kind == "CUSTOMER_RETURN").SumAsync(c => c.Amount,ct),
+            ["otherShippingFees"] = await actualFees.Where(c => c.Charge.Kind != "OUTBOUND" && c.Charge.Kind != "RETURN_TO_SENDER" && c.Charge.Kind != "CUSTOMER_RETURN").SumAsync(c => c.Amount,ct),
+            ["platformShippingCost"] = await actualFees.SumAsync(c => c.PlatformCost,ct),
+            ["shopShippingCost"] = await actualFees.Where(c => c.Charge.Payer == "SHOP").SumAsync(c => c.Amount,ct),
+            ["customerShippingCost"] = await actualFees.SumAsync(c => c.CustomerCost,ct),
+            ["carrierShippingCost"] = await actualFees.Where(c => c.Charge.Payer == "CARRIER").SumAsync(c => c.Amount,ct),
             ["platformFee"] = (await matured.SumAsync(s => s.FeeAmount,ct))
                 - (await (from a in adjustments join s in matured on a.SettlementId equals s.Id where a.CreatedAt <= s.SettledAt select (decimal?)a.FeeAmount).SumAsync(ct) ?? 0)
                 - (await (from a in adjustments join s in settlements on a.SettlementId equals s.Id where s.SettledAt < a.CreatedAt && a.CreatedAt >= @from && a.CreatedAt < end select (decimal?)a.FeeAmount).SumAsync(ct) ?? 0),
@@ -102,6 +127,9 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
         period["cashIncoming"] = await periodCash.Where(r => r.Amount > 0).SumAsync(r => r.Amount,ct);
         period["cashOutgoing"] = -await periodCash.Where(r => r.Amount < 0).SumAsync(r => r.Amount,ct);
         period["cashNet"] = period["cashIncoming"]-period["cashOutgoing"];
+        period["codCashReceived"]=await periodCash.Where(r=>r.Type=="COD_RECEIPT").SumAsync(r=>r.Amount,ct);
+        period["onlineCashReceived"]=await periodCash.Where(r=>r.Type=="ONLINE_RECEIPT").SumAsync(r=>r.Amount,ct);
+        period["compensationReceived"]=await periodCash.Where(r=>r.Type=="CARRIER_COMPENSATION").SumAsync(r=>r.Amount,ct);
         period["shopPaid"] = -await periodCash.Where(r=>r.Type=="WITHDRAW_PAID"||r.Type=="LEGACY_SHOP_PAID").SumAsync(r=>r.Amount,ct);
         period["refundPaid"] = -await periodCash.Where(r=>r.Type=="REFUND_PAID").SumAsync(r=>r.Amount,ct);
         period["carrierCashPaid"] = -await periodCash.Where(r=>r.Type=="CARRIER_FEE_PAYMENT"||r.Type=="CARRIER_CASH").SumAsync(r=>r.Amount,ct);
@@ -114,16 +142,16 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
         // Customer payment status and verified carrier collection are different facts. Legacy
         // PAID rows without collection evidence stay visible as unknown, never as bank cash.
         var codCustomerPayments=collected.Where(p=>p.PaymentMethod=="COD");
-        var collections=CarrierCollections();
+        var collections=collectionSource;
         var unverifiedCod=await codCustomerPayments.Select(p=>new{p.Amount,Verified=collections.Where(c=>c.OrderId==p.OrderId&&c.At<at).Sum(c=>(decimal?)c.Amount)??0}).ToArrayAsync(ct);
         period["codPaidUnverified"] = unverifiedCod.Sum(p=>Math.Max(0,p.Amount-p.Verified));
-        period["codPaidConfirmed"] = unverifiedCod.Sum(p=>p.Amount)-period["codPaidUnverified"];
+        period["codPaidConfirmed"] = period["codCollected"];
         period["codPaidUnverifiedCount"] = unverifiedCod.Count(p=>p.Amount>p.Verified);
-        var shops = ShopBalances(at);
-        var codPaid = await CarrierCollections().Where(c=>c.At<at).SumAsync(c=>c.Amount,ct);
+        var shops = ShopBalances(at);if(q.StoreId!=null)shops=shops.Where(s=>s.StoreId==q.StoreId);
+        var codPaid = await collectionSource.Where(c=>c.At<at).SumAsync(c=>c.Amount,ct);
         var codMatched = await receipts.Where(r => r.Source == "COD" && r.ReceivedAt < at).SumAsync(r => r.Amount,ct);
-        var accruedFees = charges.Where(c => c.ActualConfirmedAt < at && c.Payer != "CARRIER");
-        var cost = await accruedFees.SumAsync(c => c.ActualAmount ?? 0,ct);
+        var accruedFees = charges.Where(c => c.At < at && c.Charge.Payer != "CARRIER");
+        var cost = await accruedFees.SumAsync(c => c.Amount,ct);
         var offsets = await store.Set<CarrierChargeAllocation>().Where(a => a.OccurredAt < at).SumAsync(a => a.Amount,ct);
         var cashCost = -await postings.Where(l => l.Type == "CARRIER_CASH" && l.CreatedAt < at).SumAsync(l => l.CashAmount,ct);
         var balances = new Dictionary<string,decimal>
@@ -133,12 +161,12 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
             ["shopDebt"] = await shops.SumAsync(s => s.Debt,ct),["codReceivable"] = Math.Max(0,codPaid-codMatched),
             ["carrierPayable"] = Math.Max(0,cost-offsets-cashCost),
             ["refundPending"] = await refunds.Where(r => r.CreatedAt < at && (r.ClosedAt == null || r.ClosedAt >= at)).SumAsync(r => r.Amount,ct),
-            ["unverifiedShippingFees"] = await charges.Where(c => c.CreatedAt < at && (c.ActualConfirmedAt == null || c.ActualConfirmedAt >= at)).SumAsync(c => c.EstimatedAmount,ct)
+            ["unverifiedShippingFees"] = 0m
         };
         balances["compensationPending"] = await store.Set<CarrierCompensation>().Where(c => c.CreatedAt<at && (c.ResolvedAt==null || c.ResolvedAt>=at || c.Status=="APPROVED" || c.ReceivedAt>=at)).SumAsync(c => c.ResolvedAt < at ? c.ApprovedAmount ?? c.ClaimedAmount : c.ClaimedAmount,ct);
         balances["financialReviewCount"] = await store.Set<Order>().CountAsync(o=>o.CreatedAt<at&&(o.FinanceReviewRequired||(o.DeliveredAt!=null&&o.DeliveredAt<at&&o.PlatformFeeRateSnapshot==null)),ct);
         // Group at the database boundary, never from a paginated screen.
-        var paidDays = await collected.GroupBy(p => p.PaidAt!.Value.AddHours(7).Date).Select(g => new { Day = g.Key,Amount = g.Sum(p => p.Amount) }).ToArrayAsync(ct);
+        var paidDays = await Filter("PAYMENT_EVENTS",q).GroupBy(p => p.CreatedAt.AddHours(7).Date).Select(g => new { Day = g.Key,Amount = g.Sum(p => p.Amount) }).ToArrayAsync(ct);
         var cashDays = await periodCash.GroupBy(r => r.CreatedAt.AddHours(7).Date).Select(g => new {
             Day=g.Key,Incoming=g.Where(r=>r.Amount>0).Sum(r=>r.Amount),Outgoing=-g.Where(r=>r.Amount<0).Sum(r=>r.Amount),
             Shop=-g.Where(r=>r.Type=="WITHDRAW_PAID"||r.Type=="LEGACY_SHOP_PAID").Sum(r=>r.Amount),
@@ -150,8 +178,7 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
             return new FinanceDayDto(day.ToString("yyyy-MM-dd"),paidDays.FirstOrDefault(d => d.Day == key)?.Amount ?? 0,cash?.Incoming??0,cash?.Shop??0,cash?.Shipping??0,cash?.Refunded??0,cash?.Outgoing??0,cash?.Affiliate??0);
         }).ToArray();
         var recent = await periodCash.OrderByDescending(r => r.CreatedAt).ThenBy(r => r.Id).Take(6).ToArrayAsync(ct);
-        await tx.CommitAsync(ct);
         return new(q.From.ToString("yyyy-MM-dd"),q.To.ToString("yyyy-MM-dd"),at,period,balances,daily,recent,
-            ["Shop được cộng số dư sau 7 ngày từ giao thành công khi khách đã thanh toán và không còn tranh chấp; không chờ GHN chuyển COD. Công nợ COD đối soát riêng theo đợt.","Số phát sinh tính trong kỳ; số dư tính đến cuối kỳ đã chọn. Tiền tranh chấp gồm khoản chưa quyết toán và khoản tạm giữ từ doanh thu đã vào số dư.","Cổng thanh toán online và xác minh chuyển khoản tự động chưa được cấu hình trong dự án; biên nhận, đối soát và chi tiền hiện cần chứng từ do admin xác nhận."]);
+            ["Shop được cộng số dư sau thời gian bảo vệ ghi trên đơn khi khách đã thanh toán và không còn tranh chấp; không chờ GHN chuyển COD. Công nợ COD đối soát riêng theo đợt.","Số phát sinh tính trong kỳ; số dư tính đến cuối kỳ đã chọn. Tiền tranh chấp gồm khoản chưa quyết toán và khoản tạm giữ từ doanh thu đã vào số dư.","Thanh toán online theo kết quả cổng/webhook; tiền thực về ngân hàng theo chứng từ quyết toán, không yêu cầu xác nhận lại thanh toán của khách."]);
     }
 }

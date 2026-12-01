@@ -38,6 +38,7 @@ public sealed record FinanceRecordDto
     public string Reason { get; init; } = "";
     public string Direction { get; init; } = "";
     public string PaymentMethod { get; init; } = "";
+    public string Category { get; init; } = "";
     public DateTimeOffset CreatedAt { get; init; }
 }
 public sealed record FinanceOverviewDto(string From,string To,DateTimeOffset AsOf,Dictionary<string,decimal> Period,Dictionary<string,decimal> Balances,FinanceDayDto[] Daily,FinanceRecordDto[] Recent,string[] Notices);

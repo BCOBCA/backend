@@ -11,6 +11,21 @@ namespace BCOBCA.API.Controllers;
 public sealed class MarketplaceFinanceController(AdminFinanceService reports,MarketplaceLedgerService ledger,AfterSalesService cases) : ControllerBase
 {
     private Guid Actor => Guid.Parse(User.FindFirst("sub")!.Value);
+    [HttpGet("refunds/{id:guid}/financial-breakdown")]
+    public async Task<IActionResult> RefundFinancials(Guid id,CancellationToken ct)
+        => Ok(ApiResponse<FinanceRefundBreakdownDto>.Ok(await reports.RefundBreakdownAsync(Actor,id,ct)));
+    [HttpGet("insights")]
+    public async Task<IActionResult> Insights([FromQuery]FinancePeriod query,CancellationToken ct)
+        => Ok(ApiResponse<FinanceInsightsDto>.Ok(await reports.InsightsAsync(Actor,query,ct)));
+    [HttpGet("shops/portfolio")]
+    public async Task<IActionResult> Portfolio([FromQuery]FinancePeriod query,CancellationToken ct)
+        => Ok(ApiResponse<PageResult<FinanceShopPortfolioDto>>.Ok(await reports.PortfolioAsync(Actor,query,ct)));
+    [HttpGet("reports/{section}")]
+    public async Task<IActionResult> ReportRows(string section,[FromQuery]FinancePeriod query,CancellationToken ct)
+        => Ok(ApiResponse<PageResult<FinanceRecordDto>>.Ok(section is "SUMMARY" or "OPERATIONS"?await reports.SummaryReportAsync(Actor,query,ct):await reports.RecordsAsync(Actor,section,query,ct)));
+    [HttpGet("reports/{section}/workbook")]
+    public async Task<IActionResult> Workbook(string section,[FromQuery]FinancePeriod query,CancellationToken ct)
+        => Ok(ApiResponse<FinanceWorkbookDto>.Ok(new($"tai-chinh-{section}-{query.From:yyyyMMdd}-{query.To:yyyyMMdd}.xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",Convert.ToBase64String(await reports.WorkbookAsync(Actor,section,query,ct)))));
     [HttpGet("settlements/{id:guid}")]
     public async Task<IActionResult> SettlementDetail(Guid id,CancellationToken ct)
         => Ok(ApiResponse<FinanceSettlementDetail>.Ok(await reports.SettlementDetailAsync(Actor,id,ct)));

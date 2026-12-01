@@ -137,7 +137,7 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
                 var shipment = new Shipment { OrderId = child.Id, Carrier = "GHN", Status = "PENDING",
                     GhnShopId = draft.ShopId, RequestJson = payload.ToJsonString() };
                 store.Set<Shipment>().Add(shipment);
-                store.Set<ShippingCharge>().Add(new ShippingCharge { ShipmentId = shipment.Id,StoreId = amounts.StoreId,EstimatedAmount = child.ShippingFee,Payer = "PLATFORM",Reference = "estimate:"+shipment.Id,Reason = "Phí giao hàng dự kiến khi đặt đơn; chờ hóa đơn thực tế." });
+                store.Set<ShippingCharge>().Add(new ShippingCharge { ShipmentId = shipment.Id,StoreId = amounts.StoreId,EstimatedAmount = child.ShippingFee,Payer = "PLATFORM",Reference = "estimate:"+shipment.Id,Reason = "Phí giao hàng theo đơn; tự ghi nhận khi vận đơn bắt đầu vận chuyển." });
             }
             await AffiliateSources.CaptureAsync(store, child, childLines, affiliateVisitToken ?? input.AffiliateVisitToken, ct);
             foreach (var group in childLines.GroupBy(x => x.BrandId)) store.Set<SellerOrder>().Add(new SellerOrder { OrderId = child.Id, BrandId = group.Key, StoreId = amounts.StoreId, Status = "PENDING", Subtotal = group.Sum(x => x.UnitPrice * x.Quantity), DiscountAmount = group.Sum(x => x.DiscountAmount), TotalAmount = group.Sum(x => x.TotalPrice), PlatformVoucherSubsidy = group.Sum(x => x.PlatformVoucherSubsidy), CreatedAt = now });

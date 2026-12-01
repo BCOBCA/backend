@@ -48,11 +48,15 @@ public sealed partial class MarketplaceLedgerService
             await store.Set<ShippingCharge>().Where(c=>c.Id==line.ChargeId).ExecuteUpdateAsync(s=>s.SetProperty(c=>c.CashPaidAmount,c=>c.CashPaidAmount),ct);
             var charge=await store.Set<ShippingCharge>().AsNoTracking().SingleOrDefaultAsync(c=>c.Id==line.ChargeId,ct)??throw new BusinessException("Không tìm thấy khoản phí.",404);
             var shipment=await store.Set<Shipment>().AsNoTracking().SingleAsync(s=>s.Id==charge.ShipmentId,ct);
-            if(shipment.Carrier!="GHN" || charge.Payer is "CARRIER" or "UNASSIGNED" || charge.StoreId==null || charge.ActualAmount==null || charge.ActualConfirmedAt==null
-                || CommerceRules.VietnamDate(charge.ActualConfirmedAt.Value)>input.To || line.Amount>charge.ActualAmount-charge.OffsetAmount-charge.CashPaidAmount)
-                throw new BusinessException("Phí chưa xác nhận, chưa rõ trách nhiệm, ngoài kỳ hoặc vượt số còn phải trả.",409);
+            var fee=await ShippingChargeRules.Fees(store).AsNoTracking().SingleAsync(f=>f.Charge.Id==charge.Id,ct);
+            if(shipment.Carrier!="GHN" || charge.Payer is "CARRIER" or "UNASSIGNED" || charge.StoreId==null || fee.At==null
+                || CommerceRules.VietnamDate(fee.At.Value)>input.To || line.Amount>fee.Amount-charge.OffsetAmount-charge.CashPaidAmount)
+                throw new BusinessException("Phí chưa phát sinh, chưa rõ trách nhiệm, ngoài kỳ hoặc vượt số còn phải trả.",409);
             await MarketplaceLedger.CoordinateAsync(store,charge.StoreId.Value,ct);
-            await store.Set<ShippingCharge>().Where(c=>c.Id==charge.Id).ExecuteUpdateAsync(s=>s.SetProperty(c=>c.CashPaidAmount,c=>c.CashPaidAmount+line.Amount),ct);
+            await store.Set<ShippingCharge>().Where(c=>c.Id==charge.Id).ExecuteUpdateAsync(s=>s
+                .SetProperty(c=>c.ActualAmount,c=>c.ActualAmount??fee.Amount)
+                .SetProperty(c=>c.ActualConfirmedAt,c=>c.ActualConfirmedAt??fee.At)
+                .SetProperty(c=>c.CashPaidAmount,c=>c.CashPaidAmount+line.Amount),ct);
             MarketplaceLedger.Post(store,charge.StoreId.Value,"CARRIER_CASH",0,$"carrier-fee:{input.Id}:{charge.Id}",input.Reason,cash:-line.Amount,actor:actor,sourceId:charge.Id);
             lines.Add(new(charge.Id,shipment.TrackingCode,charge.Kind,line.Amount));
         }

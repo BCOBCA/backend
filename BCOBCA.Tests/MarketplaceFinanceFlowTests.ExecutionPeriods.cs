@@ -44,6 +44,8 @@ public sealed partial class MarketplaceFinanceFlowTests
             var period = new FinancePeriod(day, day);
             var summary = await f.Reports.ExecutionSummaryAsync(f.Admin.Id, type, period, default);
             Assert.Equal(21001, summary.Paid);
+            Assert.Equal(21001,(await f.Reports.ExecutionSummaryAsync(f.Admin.Id,type,period with{PaymentMethod=type=="WITHDRAWAL"?"BANK_TRANSFER":"COD"},default)).Paid);
+            Assert.Equal(0,(await f.Reports.ExecutionSummaryAsync(f.Admin.Id,type,period with{PaymentMethod="MOMO"},default)).Paid);
             var cash = await f.Reports.RecordsAsync(f.Admin.Id, "CASH", period, default);
             Assert.Equal(2, cash.Items.Count);
             Assert.Equal(summary.Paid, -cash.Items.Sum(r => r.Amount));

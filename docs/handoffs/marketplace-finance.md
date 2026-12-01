@@ -1,6 +1,8 @@
 # Chuẩn hóa Marketplace — bàn giao kỹ thuật
 
 
+> 2026-12-01: Shipping fees no longer require manual confirmation; recorded amounts become payable automatically. Bank payments remain separate. See [shipping fee handoff](remove-shipping-fee-confirmation.md).
+
 > 2026-12-01: Manual online payment confirmation removed; verified gateway notifications remain authoritative. Shared COD/cash history retained. See [removal handoff](remove-manual-online-receipts.md).
 > Quy tắc quyết toán mới nhất: cộng số dư shop sau 168 giờ từ giao thành công, khách đã thanh toán và không còn tranh chấp; không chờ GHN chuyển COD. Xem [quyết toán độc lập với tiền GHN chuyển về](settlement-independent-of-remittance.md). Các điều kiện chờ thực nhận trong nội dung cũ bên dưới đã được thay thế.
 

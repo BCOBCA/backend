@@ -20,7 +20,7 @@ public sealed partial class AdminFinanceService
             Type=r.Source=="COD"?"COD_RECEIPT":"ONLINE_RECEIPT",
             Code=order.OrderCode,
             OrderId=order.Id,
-            StoreId=null,
+            StoreId=store.Set<OrderItem>().Where(i=>i.OrderId==order.Id).Select(i=>i.StoreId).Distinct().Count()==1?store.Set<OrderItem>().Where(i=>i.OrderId==order.Id).Select(i=>i.StoreId).FirstOrDefault():null,
             StoreName=r.Source=="COD"?"GHN":"Thanh toán online",
             Amount=r.CashAmount,
             FeeAmount=0m,
@@ -30,7 +30,7 @@ public sealed partial class AdminFinanceService
             Reason="Tiền thực nhận vào tài khoản sàn; không cộng lại số dư shop.",
             Direction="IN",
             PaymentMethod=r.Source=="COD"?"BANK_TRANSFER":payment.PaymentMethod,
-            CreatedAt=r.ReceivedAt};
+            CreatedAt=r.ReceivedAt,Category="CASH"};
         var withdrawals=from w in store.Set<ShopWithdrawal>()
                         where w.Status=="PAID"&&w.CompletedAt!=null&&(w.ActualCashAmount??w.Amount)>0
                         select new FinanceRecordDto{
@@ -48,7 +48,7 @@ public sealed partial class AdminFinanceService
             Reason=w.Reason,
             Direction="OUT",
             PaymentMethod="BANK_TRANSFER",
-            CreatedAt=w.CompletedAt!.Value};
+            CreatedAt=w.CompletedAt!.Value,Category="CASH"};
         var feePayments=store.Set<CarrierFeePayment>().Where(p=>p.Amount>0).Select(p=>new FinanceRecordDto{
             Id=p.Id,
             Type="CARRIER_CASH",
@@ -64,7 +64,7 @@ public sealed partial class AdminFinanceService
             Reason=p.Reason,
             Direction="OUT",
             PaymentMethod="BANK_TRANSFER",
-            CreatedAt=p.PaidAt});
+            CreatedAt=p.PaidAt,Category="CASH"});
         // New fee-payment documents already cover all of their per-charge cash allocations.
         // Historical fee cash without those documents remains visible exactly once.
         var legacyFees=from l in store.Set<ShopLedgerEntry>()
@@ -84,7 +84,7 @@ public sealed partial class AdminFinanceService
             Reason=l.Reason,
             Direction="OUT",
             PaymentMethod="BANK_TRANSFER",
-            CreatedAt=l.CreatedAt};
+            CreatedAt=l.CreatedAt,Category="CASH"};
         var refunds=from r in store.Set<Refund>() join payment in store.Set<Payment>() on r.PaymentId equals payment.Id
                     join order in store.Set<Order>() on payment.OrderId equals order.Id
                     where r.Status=="COMPLETED"&&r.CompletedAt!=null&&(r.ActualCashAmount??r.Amount)>0
@@ -93,7 +93,7 @@ public sealed partial class AdminFinanceService
             Type="REFUND_PAID",
             Code=order.OrderCode,
             OrderId=order.Id,
-            StoreId=null,
+            StoreId=store.Set<OrderItem>().Where(i=>i.OrderId==order.Id).Select(i=>i.StoreId).Distinct().Count()==1?store.Set<OrderItem>().Where(i=>i.OrderId==order.Id).Select(i=>i.StoreId).FirstOrDefault():null,
             StoreName="Khách hàng",
             Amount=-(r.ActualCashAmount??r.Amount),
             FeeAmount=r.RoundingDifference??0m,
@@ -103,7 +103,7 @@ public sealed partial class AdminFinanceService
             Reason=r.Reason,
             Direction="OUT",
             PaymentMethod=payment.PaymentMethod=="COD"||store.Set<MarketplaceTransfer>().Any(t=>t.SubjectType=="REFUND"&&t.SubjectId==r.Id&&t.Status=="SUCCEEDED")?"BANK_TRANSFER":payment.PaymentMethod,
-            CreatedAt=r.CompletedAt!.Value};
+            CreatedAt=r.CompletedAt!.Value,Category="CASH"};
         var affiliate=from w in store.Set<AffiliateWithdrawal>() where w.Status=="PAID"&&w.ProcessedAt!=null&&w.NetAmount>0
                       select new FinanceRecordDto{
             Id=w.Id,
@@ -120,7 +120,7 @@ public sealed partial class AdminFinanceService
             Reason="Tiền thực chuyển cho Affiliate sau phí rút.",
             Direction="OUT",
             PaymentMethod="BANK_TRANSFER",
-            CreatedAt=w.ProcessedAt!.Value};
+            CreatedAt=w.ProcessedAt!.Value,Category="CASH"};
         var compensation=from c in store.Set<CarrierCompensation>() join shipment in store.Set<Shipment>() on c.ShipmentId equals shipment.Id
                          where c.Status=="PAID"&&c.ReceivedAt!=null&&(c.ReceivedCashAmount??c.ApprovedAmount)>0
                          select new FinanceRecordDto{
@@ -138,7 +138,7 @@ public sealed partial class AdminFinanceService
             Reason=c.Resolution,
             Direction="IN",
             PaymentMethod="BANK_TRANSFER",
-            CreatedAt=c.ReceivedAt!.Value};
+            CreatedAt=c.ReceivedAt!.Value,Category="CASH"};
         var legacyShop=from s in store.Set<SellerSettlement>() join seller in store.Set<SellerOrder>() on s.SellerOrderId equals seller.Id
                        join order in store.Set<Order>() on seller.OrderId equals order.Id
                        where s.Status=="PAID"&&s.PaidAt!=null&&s.PaidAmount>0
@@ -157,7 +157,7 @@ public sealed partial class AdminFinanceService
             Reason="Chuyển khoản shop theo quy trình trước đây.",
             Direction="OUT",
             PaymentMethod="BANK_TRANSFER",
-            CreatedAt=s.PaidAt!.Value};
+            CreatedAt=s.PaidAt!.Value,Category="CASH"};
         return receipts.Concat(withdrawals).Concat(feePayments).Concat(legacyFees).Concat(refunds).Concat(affiliate).Concat(compensation).Concat(legacyShop);
     }
 

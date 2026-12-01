@@ -46,6 +46,7 @@ public sealed partial class MarketplaceLedgerService(ICommerceStore store,IConfi
     public async Task<Guid> RecordChargeAsync(Guid actor,ShippingChargeInput input,CancellationToken ct)
     {
         Reference(input.Reference);Reason(input.Reason);MarketplaceMoneyRules.Money(input.EstimatedAmount);if (input.ActualAmount is decimal actual) MarketplaceMoneyRules.Money(actual);
+        input=input with { ActualAmount=input.ActualAmount??input.EstimatedAmount };
         if (input.Kind is not ("OUTBOUND" or "RETURN_TO_SENDER" or "CUSTOMER_RETURN" or "REDELIVERY" or "COD" or "TRANSFER" or "SURCHARGE")
             || input.Payer is not ("PLATFORM" or "SHOP" or "CUSTOMER" or "CARRIER" or "UNASSIGNED")) throw new BusinessException("Loại phí hoặc bên chịu phí không hợp lệ.");
         await using var tx = await store.BeginTransactionAsync(ct);await RequireAdminAsync(actor,ct);
@@ -54,8 +55,7 @@ public sealed partial class MarketplaceLedgerService(ICommerceStore store,IConfi
         {
             if (existing.ShipmentId != input.ShipmentId || existing.Kind != input.Kind || existing.EstimatedAmount != input.EstimatedAmount) throw new BusinessException("Mã phí đã được sử dụng.",409);
             if (existing.ActualAmount != null)
-            { if (existing.ActualAmount != input.ActualAmount || existing.Payer != input.Payer) throw new BusinessException("Phí đã xác nhận, cần tạo điều chỉnh có lịch sử.",409);return existing.Id; }
-            if (input.ActualAmount == null) return existing.Id;
+            { if (existing.ActualAmount != input.ActualAmount || existing.Payer != input.Payer) throw new BusinessException("Phí đã ghi nhận, cần tạo điều chỉnh có lịch sử.",409);return existing.Id; }
             existing.ActualAmount = input.ActualAmount;existing.ActualConfirmedAt = DateTimeOffset.UtcNow;existing.Payer = input.Payer;existing.Reason = input.Reason.Trim();existing.ActorAccountId = actor;
             if (input.Payer == "SHOP" && input.ActualAmount > 0 && existing.StoreId != null)
             {
@@ -65,6 +65,8 @@ public sealed partial class MarketplaceLedgerService(ICommerceStore store,IConfi
             Audit(actor,"CONFIRM_SHIPPING_CHARGE",existing.Id);await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);return existing.Id;
         }
         var shipment = await store.Set<Shipment>().SingleOrDefaultAsync(s => s.Id == input.ShipmentId,ct) ?? throw new BusinessException("Không tìm thấy vận đơn.",404);
+        if(input.Kind=="OUTBOUND"&&await store.Set<ShippingCharge>().AnyAsync(c=>c.ShipmentId==shipment.Id&&c.Kind=="OUTBOUND"&&c.Reference=="estimate:"+shipment.Id,ct))
+            throw new BusinessException("Phí giao hàng theo đơn đã được tự ghi nhận. Phí bổ sung cần ghi thành khoản riêng đúng loại.",409);
         var shops = await store.Set<OrderItem>().Where(i => i.OrderId == shipment.OrderId).Select(i => i.StoreId).Distinct().ToArrayAsync(ct);
         if (shops.Length != 1 || shops[0] == null) throw new BusinessException("Cần xác minh cửa hàng của vận đơn.",409);
         var charge = new ShippingCharge { ShipmentId = shipment.Id,StoreId = shops[0],Kind = input.Kind,Payer = input.Payer,Reference = input.Reference,EstimatedAmount = input.EstimatedAmount,ActualAmount = input.ActualAmount,ActualConfirmedAt = input.ActualAmount != null ? DateTimeOffset.UtcNow : null,Reason = input.Reason.Trim(),ActorAccountId = actor };
@@ -135,8 +137,9 @@ public sealed partial class MarketplaceLedgerService(ICommerceStore store,IConfi
         await using var tx = await store.BeginTransactionAsync(ct);await RequireAdminAsync(actor,ct);
         if (await store.Set<ShopLedgerEntry>().AnyAsync(e => e.Reference == "carrier-cash:"+input.Reference,ct)) throw new BusinessException("Mã chi phí đã được ghi nhận.",409);
         var charge = await store.Set<ShippingCharge>().SingleOrDefaultAsync(c => c.Id == id,ct) ?? throw new BusinessException("Không tìm thấy khoản phí.",404);
-        if (charge.Payer == "CARRIER" || charge.ActualAmount == null || input.Amount <= 0 || input.Amount > charge.ActualAmount-charge.OffsetAmount-charge.CashPaidAmount || charge.StoreId == null) throw new BusinessException("Khoản phí không thuộc trách nhiệm sàn hoặc số tiền vượt phí còn phải trả.",409);
-        await MarketplaceLedger.CoordinateAsync(store,charge.StoreId.Value,ct);charge.CashPaidAmount += input.Amount;
+        var fee = await ShippingChargeRules.Fees(store).AsNoTracking().SingleAsync(f=>f.Charge.Id==id,ct);
+        if (charge.Payer is "CARRIER" or "UNASSIGNED" || fee.At == null || input.Amount <= 0 || input.Amount > fee.Amount-charge.OffsetAmount-charge.CashPaidAmount || charge.StoreId == null) throw new BusinessException("Khoản phí chưa phát sinh, không thuộc trách nhiệm sàn hoặc số tiền vượt phí còn phải trả.",409);
+        await MarketplaceLedger.CoordinateAsync(store,charge.StoreId.Value,ct);charge.ActualAmount??=fee.Amount;charge.ActualConfirmedAt??=fee.At;charge.CashPaidAmount += input.Amount;
         MarketplaceLedger.Post(store,charge.StoreId.Value,"CARRIER_CASH",0,"carrier-cash:"+input.Reference,input.Reason,cash: -input.Amount,actor: actor,sourceId: id);
         Audit(actor,"PAY_CARRIER_CHARGE",id);await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);
     }

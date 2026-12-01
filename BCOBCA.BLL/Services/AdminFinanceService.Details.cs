@@ -38,6 +38,10 @@ public sealed partial class AdminFinanceService
         var obligations=type=="WITHDRAWAL"
             ?store.Set<ShopWithdrawal>().Where(w=>q.StoreId==null||w.StoreId==q.StoreId).Select(w=>new{w.Id,w.Status,w.Amount,w.CreatedAt,w.CompletedAt,Cash=w.ActualCashAmount??w.Amount})
             :store.Set<Refund>().Where(r=>q.StoreId==null||store.Set<Payment>().Any(p=>p.Id==r.PaymentId&&store.Set<OrderItem>().Any(i=>i.OrderId==p.OrderId&&i.StoreId==q.StoreId))).Select(r=>new{r.Id,r.Status,r.Amount,r.CreatedAt,r.CompletedAt,Cash=r.ActualCashAmount??r.Amount});
+        if(q.PaymentMethod is not(null or "" or "ALL")){
+            if(type=="WITHDRAWAL"&&q.PaymentMethod!="BANK_TRANSFER")obligations=obligations.Where(r=>false);
+            else if(type=="REFUND")obligations=obligations.Where(r=>store.Set<Refund>().Any(f=>f.Id==r.Id&&store.Set<Payment>().Any(p=>p.Id==f.PaymentId&&p.PaymentMethod==q.PaymentMethod)));
+        }
         var source=obligations.Where(r=>r.CreatedAt>=from&&r.CreatedAt<end);
         var pending=await source.Where(r=>r.Status=="PENDING").SumAsync(r=>r.Amount,ct);
         var approved=await source.Where(r=>r.Status=="APPROVED").SumAsync(r=>r.Amount,ct);
