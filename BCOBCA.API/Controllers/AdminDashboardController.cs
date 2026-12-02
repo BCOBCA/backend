@@ -13,7 +13,7 @@ public sealed class AdminDashboardController(IAdminDashboardService dashboard) :
     public async Task<IActionResult> Get([FromQuery] DateOnly? from, [FromQuery] DateOnly? to, CancellationToken ct)
     {
         var end = to ?? CommerceRules.VietnamDate(DateTimeOffset.UtcNow);
-        var start = from ?? (end.DayNumber >= 6 ? end.AddDays(-6) : end);
+        var start = from ?? new DateOnly(end.Year, end.Month, 1);
         return Ok(ApiResponse<AdminDashboardDto>.Ok(await dashboard.GetAsync(Guid.Parse(User.FindFirst("sub")!.Value), start, end, ct)));
     }
 }

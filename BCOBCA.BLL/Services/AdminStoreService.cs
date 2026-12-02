@@ -32,7 +32,9 @@ public sealed partial class AdminStoreService(ICommerceStore store, IVerificatio
         await Admin(accountId, ct);
         var total = await Shops.CountAsync(ct); var pending = await Pending.CountAsync(ct);
         var active = await Shops.CountAsync(s => s.Status == 1 && !Pending.Any(p => p.Id == s.Id), ct);
-        var previous = await Shops.CountAsync(s => s.CreatedAt < DateTimeOffset.UtcNow.AddDays(-7), ct);
+        var today = CommerceRules.VietnamDate(DateTimeOffset.UtcNow);
+        var monthStart = new DateTimeOffset(new DateOnly(today.Year, today.Month, 1).ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(7)).ToUniversalTime();
+        var previous = await Shops.CountAsync(s => s.CreatedAt < monthStart, ct);
         return new(total, pending, active, total - pending - active, AdminDashboardService.ChangePercent(total, previous));
     }
     public async Task<PageResult<AdminStoreRow>> ListAsync(Guid accountId, AdminStoreQuery query, CancellationToken ct)
@@ -55,13 +57,16 @@ public sealed partial class AdminStoreService(ICommerceStore store, IVerificatio
     public async Task<AdminStoreDetail> DetailAsync(Guid accountId, Guid id, int days, CancellationToken ct, AdminStoreDetailQuery? query = null)
     {
         await Admin(accountId, ct);
-        if (days is not (7 or 30)) throw new BusinessException("Khoảng thống kê không hợp lệ.");
+        // 0 selects the current Vietnam calendar month; 7/30 remain explicit rolling windows.
+        if (days is not (0 or 7 or 30)) throw new BusinessException("Khoảng thống kê không hợp lệ.");
         query ??= new();
         if (query.PageSize is < 1 or > 20 || new[] { query.ProductsPage, query.OrdersPage, query.ReviewsPage, query.HistoryPage }.Any(p => p < 1 || p > 100000))
             throw new BusinessException("Phân trang cửa hàng không hợp lệ.");
         var shop = await Shops.AsNoTracking().SingleOrDefaultAsync(s => s.Id == id, ct) ?? throw new BusinessException("Không tìm thấy cửa hàng.", 404);
         var row = await Rows(Shops.AsNoTracking().Where(s => s.Id == id)).SingleAsync(ct);
-        var end = new DateTimeOffset(CommerceRules.VietnamDate(DateTimeOffset.UtcNow).AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(7)).ToUniversalTime(); var start = end.AddDays(-days);
+        var today = CommerceRules.VietnamDate(DateTimeOffset.UtcNow);
+        var end = new DateTimeOffset(today.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(7)).ToUniversalTime();
+        var start = days == 0 ? new DateTimeOffset(new DateOnly(today.Year, today.Month, 1).ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(7)).ToUniversalTime() : end.AddDays(-days);
         var ordersStart = start; var ordersEnd = end;
         if (query.OrdersFrom is not null || query.OrdersTo is not null)
         {

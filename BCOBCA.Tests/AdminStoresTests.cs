@@ -17,6 +17,43 @@ public sealed class AdminStoresTests
     [Fact]
     public void EndpointsRequireAdminRoles() => Assert.Contains(typeof(AdminStoresController).GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<AuthorizeAttribute>(), a => a.Roles == "Admin,SuperAdmin");
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CurrentMonthUsesVietnamMonthStartForStoreGrowthAndActivity(bool summaryOnly)
+    {
+        await SellerVerificationTests.WithDatabase(async options=>{
+            await using var db=new ApplicationDbContext(options);
+            var today=CommerceRules.VietnamDate(DateTimeOffset.UtcNow);
+            var first=new DateOnly(today.Year,today.Month,1);
+            var start=new DateTimeOffset(first.ToDateTime(TimeOnly.MinValue),TimeSpan.FromHours(7)).ToUniversalTime();
+            var admin=new Account{Email="monthly-admin@example.test",Role="Admin",Status=1};
+            var owner=new Account{Email="monthly-owner@example.test",Status=1};
+            var user=new User{AccountId=owner.Id,FullName="Monthly buyer",ReferralCode="MONTHLY"};
+            var shop=new Store{OwnerAccountId=owner.Id,Name="Monthly shop",Slug="monthly-shop",StoreType=1,Status=1,CreatedAt=start};
+            var previous=new Store{OwnerAccountId=owner.Id,Name="Old shop",Slug="old-monthly-shop",StoreType=1,Status=1,CreatedAt=start.AddDays(-2)};
+            var brand=new Brand{OwnerAccountId=owner.Id,Name="Monthly brand",Slug="monthly-brand",Status=1};
+            db.AddRange(admin,owner,user,shop,previous,brand);
+            var moments=new[]{start.AddTicks(-10),start,DateTimeOffset.UtcNow.AddDays(1)};
+            for(var i=0;i<moments.Length;i++){
+                var order=new Order{UserId=user.Id,OrderCode=$"MONTHLY-{i}",IdempotencyKey=$"monthly-{i}",Status="COMPLETED",PaymentStatus="PAID",Subtotal=100,TotalAmount=100,CreatedAt=moments[i]};
+                db.AddRange(order,new SellerOrder{OrderId=order.Id,StoreId=shop.Id,BrandId=brand.Id,TotalAmount=100,CreatedAt=moments[i]});
+            }
+            await db.SaveChangesAsync();db.ChangeTracker.Clear();
+            var service=new AdminStoreService(new CommerceStore(db),new FakeDocuments());
+            if(summaryOnly){var summary=await service.SummaryAsync(admin.Id,default);Assert.Equal(2,summary.Total);Assert.Equal(100m,summary.Growth);}
+            else{
+                var detail=await service.DetailAsync(admin.Id,shop.Id,0,default);
+                Assert.Equal(1,detail.Stats.Orders);Assert.Equal(100,detail.Stats.Sales);Assert.Single(detail.Orders);
+                foreach(var days in new[]{7,30}){
+                    var rolling=await service.DetailAsync(admin.Id,shop.Id,days,default);
+                    var end=new DateTimeOffset(today.AddDays(1).ToDateTime(TimeOnly.MinValue),TimeSpan.FromHours(7)).ToUniversalTime();
+                    Assert.Equal(moments.Count(at=>at>=end.AddDays(-days)&&at<end),rolling.Stats.Orders);
+                }
+            }
+        });
+    }
+
     [Fact]
     public async Task StoresAreScopedFilteredAndMutationsAreVersionedAndAudited()
     {
