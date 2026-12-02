@@ -57,7 +57,7 @@ public sealed partial class MarketplaceFinanceFlowTests
         await SellerVerificationTests.WithDatabase(async options=>{
             await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();
             var legacy=await f.Add("WORKSPACE-UNVERIFIED",0);
-            (await db.Shipments.SingleAsync()).CollectedCodAmount=0;await db.SaveChangesAsync();db.ChangeTracker.Clear();
+            var shipment=await db.Shipments.SingleAsync();shipment.CollectedCodAmount=0;shipment.Status="delivering";shipment.DeliveredAt=null;await db.SaveChangesAsync();db.ChangeTracker.Clear();
             var day=CommerceRules.VietnamDate(DateTimeOffset.UtcNow);var q=new FinancePeriod(day,day);
             var summary=await f.Reports.InsightsAsync(f.Admin.Id,q,default);
             Assert.Equal(0,summary.Overview.Period["customerPaid"]);Assert.Equal(100000,summary.Overview.Period["codPaidUnverified"]);

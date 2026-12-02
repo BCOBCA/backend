@@ -12,7 +12,17 @@ public sealed partial class AdminFinanceService
         (from c in store.Set<CarrierCodCollection>() join s in store.Set<Shipment>() on c.ShipmentId equals s.Id select new CollectionRow{Id=c.Id,OrderId=s.OrderId,Amount=c.Amount,At=c.CollectedAt})
         .Concat(from s in store.Set<Shipment>() join p in store.Set<Payment>() on s.OrderId equals p.OrderId
             where s.Carrier=="GHN" && p.PaymentMethod=="COD" && s.CollectedCodAmount>0 && !store.Set<CarrierCodCollection>().Any(c=>c.ShipmentId==s.Id)
-            select new CollectionRow{Id=s.Id,OrderId=s.OrderId,Amount=s.CollectedCodAmount,At=s.DeliveredAt??p.PaidAt??p.CreatedAt});
+            select new CollectionRow{Id=s.Id,OrderId=s.OrderId,Amount=s.CollectedCodAmount,At=s.DeliveredAt??p.PaidAt??p.CreatedAt})
+        // Legacy COD deliveries may predate the separate collection ledger. A paid,
+        // delivered shipment is collection evidence, not evidence of bank remittance.
+        // Never override explicit/partial collections or allocate an order total to multiple shipments.
+        .Concat(from s in store.Set<Shipment>() join p in store.Set<Payment>() on s.OrderId equals p.OrderId
+            where s.Carrier=="GHN" && p.PaymentMethod=="COD" && p.Amount>0
+                && (p.Status=="PAID" || p.Status=="PARTIALLY_REFUNDED" || p.Status=="REFUNDED")
+                && (s.Status=="delivered" || s.Status=="DELIVERED") && s.DeliveredAt!=null && s.CollectedCodAmount==0
+                && !store.Set<CarrierCodCollection>().Any(c=>c.ShipmentId==s.Id)
+                && !store.Set<Shipment>().Any(other=>other.OrderId==s.OrderId && other.Id!=s.Id)
+            select new CollectionRow{Id=s.Id,OrderId=s.OrderId,Amount=p.Amount,At=s.DeliveredAt!.Value});
 
     public async Task<CarrierPeriodDto> CarrierPeriodAsync(Guid actor,FinancePeriod q,CancellationToken ct)
     {

@@ -139,8 +139,8 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
         period["roundingGain"] = await compensationRounding.Where(c=>c.RoundingDifference>0).SumAsync(c=>c.RoundingDifference??0,ct)+await refundedRounding.Where(r=>r.RoundingDifference>0).SumAsync(r=>r.RoundingDifference??0,ct)+await withdrawalRounding.Where(w=>w.RoundingDifference>0).SumAsync(w=>w.RoundingDifference??0,ct);
         period["roundingCost"] = -await compensationRounding.Where(c=>c.RoundingDifference<0).SumAsync(c=>c.RoundingDifference??0,ct)+-await refundedRounding.Where(r=>r.RoundingDifference<0).SumAsync(r=>r.RoundingDifference??0,ct)-await withdrawalRounding.Where(w=>w.RoundingDifference<0).SumAsync(w=>w.RoundingDifference??0,ct);
         period["affiliateCashPaid"] = -await periodCash.Where(r => r.Type == "AFFILIATE_PAID").SumAsync(r => r.Amount,ct);
-        // Customer payment status and verified carrier collection are different facts. Legacy
-        // PAID rows without collection evidence stay visible as unknown, never as bank cash.
+        // Paid COD with successful carrier delivery counts as collected, including legacy
+        // deliveries without a separate collection row. Payment status alone is insufficient.
         var codCustomerPayments=collected.Where(p=>p.PaymentMethod=="COD");
         var collections=collectionSource;
         var unverifiedCod=await codCustomerPayments.Select(p=>new{p.Amount,Verified=collections.Where(c=>c.OrderId==p.OrderId&&c.At<at).Sum(c=>(decimal?)c.Amount)??0}).ToArrayAsync(ct);
