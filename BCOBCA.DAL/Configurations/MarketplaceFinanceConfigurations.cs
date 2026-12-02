@@ -18,7 +18,7 @@ public sealed class MarketplaceFinanceConfigurationMapping : IEntityTypeConfigur
     {
         b.ToTable("MarketplaceFinanceConfigurations",t => t.HasCheckConstraint("CK_MarketplaceFinanceConfiguration","\"ShopResponseHours\" BETWEEN 1 AND 168 AND \"MinimumWithdrawal\" > 0 AND \"MaximumWithdrawal\" >= \"MinimumWithdrawal\""));
         b.HasKey(x => x.Id);FinanceColumns.Amounts(b);b.Property(x => x.Revision).IsConcurrencyToken();
-        b.Property(x => x.SponsorStandardShipping).HasDefaultValue(true);
+        b.Property(x => x.SponsorStandardShipping).HasDefaultValue(false);
         b.HasData(new MarketplaceFinanceConfiguration { Revision = Guid.Parse("9cb9bd15-e718-4496-97a4-e1c6e8a003ba") });
     }
 }

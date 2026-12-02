@@ -25,23 +25,26 @@ public sealed partial class MarketplaceFinanceFlowTests
     }
 
     [Theory]
-    [InlineData(0,0,30000)]
-    [InlineData(10000,10000,20000)]
-    [InlineData(30000,30000,0)]
-    public async Task ShippingPassThroughIsNotAPlatformExpense(decimal shippingDiscount,decimal platformCost,decimal customerCost)
+    [InlineData(0,0,30000,30000)]
+    [InlineData(10000,10000,20000,30000)]
+    [InlineData(30000,30000,0,30000)]
+    [InlineData(42900,42900,0,42900)]
+    [InlineData(30000,30000,12900,42900)]
+    [InlineData(0,0,42900,42900)]
+    public async Task ShippingPassThroughIsNotAPlatformExpense(decimal shippingDiscount,decimal platformCost,decimal customerCost,decimal shippingFee)
     {
         await SellerVerificationTests.WithDatabase(async options=>{
             await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();var data=await f.Add("SHIPPING-PASS-THROUGH");
-            var order=await db.Orders.SingleAsync();order.ShippingFee=30000;order.ShippingDiscountAmount=shippingDiscount;order.TotalAmount=130000-shippingDiscount;
+            var order=await db.Orders.SingleAsync();order.ShippingFee=shippingFee;order.ShippingDiscountAmount=shippingDiscount;order.TotalAmount=100000+shippingFee-shippingDiscount;
             (await db.Payments.SingleAsync()).Amount=order.TotalAmount;(await db.Shipments.SingleAsync()).CollectedCodAmount=order.TotalAmount;
-            db.Add(new ShippingCharge{ShipmentId=data.Shipment.Id,StoreId=f.Shop.Id,Reference="estimate:"+data.Shipment.Id,EstimatedAmount=30000,Payer="PLATFORM"});await db.SaveChangesAsync();db.ChangeTracker.Clear();
+            db.Add(new ShippingCharge{ShipmentId=data.Shipment.Id,StoreId=f.Shop.Id,Reference="estimate:"+data.Shipment.Id,EstimatedAmount=shippingFee,Payer="PLATFORM"});await db.SaveChangesAsync();db.ChangeTracker.Clear();
             var q=CurrentPeriod() with{From=CurrentPeriod().To.AddDays(-10)};var summary=await f.Reports.InsightsAsync(f.Admin.Id,q,default);
-            var carrier=await f.Reports.CarrierPeriodAsync(f.Admin.Id,q with{StoreId=f.Shop.Id,PaymentMethod="COD"},default);Assert.Equal(30000,carrier.ClosingFees);
+            var carrier=await f.Reports.CarrierPeriodAsync(f.Admin.Id,q with{StoreId=f.Shop.Id,PaymentMethod="COD"},default);Assert.Equal(shippingFee,carrier.ClosingFees);
             var onlineCarrier=await f.Reports.CarrierPeriodAsync(f.Admin.Id,q with{PaymentMethod="ONLINE"},default);Assert.Equal(0,onlineCarrier.ClosingFees);
-            Assert.Equal(30000,summary.Overview.Period["shippingTotal"]);Assert.Equal(platformCost,summary.Overview.Period["platformShippingCost"]);
+            Assert.Equal(shippingFee,summary.Overview.Period["shippingTotal"]);Assert.Equal(platformCost,summary.Overview.Period["platformShippingCost"]);
             Assert.Equal(customerCost,summary.Overview.Period["customerShippingCost"]);Assert.Equal(platformCost,summary.Performance.ShippingCost);
-            var debts=await f.Reports.RecordsAsync(f.Admin.Id,"CARRIER_DEBTS",q,default);Assert.Contains(debts.Items,r=>r.Type=="CARRIER_PAYABLE"&&r.Amount==30000);
-            Assert.Equal(30000,summary.Overview.Balances["carrierPayable"]);Assert.Equal(0,summary.Performance.VoucherCost);
+            var debts=await f.Reports.RecordsAsync(f.Admin.Id,"CARRIER_DEBTS",q,default);Assert.Contains(debts.Items,r=>r.Type=="CARRIER_PAYABLE"&&r.Amount==shippingFee);
+            Assert.Equal(shippingFee,summary.Overview.Balances["carrierPayable"]);Assert.Equal(0,summary.Performance.VoucherCost);
             if(shippingDiscount==0){
                 var refund=await f.Cases.ExceptionAsync(f.Admin.Id,data.Order.Id,"workspace-refund",new("Kiểm tra phân bổ hoàn tiền","REFUND_ONLY",[],[]),default);
                 var detail=await f.Reports.RefundBreakdownAsync(f.Admin.Id,refund,default);

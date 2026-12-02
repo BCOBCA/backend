@@ -31,11 +31,12 @@ public sealed partial class MarketplaceLedgerService(ICommerceStore store,IConfi
     public async Task<FinanceSettingsDto> SettingsAsync(CancellationToken ct)
     {
         var s = await store.Set<MarketplaceFinanceConfiguration>().AsNoTracking().SingleAsync(ct);
-        return new(7,s.ShopResponseHours,s.MinimumWithdrawal,s.MaximumWithdrawal,s.Revision,s.SponsorStandardShipping);
+        return new(7,s.ShopResponseHours,s.MinimumWithdrawal,s.MaximumWithdrawal,s.Revision,false);
     }
     public async Task<FinanceSettingsDto> ConfigureAsync(Guid actor,FinanceSettingsInput input,CancellationToken ct)
     {
         await using var tx = await store.BeginTransactionAsync(ct);await RequireAdminAsync(actor,ct);
+        if(input.SponsorStandardShipping)throw new BusinessException("Sàn chỉ hỗ trợ phí vận chuyển theo voucher được áp dụng, không cho phép tự động miễn phí vận chuyển.");
         MarketplaceMoneyRules.Money(input.MinimumWithdrawal);MarketplaceMoneyRules.Money(input.MaximumWithdrawal);
         if (input.ShopResponseHours is < 1 or > 168 || input.MinimumWithdrawal <= 0 || input.MaximumWithdrawal < input.MinimumWithdrawal) throw new BusinessException("Cấu hình tài chính không hợp lệ.");
         var s = await store.Set<MarketplaceFinanceConfiguration>().SingleAsync(ct);

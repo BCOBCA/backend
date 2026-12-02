@@ -5,7 +5,8 @@ public sealed class MarketplaceFinanceConfiguration
     public static readonly Guid SingletonId = Guid.Parse("d3116674-d1e5-4497-9ae0-e788203c4621");
     public Guid Id { get; set; } = SingletonId;
     public int ShopResponseHours { get; set; } = 24;
-    public bool SponsorStandardShipping { get; set; } = true;
+    // Legacy compatibility field; checkout support is determined exclusively by applied vouchers.
+    public bool SponsorStandardShipping { get; set; }
     public decimal MinimumWithdrawal { get; set; } = 50000;
     public decimal MaximumWithdrawal { get; set; } = 50000000;
     public Guid Revision { get; set; } = Guid.NewGuid();

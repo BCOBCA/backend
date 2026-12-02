@@ -14,8 +14,10 @@ namespace BCOBCA.Tests;
 
 public sealed class ShippingVoucherFlowTests
 {
-    [Fact]
-    public async Task ShippingDiscountsAreCappedAndDoNotReduceMerchandisePointsCommissionOrRefundAccuracy()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShippingDiscountsAreCappedAndDoNotReduceMerchandisePointsCommissionOrRefundAccuracy(bool legacySponsorship)
     {
         EnvironmentBootstrap.Load();
         var databaseName = "bcobca_shipping_test_" + Guid.NewGuid().ToString("N");
@@ -26,7 +28,7 @@ public sealed class ShippingVoucherFlowTests
             var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("ConnectionStrings__Default")) { Database = databaseName }.ConnectionString;
             await using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseNpgsql(connection).Options);
             await db.Database.MigrateAsync();
-            await db.Set<MarketplaceFinanceConfiguration>().ExecuteUpdateAsync(x => x.SetProperty(c => c.SponsorStandardShipping,false)); Assert.False(db.Database.HasPendingModelChanges());
+            await db.Set<MarketplaceFinanceConfiguration>().ExecuteUpdateAsync(x => x.SetProperty(c => c.SponsorStandardShipping,legacySponsorship)); Assert.False(db.Database.HasPendingModelChanges());
             var config = new ConfigurationBuilder().AddEnvironmentVariables().AddInMemoryCollection(new Dictionary<string, string?> { ["Checkout:ShippingFee"] = "20000", ["Membership:SpendPerPoint"] = "10000", ["Settlement:PlatformFeeRate"] = "0.1" }).Build();
             var store = new CommerceStore(db);
             var auth = new AuthService(store, config, new RegisterValidator(), new LoginValidator(), new ProfileValidator());

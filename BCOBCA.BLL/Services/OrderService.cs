@@ -226,9 +226,7 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
         if (string.IsNullOrWhiteSpace(quote.ShippingAddress)) throw new BusinessException("Chưa xác minh được địa chỉ nhận hàng. Vui lòng thử lại", 503);
         order.ShippingAddress = quote.ShippingAddress;
         var rates = quote.Rates;
-        var sponsored = await store.Set<MarketplaceFinanceConfiguration>().Select(c => c.SponsorStandardShipping).SingleAsync(ct);
-        var result = StoreVoucherPricing.Apply(lines, contexts, categories, sponsored ? zeroFees : rates.ToDictionary(x => x.Key, x => x.Value.Fee), level, codes, autoSelect, collected, now);
-        if (sponsored) result = result with { ShippingDiscounts = rates.ToDictionary(x => x.Key,x => x.Value.Fee) };
+        var result = StoreVoucherPricing.Apply(lines, contexts, categories, rates.ToDictionary(x => x.Key, x => x.Value.Fee), level, codes, autoSelect, collected, now);
         order.DiscountAmount = lines.Sum(x => x.DiscountAmount); order.ShippingFee = rates.Values.Sum(x => x.Fee); order.ShippingDiscountAmount = result.ShippingDiscounts.Values.Sum();
         return new(result, rates);
     }

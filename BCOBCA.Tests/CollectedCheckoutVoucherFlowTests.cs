@@ -14,8 +14,10 @@ namespace BCOBCA.Tests;
 
 public sealed class CollectedCheckoutVoucherFlowTests
 {
-    [Fact]
-    public async Task OwnedVouchersChooseBestPairApplyOnceAndRestoreBothOnCancellation()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OwnedVouchersChooseBestPairApplyOnceAndRestoreBothOnCancellation(bool legacySponsorship)
     {
         EnvironmentBootstrap.Load();
         var databaseName = "bcobca_collected_voucher_test_" + Guid.NewGuid().ToString("N");
@@ -26,7 +28,7 @@ public sealed class CollectedCheckoutVoucherFlowTests
             var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("ConnectionStrings__Default")) { Database = databaseName }.ConnectionString;
             await using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseNpgsql(connection).Options);
             await db.Database.MigrateAsync();
-            await db.Set<MarketplaceFinanceConfiguration>().ExecuteUpdateAsync(x => x.SetProperty(c => c.SponsorStandardShipping,false));
+            await db.Set<MarketplaceFinanceConfiguration>().ExecuteUpdateAsync(x => x.SetProperty(c => c.SponsorStandardShipping,legacySponsorship));
             var config = new ConfigurationBuilder().AddEnvironmentVariables().AddInMemoryCollection(new Dictionary<string, string?> { ["Checkout:ShippingFee"] = "30000" }).Build();
             var store = new CommerceStore(db);
             var auth = new AuthService(store, config, new RegisterValidator(), new LoginValidator(), new ProfileValidator());
@@ -60,6 +62,10 @@ public sealed class CollectedCheckoutVoucherFlowTests
             Assert.Equal(50000, preview.DiscountAmount); Assert.Equal(20000, preview.ShippingDiscountAmount); Assert.Equal(460000, preview.TotalAmount);
             var none = await orders.PreviewAsync(buyer.User.Id, new(VoucherCodes: []), default);
             Assert.Equal(530000, none.TotalAmount); Assert.Empty(none.AppliedVoucherCodes!);
+            Assert.Equal(0,none.ShippingDiscountAmount);
+            Assert.All(none.StoreOrders!,x=>Assert.Equal(0,x.ShippingDiscountAmount));
+            var productOnly=await orders.PreviewAsync(buyer.User.Id,new(VoucherCodes:[fixedVoucher.Code]),default);
+            Assert.Equal(0,productOnly.ShippingDiscountAmount);Assert.Equal(480000,productOnly.TotalAmount);
             await Assert.ThrowsAsync<BusinessException>(() => orders.PreviewAsync(buyer.User.Id, new(VoucherCodes: [unowned.Code]), default));
             await Assert.ThrowsAsync<BusinessException>(() => orders.PreviewAsync(buyer.User.Id, new(VoucherCodes: [fixedVoucher.Code, percent.Code]), default));
             var address = await members.SaveAddressAsync(buyer.User.Id, null, new("Buyer", "0901234567", "79", "001", "Test address", true), default);
@@ -82,6 +88,11 @@ public sealed class CollectedCheckoutVoucherFlowTests
             await orders.CancelAsync(buyer.User.Id, order.Id, new(BCOBCA.BLL.Common.OrderCancellationReasons.BuyerChoices[0]), default);
             Assert.All(await db.UserVouchers.Where(x => x.VoucherId == fixedVoucher.Id || x.VoucherId == shipping.Id).ToListAsync(), x => Assert.Equal("AVAILABLE", x.Status));
             Assert.Equal(0, await db.VoucherUsages.CountAsync(x => x.OrderId == order.Id && x.Status == "APPLIED"));
+            await orders.AddAsync(buyer.User.Id,new(product.Id,variant.Id,1),default);
+            var noVoucher=await orders.CheckoutAsync(buyer.User.Id,"customer-pays-shipping",new(address.Id,ExpectedTotal:530000,VoucherCodes:[]),default);
+            Assert.Equal(30000,noVoucher.ShippingFee);Assert.Equal(0,noVoucher.ShippingDiscountAmount);Assert.Equal(530000,noVoucher.TotalAmount);
+            Assert.Equal(530000,(await db.Payments.SingleAsync(p=>p.OrderId==noVoucher.Id)).Amount);
+            Assert.Empty(await db.OrderVoucherApplications.Where(v=>v.OrderId==noVoucher.Id).ToArrayAsync());
             product.IsDeleted = true;
             var seller = await db.Stores.IgnoreQueryFilters().SingleAsync(x => x.Id == product.StoreId); seller.DeletedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync();

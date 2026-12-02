@@ -20,7 +20,7 @@ public sealed record ShopWithdrawalInput(decimal Amount,string BankName,string A
 public sealed record ShopWithdrawalDecision(string Status,string Reason,string TransferReference = "",DateTimeOffset? ExecutedAt = null,decimal? ActualCashAmount = null);
 public sealed record ShopWithdrawalDto(Guid Id,Guid StoreId,string StoreName,decimal Amount,string BankName,string MaskedAccountNumber,string Status,string TransferReference,string Reason,DateTimeOffset CreatedAt,DateTimeOffset? ReviewedAt,DateTimeOffset? CompletedAt,decimal? ActualCashAmount=null,decimal? RoundingDifference=null,string TransferStatus="");
 public sealed record FinanceSettingsDto(int ProtectionDays,int ShopResponseHours,decimal MinimumWithdrawal,decimal MaximumWithdrawal,Guid Revision,bool SponsorStandardShipping);
-public sealed record FinanceSettingsInput(int ShopResponseHours,decimal MinimumWithdrawal,decimal MaximumWithdrawal,Guid ExpectedRevision,bool SponsorStandardShipping = true);
+public sealed record FinanceSettingsInput(int ShopResponseHours,decimal MinimumWithdrawal,decimal MaximumWithdrawal,Guid ExpectedRevision,bool SponsorStandardShipping = false);
 public sealed record FinanceDayDto(string Date,decimal CustomerPaid,decimal CashReceived,decimal ShopPaid,decimal ShippingPaid,decimal Refunded,decimal CashOutgoing = 0,decimal AffiliatePaid = 0);
 public sealed record FinanceRecordDto
 {

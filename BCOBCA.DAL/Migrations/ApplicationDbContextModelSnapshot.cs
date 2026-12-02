@@ -1857,7 +1857,7 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<bool>("SponsorStandardShipping")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
-                        .HasDefaultValue(true);
+                        .HasDefaultValue(false);
 
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -1881,7 +1881,7 @@ namespace BCOBCA.DAL.Migrations
                             MinimumWithdrawal = 50000m,
                             Revision = new Guid("9cb9bd15-e718-4496-97a4-e1c6e8a003ba"),
                             ShopResponseHours = 24,
-                            SponsorStandardShipping = true
+                            SponsorStandardShipping = false
                         });
                 });
 
