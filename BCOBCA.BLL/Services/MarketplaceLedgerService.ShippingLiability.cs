@@ -124,7 +124,7 @@ public sealed partial class MarketplaceLedgerService
         if(await ShippingReplayAsync(reference,id,details,ct))return;
         var state=await ShippingStateAsync(actor,id,input.PreviousEventId,ct);
         await EnsureShippingRefundNotExecutingAsync(id,ct);
-        var pendingInvoice=state.Charge.ActualAmount==null;
+        var pendingInvoice=!state.Fee.ActualInvoice;
         await MarketplaceLedger.CoordinateAsync(store,state.Charge.StoreId!.Value,ct);
         var now=DateTimeOffset.UtcNow;await FinancialPeriodRules.RequireOpenAsync(store,now,ct);
         var total=state.Fee.Amount;var before=Allocation(state.Fee);ShippingAllocation after;
@@ -182,7 +182,7 @@ public sealed partial class MarketplaceLedgerService
         {
             var state=await ShippingStateAsync(actor,id,null,ct);await EnsureShippingRefundNotExecutingAsync(id,ct);
             var total=state.Fee.Amount;
-            var target=state.Charge.ActualAmount==null?new ShippingAllocation(0,0,0,total,0)
+            var target=!state.Fee.ActualInvoice?new ShippingAllocation(0,0,0,total,0)
                 :decision.Cause=="SHOP_FAULT"?new ShippingAllocation(0,total,0,0,0):new ShippingAllocation(total,0,0,0,0);
             await ShippingMovementAsync(actor,state.Charge,order,state.Last,"LIABILITY",$"shipping-related:{decision.CommandId}:{id}",0,Allocation(state.Fee),target,at,
                 decision.Cause,decision.EvidenceReference,JsonSerializer.Serialize(new{PrimaryChargeId=primary,Decision=decision}),decision.Reason,ct,decision.CaseId,decision.CaseType);
@@ -250,7 +250,7 @@ public sealed partial class MarketplaceLedgerService
         var refund=await store.Set<Refund>().SingleOrDefaultAsync(r=>r.Id==input.RefundId&&r.Status=="APPROVED"&&r.Mode=="RETURN_REFUND"
             &&store.Set<Payment>().Any(p=>p.Id==r.PaymentId&&p.OrderId==state.Order.Id),ct)
             ??throw new BusinessException("Cần yêu cầu trả hàng đã nhận hàng hoàn và đã được duyệt của đúng đơn.",409);
-        if(refund.ReturnReceivedAt==null||state.Charge.Kind!="CUSTOMER_RETURN"||state.Charge.ActualAmount==null)
+        if(refund.ReturnReceivedAt==null||state.Charge.Kind!="CUSTOMER_RETURN"||!state.Fee.ActualInvoice)
             throw new BusinessException("Chưa đủ bằng chứng hoàn hàng và phí hoàn thực tế.",409);
         var decision=await store.Set<ShippingChargeEvent>().Where(e=>e.ShippingChargeId==id&&e.Kind=="LIABILITY").OrderByDescending(e=>e.CreatedAt).ThenByDescending(e=>e.Id).FirstOrDefaultAsync(ct);
         if(!release&&(decision?.Cause!="CUSTOMER_CHANGE_AFTER_DELIVERY"||decision.CaseType!="REFUND"||decision.CaseId!=refund.Id||state.Fee.CustomerCost<=0))

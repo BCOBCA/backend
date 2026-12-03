@@ -57,12 +57,17 @@ public sealed partial class MarketplaceLedgerService
         var cases=(await store.Set<OrderComplaint>().Where(c=>c.OrderId==order&&c.Status=="RESOLVED")
             .Select(c=>new ShippingCaseOptionDto(c.Id,"COMPLAINT",c.Subject,c.Status,"",c.CreatedAt,null,null)).ToArrayAsync(ct))
             .Concat(await store.Set<Refund>().Where(r=>(r.Status=="APPROVED"||r.Status=="COMPLETED")&&store.Set<Payment>().Any(p=>p.Id==r.PaymentId&&p.OrderId==order))
-                .Select(r=>new ShippingCaseOptionDto(r.Id,"REFUND",r.Reason,r.Status,r.Mode,r.CreatedAt,r.Amount,r.Amount-r.ShippingDeductionAmount)).ToArrayAsync(ct)).ToArray();
-        var result=new ShippingChargeDetailDto(id,charge.ShipmentId,order,charge.Kind,charge.Reference,now,charge.ActualAmount!=null,fee.At==null?0:fee.Amount,charge.EstimatedAmount,
+                .Select(r=>new ShippingCaseOptionDto(r.Id,"REFUND",r.Reason,r.Status,r.Mode,r.CreatedAt,r.Amount,r.Amount-r.ShippingDeductionAmount,r.ReturnReceivedAt!=null)).ToArrayAsync(ct)).ToArray();
+        var shipment=await store.Set<Shipment>().AsNoTracking().SingleAsync(s=>s.Id==charge.ShipmentId,ct);
+        var orderData=await store.Set<Order>().AsNoTracking().SingleAsync(o=>o.Id==order,ct);
+        var workflow=new ShippingWorkflowDto(orderData.OrderCode,shipment.TrackingCode,shipment.Status,orderData.Status,orderData.DeliveredAt,
+            await CarrierCollectionRules.EarnedPayments(store).AnyAsync(e=>e.Payment.OrderId==order,ct),
+            await MarketplaceLedger.AfterSalesDisputedOrderIds(store).ContainsAsync(order,ct));
+        var result=new ShippingChargeDetailDto(id,charge.ShipmentId,order,charge.Kind,charge.Reference,now,fee.ActualInvoice,fee.At==null?0:fee.Amount,charge.EstimatedAmount,
             fee.At==null?0:fee.PlatformCost,fee.At==null?0:fee.ShopCost,fee.At==null?0:fee.CustomerCost,fee.At==null?0:fee.UnassignedCost,fee.At==null?0:fee.CarrierCost,balance.Paid,balance.Offset,
             fee.At==null?0:Math.Max(0,balance.Outstanding),fee.At==null?0:Math.Max(0,-balance.Outstanding),recovered,historyVerified?Math.Max(0,fee.ShopCost-recovered):null,
             customerReserved,customerRecovered,Math.Max(0,fee.CustomerCost-customerRecovered),Math.Max(0,customerRecovered-fee.CustomerCost),await ShippingHistoryAsync(actor,id,ct),cases,
-            originalShipping,shippingReserved,shippingPaid);
+            originalShipping,shippingReserved,shippingPaid,workflow);
         await tx.CommitAsync(ct);return result;
     }
 }

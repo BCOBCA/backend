@@ -15,12 +15,13 @@ public sealed record ShippingLiabilityInput(Guid CommandId,string Cause,string E
 public sealed record CloseFinancePeriodInput(DateOnly Month,string Reference,string Reason);
 public sealed record ShippingDeductionInput(Guid CommandId,Guid RefundId,decimal Amount,string EvidenceReference,string Reason,Guid? PreviousEventId=null);
 public sealed record ClosedFinancePeriodDto(DateOnly Month,DateTimeOffset ClosedAt,Guid ClosedByAccountId,string Reference,string Reason);
-public sealed record ShippingCaseOptionDto(Guid Id,string Type,string Description,string Status,string Mode,DateTimeOffset CreatedAt,decimal? RefundAmount=null,decimal? CustomerRefundAmount=null);
+public sealed record ShippingCaseOptionDto(Guid Id,string Type,string Description,string Status,string Mode,DateTimeOffset CreatedAt,decimal? RefundAmount=null,decimal? CustomerRefundAmount=null,bool ReturnReceived=false);
+public sealed record ShippingWorkflowDto(string OrderCode,string TrackingCode,string ShipmentStatus,string OrderStatus,DateTimeOffset? DeliveredAt,bool CustomerPaymentVerified,bool HasActiveAfterSales);
 public sealed record ShippingChargeDetailDto(Guid Id,Guid ShipmentId,Guid OrderId,string Kind,string Reference,DateTimeOffset AsOf,bool ActualConfirmed,
     decimal Amount,decimal EstimatedAmount,decimal PlatformCost,decimal ShopLiability,decimal CustomerLiability,decimal UnassignedLiability,decimal CarrierLiability,
     decimal Paid,decimal Offset,decimal CarrierPayable,decimal CarrierRefundReceivable,decimal ShopRecovered,decimal? ShopDebt,
     decimal CustomerDeductionReserved,decimal CustomerRecovered,decimal CustomerRemaining,decimal CustomerRefundDue,ShippingChargeHistoryDto[] History,ShippingCaseOptionDto[] Cases,
-    decimal OriginalCustomerShippingPaid,decimal OriginalShippingRefundReserved,decimal OriginalShippingRefundPaid);
+    decimal OriginalCustomerShippingPaid,decimal OriginalShippingRefundReserved,decimal OriginalShippingRefundPaid,ShippingWorkflowDto? Workflow=null);
 public sealed record ShippingChargeHistoryDto(Guid Id,Guid? PreviousEventId,string Kind,string Reference,decimal Amount,decimal PlatformCost,
     decimal ShopLiability,decimal CustomerLiability,decimal UnassignedLiability,decimal CarrierLiability,DateTimeOffset OccurredAt,DateTimeOffset CreatedAt,
     Guid? ActorAccountId,string Cause,string CaseType,Guid? CaseId,string EvidenceReference,string DetailsJson,decimal CustomerRecoveryAmount=0);

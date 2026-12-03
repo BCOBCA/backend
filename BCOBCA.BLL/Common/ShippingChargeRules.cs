@@ -97,7 +97,7 @@ public static class ShippingChargeRules
             var fee=await Fees(store).SingleAsync(f=>f.Charge.Id==plan.Id,ct);
             var reserved=await store.Set<ShippingChargeEvent>().Where(e=>e.ShippingChargeId==plan.Id&&e.Kind=="CUSTOMER_DEDUCTION"&&e.CaseType=="REFUND"
                 &&store.Set<Refund>().Any(r=>r.Id==e.CaseId&&(r.Status=="PENDING"||r.Status=="APPROVED"||r.Status=="COMPLETED"))).SumAsync(e=>e.CustomerRecoveryAmount,ct);
-            if(fee.Charge.ActualAmount==null||reserved>fee.CustomerCost)
+            if(!fee.ActualInvoice||reserved>fee.CustomerCost)
                 throw new BusinessException("Phí hoặc trách nhiệm hoàn hàng đã thay đổi. Cần điều chỉnh khoản khấu trừ trước khi thực hiện hoàn tiền.",409);
         }
     }
