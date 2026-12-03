@@ -26,12 +26,13 @@ public sealed class AdminDashboardService(ICommerceStore store) : IAdminDashboar
         static DateTimeOffset Midnight(DateOnly date) => new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(7)).ToUniversalTime();
         var start = Midnight(from); var end = Midnight(to.AddDays(1)); var previousStart = start.AddDays(-days);
         var source = store.Set<Order>().AsNoTracking();
+        var paidOrderIds = CarrierCollectionRules.EarnedPayments(store).Select(p => p.Payment.OrderId);
         var current = source.Where(o => o.CreatedAt >= start && o.CreatedAt < end);
         var rows = await source.Where(o => o.CreatedAt >= previousStart && o.CreatedAt < end)
             .GroupBy(o => new { o.CreatedAt.UtcDateTime.AddHours(7).Year, o.CreatedAt.UtcDateTime.AddHours(7).Month, o.CreatedAt.UtcDateTime.AddHours(7).Day })
             .Select(g => new {
                 g.Key.Year, g.Key.Month, g.Key.Day, Orders = g.Count(),
-                Revenue = g.Sum(o => o.Status == "COMPLETED" && o.PaymentStatus != "REFUNDED" ? o.Subtotal - o.DiscountAmount : 0m),
+                Revenue = g.Sum(o => o.Status == "COMPLETED" && o.PaymentStatus != "REFUNDED" && paidOrderIds.Contains(o.Id) ? o.Subtotal - o.DiscountAmount : 0m),
                 Cancelled = g.Count(o => o.Status == "CANCELLED" || o.Status == "RETURNED" || o.Status == "REFUNDED" || o.PaymentStatus == "REFUNDED")
             }).ToListAsync(ct);
         var grouped = rows.Select(d => new { Date = new DateOnly(d.Year, d.Month, d.Day), d.Orders, d.Revenue, d.Cancelled }).ToList();
@@ -57,7 +58,7 @@ public sealed class AdminDashboardService(ICommerceStore store) : IAdminDashboar
                 users.Where(u => u.Id == o.UserId).Select(u => u.FullName).FirstOrDefault() ?? o.RecipientName,
                 o.TotalAmount, o.PaymentStatus == "REFUNDED" ? "REFUNDED" : o.Status, o.CreatedAt)).ToListAsync(ct);
         var rankings = await (from item in store.Set<OrderItem>().AsNoTracking()
-                join order in current.Where(o => o.Status == "COMPLETED" && o.PaymentStatus != "REFUNDED") on item.OrderId equals order.Id
+                join order in current.Where(o => o.Status == "COMPLETED" && o.PaymentStatus != "REFUNDED" && paidOrderIds.Contains(o.Id)) on item.OrderId equals order.Id
                 group item by item.ProductId into g select new { Id = g.Key, Sold = g.Sum(i => i.Quantity) })
             .OrderByDescending(p => p.Sold).ThenBy(p => p.Id).Take(5).ToListAsync(ct);
         var ids = rankings.Select(p => p.Id).ToList();
@@ -82,6 +83,7 @@ public sealed class AdminDashboardService(ICommerceStore store) : IAdminDashboar
             join order in source on seller.OrderId equals order.Id
             where settlement.CreatedAt >= previousStart && settlement.CreatedAt < end
                 && (settlement.Status == "PENDING" || settlement.Status == "PAID") && order.Status == "COMPLETED" && order.PaymentStatus != "REFUNDED"
+                && paidOrderIds.Contains(order.Id)
             group settlement by new { settlement.CreatedAt.UtcDateTime.AddHours(7).Year, settlement.CreatedAt.UtcDateTime.AddHours(7).Month, settlement.CreatedAt.UtcDateTime.AddHours(7).Day } into g
             select new { g.Key.Year, g.Key.Month, g.Key.Day, Amount = g.Sum(s => s.FeeAmount) }).ToListAsync(ct);
         var fees = feeRows.ToDictionary(r => new DateOnly(r.Year, r.Month, r.Day), r => r.Amount);

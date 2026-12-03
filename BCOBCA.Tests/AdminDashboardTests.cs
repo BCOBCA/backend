@@ -51,10 +51,13 @@ public sealed class AdminDashboardTests
             var outside = Order("COMPLETED", end, 999999);
             var shipping = Order("SHIPPING", start.AddDays(2));
             db.AddRange(previous, Order("CANCELLED", start.AddDays(-2)), Order("PENDING", start.AddDays(-3)), first, last, outside, shipping, Order("PENDING", start.AddDays(1)), Order("CANCELLED", start.AddDays(3)), Order("COMPLETED", start.AddDays(4), 100000, 0, "REFUNDED"));
+            foreach (var paid in new[] { previous, first, last, outside })
+                db.Add(new Payment { OrderId = paid.Id, PaymentMethod = "MOMO", Status = "PAID", PaidAt = paid.CreatedAt, Amount = paid.TotalAmount });
             foreach (var pair in new[] { (first, 2), (last, 3), (shipping, 99) }) db.Add(new OrderItem { OrderId = pair.Item1.Id, ProductId = product.Id, BrandId = brand.Id, StoreId = shop.Id, ProductName = product.Name, Quantity = pair.Item2, UnitPrice = 100000, TotalPrice = pair.Item2 * 100000 });
             var sellerOrder = new SellerOrder { OrderId = first.Id, BrandId = brand.Id, StoreId = shop.Id, Status = "COMPLETED", CreatedAt = start };
             var refundedOrder = Order("COMPLETED", start.AddDays(1), 100000, 0, "REFUNDED");
             var refundedSeller = new SellerOrder { OrderId = refundedOrder.Id, BrandId = brand.Id, StoreId = shop.Id, CreatedAt = start };
+            db.Add(new Payment { OrderId = refundedOrder.Id, PaymentMethod = "MOMO", Status = "REFUNDED", PaidAt = refundedOrder.CreatedAt, Amount = refundedOrder.TotalAmount });
             db.AddRange(sellerOrder, refundedOrder, refundedSeller,
                 new SellerSettlement { SellerOrderId = sellerOrder.Id, BrandId = brand.Id, StoreId = shop.Id, FeeAmount = 12000, Status = "PENDING", CreatedAt = start },
                 new SellerSettlement { SellerOrderId = refundedSeller.Id, BrandId = brand.Id, StoreId = shop.Id, FeeAmount = 99999, Status = "PAID", CreatedAt = start },
