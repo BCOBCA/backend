@@ -19,7 +19,7 @@ public sealed partial class MarketplaceLedgerService(ICommerceStore store,IConfi
         if (!await store.Set<Account>().AnyAsync(a => a.Id == actor && a.Status == 1,ct)
             || !await store.Set<Store>().AnyAsync(s => s.Id == shop && s.OwnerAccountId == actor && s.StoreType == 1 && s.DeletedAt == null,ct)) throw new BusinessException("Không tìm thấy cửa hàng của bạn.",404);
     }
-    private void Audit(Guid actor,string action,Guid id,string entity = "MarketplaceFinance",object? details=null)
+    private void Audit(Guid? actor,string action,Guid id,string entity = "MarketplaceFinance",object? details=null)
         => store.Set<AuditLog>().Add(new AuditLog { AccountId = actor,Action = action,EntityType = entity,EntityId = id,CreatedAt = DateTimeOffset.UtcNow,Details=details==null?null:JsonSerializer.Serialize(details) });
     private static void Reference(string reference)
     { if (string.IsNullOrWhiteSpace(reference) || reference.Length > 150) throw new BusinessException("Cần mã tham chiếu từ 1–150 ký tự."); }

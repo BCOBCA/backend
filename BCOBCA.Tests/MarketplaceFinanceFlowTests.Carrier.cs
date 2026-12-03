@@ -22,7 +22,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             var second=new Shipment{OrderId=order.Id,Carrier="GHN",GhnShopId=123,TrackingCode="MULTI-SECOND",Status="delivering"};db.Add(second);await db.SaveChangesAsync();db.ChangeTracker.Clear();
             var at=DateTimeOffset.UtcNow.AddHours(-4);at=at.AddTicks(-(at.Ticks%10));
             using var http=new HttpClient(new Handler(r=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(System.Text.Json.JsonSerializer.Serialize(new{code=200,data=new{order_code=r.RequestUri!.ToString().Contains("MULTI-SECOND")?"MULTI-SECOND":"MULTI-CARRIER",shop_id=123,status="delivered",is_cod_collected=false,cod_amount=50000,updated_date=r.RequestUri!.ToString().Contains("MULTI-SECOND")?at.AddHours(2):at}}),Encoding.UTF8,"application/json")})));
-            var service=new GhnFulfillmentService(f.Repo,new GhnQuoteClient(http,f.Config),TestOrders.Create(f.Repo,f.Config,f.Finance));
+            var service=new GhnFulfillmentService(f.Repo,new GhnQuoteClient(http,f.Config),TestOrders.Create(f.Repo,f.Config,f.Finance),f.Ledger);
             var callback=new GhnCallback(123,"MULTI-CARRIER","MULTI-CARRIER","switch_status","delivered",at);
             await service.CallbackAsync(callback,default);db.ChangeTracker.Clear();Assert.Equal("SHIPPING",(await db.Orders.AsNoTracking().SingleAsync()).Status);Assert.Empty(await db.SellerSettlements.ToArrayAsync());
             await service.CallbackAsync(callback with{OrderCode="MULTI-SECOND",Time=at.AddHours(2)},default);db.ChangeTracker.Clear();
@@ -45,7 +45,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             await db.SaveChangesAsync();db.ChangeTracker.Clear();var collected = initiallyCollected;
             var first = initiallyCollected?DateTimeOffset.UtcNow.AddHours(-2):DateTimeOffset.UtcNow.AddDays(-8);first = first.AddTicks(-(first.Ticks%10));
             using var http = new HttpClient(new Handler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(new {code=200,data=new {order_code="CARRIER-VERIFIED",shop_id=123,status="delivered",is_cod_collected=collected,cod_amount=100000,updated_date=first}}),Encoding.UTF8,"application/json") })));
-            var service = new GhnFulfillmentService(f.Repo,new GhnQuoteClient(http,f.Config),TestOrders.Create(f.Repo,f.Config,f.Finance));
+            var service = new GhnFulfillmentService(f.Repo,new GhnQuoteClient(http,f.Config),TestOrders.Create(f.Repo,f.Config,f.Finance),f.Ledger);
             // A caller-supplied old Time must not prematurely expire buyer protection.
             var input = new GhnCallback(123,"CARRIER-VERIFIED","CARRIER-VERIFIED","switch_status","delivered",initiallyCollected?first.AddDays(-20):first);
             await service.CallbackAsync(input,default);db.ChangeTracker.Clear();
@@ -83,7 +83,7 @@ public sealed partial class MarketplaceFinanceFlowTests
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"code\":200,\"data\":{\"order_code\":\"GHN-ONLINE\"}}",Encoding.UTF8,"application/json") };
             }));
             var orders = TestOrders.Create(f.Repo,f.Config,f.Finance);
-            Assert.True(await new GhnFulfillmentService(f.Repo,new GhnQuoteClient(http,f.Config),orders).CreateOneAsync(default));
+            Assert.True(await new GhnFulfillmentService(f.Repo,new GhnQuoteClient(http,f.Config),orders,f.Ledger).CreateOneAsync(default));
             var failed = await f.Add("COD-RETURNED",0,paid:false,earnings:false);o = await db.Orders.SingleAsync(x => x.Id == failed.Order.Id);o.Status = "SHIPPING";o.DeliveredAt = null;o.ProtectionExpiresAt = null;
             s = await db.Shipments.SingleAsync(x => x.Id == failed.Shipment.Id);s.Status = "returned";s.DeliveredAt = null;
             var variant = await db.ProductVariants.SingleAsync();variant.ReservedQuantity = 1;

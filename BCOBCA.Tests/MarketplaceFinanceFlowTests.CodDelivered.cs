@@ -36,7 +36,7 @@ public sealed partial class MarketplaceFinanceFlowTests
                     order_code = data.Shipment.TrackingCode, shop_id = 123, status = "delivered", cod_amount = amount, updated_date = at
                 }}), Encoding.UTF8, "application/json")
             })));
-            var service = new GhnFulfillmentService(f.Repo, new GhnQuoteClient(http, f.Config), TestOrders.Create(f.Repo, f.Config, f.Finance));
+            var service = new GhnFulfillmentService(f.Repo, new GhnQuoteClient(http, f.Config), TestOrders.Create(f.Repo, f.Config, f.Finance), f.Ledger);
             var input = new GhnCallback(123, data.Shipment.TrackingCode, data.Order.OrderCode, "switch_status", "delivered", at);
             await service.CallbackAsync(input, default); db.ChangeTracker.Clear();
             await service.CallbackAsync(input, default); db.ChangeTracker.Clear();

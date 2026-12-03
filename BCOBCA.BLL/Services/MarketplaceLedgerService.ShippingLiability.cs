@@ -22,7 +22,7 @@ public sealed partial class MarketplaceLedgerService
         return new(scaled[0],scaled[1],scaled[2],scaled[3],scaled[4]);
     }
 
-    private async Task<ShippingChargeEvent> EnsureShippingBaselineAsync(Guid actor,ShippingCharge charge,CancellationToken ct)
+    private async Task<ShippingChargeEvent> EnsureShippingBaselineAsync(Guid? actor,ShippingCharge charge,CancellationToken ct)
     {
         var baseline=await store.Set<ShippingChargeEvent>().SingleOrDefaultAsync(e=>e.ShippingChargeId==charge.Id&&e.Kind=="BASELINE",ct);
         if(baseline!=null)return baseline;
@@ -36,7 +36,7 @@ public sealed partial class MarketplaceLedgerService
         store.Set<ShippingChargeEvent>().Add(baseline);await store.SaveChangesAsync(ct);return baseline;
     }
 
-    private async Task<(ShippingCharge Charge,Shipment Shipment,Order Order,ShippingChargeRules.RecordedFee Fee,ShippingChargeEvent Last)> ShippingStateAsync(Guid actor,Guid id,Guid? expected,CancellationToken ct)
+    private async Task<(ShippingCharge Charge,Shipment Shipment,Order Order,ShippingChargeRules.RecordedFee Fee,ShippingChargeEvent Last)> ShippingStateAsync(Guid? actor,Guid id,Guid? expected,CancellationToken ct)
     {
         _=await store.Set<ShippingCharge>().FromSqlInterpolated($"SELECT *, xmin FROM \"ShippingCharges\" WHERE \"Id\" = {id} FOR UPDATE").AsNoTracking().SingleOrDefaultAsync(ct);
         var charge=await store.Set<ShippingCharge>().SingleOrDefaultAsync(c=>c.Id==id,ct)??throw new BusinessException("Không tìm thấy khoản phí.",404);
@@ -60,7 +60,7 @@ public sealed partial class MarketplaceLedgerService
         return true;
     }
 
-    private async Task ShippingMovementAsync(Guid actor,ShippingCharge charge,Order order,ShippingChargeEvent previous,string kind,string reference,decimal amount,
+    private async Task ShippingMovementAsync(Guid? actor,ShippingCharge charge,Order order,ShippingChargeEvent previous,string kind,string reference,decimal amount,
         ShippingAllocation before,ShippingAllocation after,DateTimeOffset at,string cause,string evidence,string details,string reason,CancellationToken ct,Guid? caseId=null,string caseType="")
     {
         var entry=new ShippingChargeEvent{ShippingChargeId=charge.Id,PreviousEventId=previous.Id,Kind=kind,Reference=reference,Amount=amount,

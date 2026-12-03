@@ -4,7 +4,28 @@ namespace BCOBCA.API.Services;
 public sealed class CommerceDeliveryWorker(IServiceScopeFactory scopes, IConfiguration config, ILogger<CommerceDeliveryWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-        => await Task.WhenAll(RunAsync(true, stoppingToken), RunAsync(false, stoppingToken));
+        => await Task.WhenAll(RunAsync(true, stoppingToken), RunAsync(false, stoppingToken), RunFeesAsync(stoppingToken));
+
+    private async Task RunFeesAsync(CancellationToken ct)
+    {
+        using var timer=new PeriodicTimer(TimeSpan.FromSeconds(30));
+        do
+        {
+            if(config.GetValue<bool>("Shipping:Ghn:FulfillmentEnabled"))
+            {
+                try
+                {
+                    for(var count=0;count<20&&!ct.IsCancellationRequested;count++)
+                    {
+                        using var scope=scopes.CreateScope();
+                        if(!await scope.ServiceProvider.GetRequiredService<GhnFulfillmentService>().SyncOneDeliveredFeeAsync(ct))break;
+                    }
+                }
+                catch(OperationCanceledException) when(ct.IsCancellationRequested){return;}
+                catch(Exception ex){logger.LogWarning("GHN service fees will retry; failure type: {ExceptionType}",ex.GetType().Name);}
+            }
+        }while(await timer.WaitForNextTickAsync(ct));
+    }
 
     private async Task RunAsync(bool shipping, CancellationToken stoppingToken)
     {

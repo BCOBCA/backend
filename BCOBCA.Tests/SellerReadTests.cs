@@ -117,7 +117,7 @@ public sealed class SellerReadTests
             using var http = new HttpClient(handler);
             var client = new GhnQuoteClient(http, config);
             var orderService = new OrderService(repository, config, new FinanceService(repository, config), new GhnShippingQuoteService(repository, client));
-            var fulfillment = new GhnFulfillmentService(repository, client, orderService);
+            var fulfillment = new GhnFulfillmentService(repository, client, orderService, new MarketplaceLedgerService(repository, config, new FinanceService(repository, config)));
             Assert.True(await fulfillment.CreateOneAsync(default));
             Assert.False(await fulfillment.CreateOneAsync(default));
             Assert.Equal(1, handler.Created);

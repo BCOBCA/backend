@@ -19,7 +19,7 @@ public sealed class ShippingChargeEvent
     public decimal CustomerRecoveryAmount { get; set; }
     public DateTimeOffset OccurredAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
-    public Guid ActorAccountId { get; set; }
+    public Guid? ActorAccountId { get; set; }
     public string Cause { get; set; } = "";
     public Guid? CaseId { get; set; }
     public string CaseType { get; set; } = "";

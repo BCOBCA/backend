@@ -24,7 +24,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             var shipment=await db.Shipments.SingleAsync();shipment.Status="delivering";shipment.DeliveredAt=null;await db.SaveChangesAsync();db.ChangeTracker.Clear();
             var actual="delivering";var at=DateTimeOffset.UtcNow.AddMinutes(-1);
             using var http=new HttpClient(new Handler(_=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new{code=200,data=new{order_code=data.Shipment.TrackingCode,shop_id=123,status=actual,is_cod_collected=false,cod_amount=0,updated_date=at}}),Encoding.UTF8,"application/json")})));
-            var service=new GhnFulfillmentService(f.Repo,new GhnQuoteClient(http,f.Config),TestOrders.Create(f.Repo,f.Config,f.Finance));
+            var service=new GhnFulfillmentService(f.Repo,new GhnQuoteClient(http,f.Config),TestOrders.Create(f.Repo,f.Config,f.Finance),f.Ledger);
             var callback=new GhnCallback(123,data.Shipment.TrackingCode,data.Order.OrderCode,"switch_status",status,at);
             await Assert.ThrowsAsync<BusinessException>(()=>service.CallbackAsync(callback,default));db.ChangeTracker.Clear();Assert.Empty(await db.Set<OrderComplaint>().ToArrayAsync());
             actual=status;await service.CallbackAsync(callback,default);db.ChangeTracker.Clear();await service.CallbackAsync(callback,default);db.ChangeTracker.Clear();

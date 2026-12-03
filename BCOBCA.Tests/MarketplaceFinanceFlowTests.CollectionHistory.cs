@@ -21,7 +21,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             (await db.Payments.SingleAsync()).CreatedAt=order.CreatedAt;var shipment=await db.Shipments.SingleAsync();shipment.Status="delivering";shipment.DeliveredAt=null;
             await db.SaveChangesAsync();db.ChangeTracker.Clear();var amount=0;var sourceAt=delivered;
             using var http=new HttpClient(new Handler(_=>Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK){Content=new StringContent(System.Text.Json.JsonSerializer.Serialize(new{code=200,data=new{order_code=data.Shipment.TrackingCode,shop_id=123,status="delivered",cod_amount=amount,updated_date=sourceAt}}))})));
-            var service=new GhnFulfillmentService(f.Repo,new GhnQuoteClient(http,f.Config),TestOrders.Create(f.Repo,f.Config,f.Finance));
+            var service=new GhnFulfillmentService(f.Repo,new GhnQuoteClient(http,f.Config),TestOrders.Create(f.Repo,f.Config,f.Finance),f.Ledger);
             await service.CallbackAsync(new(123,data.Shipment.TrackingCode,data.Order.OrderCode,"switch_status","delivered",delivered),default);db.ChangeTracker.Clear();Assert.Empty(await db.Set<CarrierCodCollection>().ToArrayAsync());
             amount=100000;sourceAt=collected;
             var callback=new GhnCallback(123,data.Shipment.TrackingCode,data.Order.OrderCode,"cod","delivered",collected);

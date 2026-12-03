@@ -3976,7 +3976,7 @@ namespace BCOBCA.DAL.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<Guid>("ActorAccountId")
+                    b.Property<Guid?>("ActorAccountId")
                         .HasColumnType("uuid");
 
                     b.Property<decimal>("Amount")
@@ -5907,8 +5907,7 @@ namespace BCOBCA.DAL.Migrations
                     b.HasOne("BCOBCA.DAL.Entities.Account", null)
                         .WithMany()
                         .HasForeignKey("ActorAccountId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("BCOBCA.DAL.Entities.ShippingChargeEvent", null)
                         .WithMany()

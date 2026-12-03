@@ -23,7 +23,7 @@ public sealed record ShippingChargeDetailDto(Guid Id,Guid ShipmentId,Guid OrderI
     decimal OriginalCustomerShippingPaid,decimal OriginalShippingRefundReserved,decimal OriginalShippingRefundPaid);
 public sealed record ShippingChargeHistoryDto(Guid Id,Guid? PreviousEventId,string Kind,string Reference,decimal Amount,decimal PlatformCost,
     decimal ShopLiability,decimal CustomerLiability,decimal UnassignedLiability,decimal CarrierLiability,DateTimeOffset OccurredAt,DateTimeOffset CreatedAt,
-    Guid ActorAccountId,string Cause,string CaseType,Guid? CaseId,string EvidenceReference,string DetailsJson,decimal CustomerRecoveryAmount=0);
+    Guid? ActorAccountId,string Cause,string CaseType,Guid? CaseId,string EvidenceReference,string DetailsJson,decimal CustomerRecoveryAmount=0);
 public sealed record ChargePaymentInput(decimal Amount,string Reference,string Reason);
 public sealed record CarrierClaimInput(Guid ShipmentId,string Reference,decimal Amount,string Reason);
 public sealed record CarrierClaimDecision(string Status,decimal Amount,string Reason,string BankReference = "",DateTimeOffset? ReceivedAt=null,FinancialProofInput? Evidence=null,bool BankResultVerified=false,decimal? CashAmount=null);
