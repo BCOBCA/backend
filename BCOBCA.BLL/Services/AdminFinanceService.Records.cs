@@ -115,10 +115,11 @@ public sealed partial class AdminFinanceService
     }
     private IQueryable<FinanceRecordDto> Filter(string section,FinancePeriod q)
     {
-        var (from,end,at) = Range(q);var source = RecordsSource(section,at);
+        var (from,end,at) = Range(q);var review=section=="SETTLEMENTS"&&q.Status=="FINANCE_REVIEW";
+        var source = review?FinancialReviewRecords(at):RecordsSource(section,at);
         if(section=="COD_SHIPMENTS")source=source.Where(r=>r.SecondaryAmount>0);
         if (section is "COD_SHIPMENTS" or "COD_DEBTS" or "CARRIER_FEES" or "CARRIER_DEBTS" or "CARRIER_FEE_CREDITS" or "UNASSIGNED_SHIPPING" or "SHIPPING_QUOTES" || section=="SETTLEMENTS"&&q.Status=="UNSETTLED" || (section is "WITHDRAWALS" or "REFUNDS")&&(q.Status is "ACTIVE" or "PROCESSING" or "FAILED_OR_UNKNOWN")) source=source.Where(r=>r.CreatedAt<end);
-        else if (section is not ("STORES" or "DEBTS")) source = source.Where(r => r.CreatedAt >= from && r.CreatedAt < end);
+        else if (!review&&section is not ("STORES" or "DEBTS")) source = source.Where(r => r.CreatedAt >= from && r.CreatedAt < end);
         if (!string.IsNullOrWhiteSpace(q.Search)) { var search = q.Search.Trim();source = source.Where(r => r.Code.Contains(search) || r.StoreName.Contains(search) || r.Reference.Contains(search) || r.Reason.Contains(search)); }
         if (q.StoreId != null) source = source.Where(r => r.StoreId == q.StoreId);
         if(q.Status=="UNSETTLED")source=source.Where(r=>r.Status=="PROTECTION"||r.Status=="RETURN_HOLD"||r.Status=="READY_TO_SETTLE"||r.Status=="WAITING_PAYMENT"||r.Status=="FINANCE_REVIEW");

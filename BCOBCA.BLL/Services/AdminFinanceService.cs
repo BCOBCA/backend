@@ -176,7 +176,7 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
         balances["openingCarrierFeeRefundReceivable"]=-await openingFees.Where(b=>b.Outstanding<0).SumAsync(b=>b.Outstanding,ct);
         balances["shippingInvoicePendingCount"]=await Filter("SHIPPING_QUOTES",q with{Search=null,Status="ALL",Page=1}).CountAsync(ct);
         balances["compensationPending"] = await store.Set<CarrierCompensation>().Where(c => c.CreatedAt<at && (c.ResolvedAt==null || c.ResolvedAt>=at || c.Status=="APPROVED" || c.ReceivedAt>=at)).SumAsync(c => c.ResolvedAt < at ? c.ApprovedAmount ?? c.ClaimedAmount : c.ClaimedAmount,ct);
-        balances["financialReviewCount"] = await store.Set<Order>().CountAsync(o=>o.CreatedAt<at&&(o.FinanceReviewRequired||PlatformFeeRules.ProvisionalFundingOrderIds(store).Contains(o.Id)||(o.DeliveredAt!=null&&o.DeliveredAt<at&&o.PlatformFeeRateSnapshot==null)),ct);
+        balances["financialReviewCount"] = await FinancialReviewOrders(at).CountAsync(ct);
         // Group at the database boundary, never from a paginated screen.
         var paidDays = await Filter("PAYMENT_EVENTS",q).GroupBy(p => p.CreatedAt.AddHours(7).Date).Select(g => new { Day = g.Key,Amount = g.Sum(p => p.Amount) }).ToArrayAsync(ct);
         var cashDays = await periodCash.GroupBy(r => r.CreatedAt.AddHours(7).Date).Select(g => new {
