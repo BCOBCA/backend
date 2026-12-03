@@ -149,7 +149,8 @@ public sealed class SellerReadTests
             Assert.Equal("delivered", queued.Status);
             await fulfillment.CallbackAsync(picked with { Status = "picking", Time = at.AddSeconds(5) }, default);
             Assert.Equal("delivered", queued.Status);
-            Assert.Single(await db.Set<PaymentTransaction>().Where(p => p.PaymentId == db.Set<Payment>().Where(p => p.OrderId == pending.Id).Select(p => p.Id).Single()).ToListAsync());
+            // This fixture has a zero-value order: delivery closes it without inventing a cash transaction.
+            Assert.Empty(await db.Set<PaymentTransaction>().Where(p => p.PaymentId == db.Set<Payment>().Where(p => p.OrderId == pending.Id).Select(p => p.Id).Single()).ToListAsync());
             var notificationCount = await db.Set<Notification>().CountAsync(n => n.RecipientAccountId == buyerAccount.Id && n.TargetId == pending.Id);
             await fulfillment.CallbackAsync(picked with { Type = "cod", Status = "delivered", Time = at.AddSeconds(4) }, default);
             Assert.Equal(notificationCount, await db.Set<Notification>().CountAsync(n => n.RecipientAccountId == buyerAccount.Id && n.TargetId == pending.Id));

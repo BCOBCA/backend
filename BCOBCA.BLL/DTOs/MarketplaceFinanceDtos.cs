@@ -9,6 +9,21 @@ public sealed record CarrierBatchInput(string Reference,string BankReference,Dat
 public sealed record CarrierBatchDetailDto(CarrierBatchInput Input,string Status,decimal CodAmount,decimal FeeOffset,decimal Difference,CarrierBatchLineDto[] Lines);
 public sealed record CarrierBatchLineDto(Guid ShipmentId,string TrackingCode,string OrderCode,decimal CodAmount);
 public sealed record ShippingChargeInput(Guid ShipmentId,string Kind,string Payer,decimal EstimatedAmount,decimal? ActualAmount,string Reference,string Reason);
+public sealed record ShippingInvoiceAdjustmentInput(Guid CommandId,decimal ActualTotal,DateTimeOffset OccurredAt,string InvoiceReference,string EvidenceReference,string Reason,Guid? PreviousEventId=null);
+public sealed record CustomerReturnPolicyEvidence(string Version,string PublicationReference,DateTimeOffset PublishedAt,string DisclosureReference,DateTimeOffset DisclosedAt);
+public sealed record ShippingLiabilityInput(Guid CommandId,string Cause,string EvidenceReference,string Reason,string CaseType="",Guid? CaseId=null,CustomerReturnPolicyEvidence? CustomerPolicy=null,Guid? PreviousEventId=null);
+public sealed record CloseFinancePeriodInput(DateOnly Month,string Reference,string Reason);
+public sealed record ShippingDeductionInput(Guid CommandId,Guid RefundId,decimal Amount,string EvidenceReference,string Reason,Guid? PreviousEventId=null);
+public sealed record ClosedFinancePeriodDto(DateOnly Month,DateTimeOffset ClosedAt,Guid ClosedByAccountId,string Reference,string Reason);
+public sealed record ShippingCaseOptionDto(Guid Id,string Type,string Description,string Status,string Mode,DateTimeOffset CreatedAt,decimal? RefundAmount=null,decimal? CustomerRefundAmount=null);
+public sealed record ShippingChargeDetailDto(Guid Id,Guid ShipmentId,Guid OrderId,string Kind,string Reference,DateTimeOffset AsOf,bool ActualConfirmed,
+    decimal Amount,decimal EstimatedAmount,decimal PlatformCost,decimal ShopLiability,decimal CustomerLiability,decimal UnassignedLiability,decimal CarrierLiability,
+    decimal Paid,decimal Offset,decimal CarrierPayable,decimal CarrierRefundReceivable,decimal ShopRecovered,decimal? ShopDebt,
+    decimal CustomerDeductionReserved,decimal CustomerRecovered,decimal CustomerRemaining,decimal CustomerRefundDue,ShippingChargeHistoryDto[] History,ShippingCaseOptionDto[] Cases,
+    decimal OriginalCustomerShippingPaid,decimal OriginalShippingRefundReserved,decimal OriginalShippingRefundPaid);
+public sealed record ShippingChargeHistoryDto(Guid Id,Guid? PreviousEventId,string Kind,string Reference,decimal Amount,decimal PlatformCost,
+    decimal ShopLiability,decimal CustomerLiability,decimal UnassignedLiability,decimal CarrierLiability,DateTimeOffset OccurredAt,DateTimeOffset CreatedAt,
+    Guid ActorAccountId,string Cause,string CaseType,Guid? CaseId,string EvidenceReference,string DetailsJson,decimal CustomerRecoveryAmount=0);
 public sealed record ChargePaymentInput(decimal Amount,string Reference,string Reason);
 public sealed record CarrierClaimInput(Guid ShipmentId,string Reference,decimal Amount,string Reason);
 public sealed record CarrierClaimDecision(string Status,decimal Amount,string Reason,string BankReference = "",DateTimeOffset? ReceivedAt=null,FinancialProofInput? Evidence=null,bool BankResultVerified=false,decimal? CashAmount=null);
@@ -18,7 +33,7 @@ public sealed record FundingReviewItem(Guid OrderItemId,string ProductName,decim
 public sealed record FundingReviewDto(bool Required,FundingReviewItem[] Items,decimal? OriginalFeeRate,string ReviewCode="NONE",bool CanReviewFunding=false);
 public sealed record ShopWithdrawalInput(decimal Amount,string BankName,string AccountNumber,string AccountHolder,Guid ExpectedConfigurationRevision);
 public sealed record ShopWithdrawalDecision(string Status,string Reason,string TransferReference = "",DateTimeOffset? ExecutedAt = null,decimal? ActualCashAmount = null);
-public sealed record ShopWithdrawalDto(Guid Id,Guid StoreId,string StoreName,decimal Amount,string BankName,string MaskedAccountNumber,string Status,string TransferReference,string Reason,DateTimeOffset CreatedAt,DateTimeOffset? ReviewedAt,DateTimeOffset? CompletedAt,decimal? ActualCashAmount=null,decimal? RoundingDifference=null,string TransferStatus="");
+public sealed record ShopWithdrawalDto(Guid Id,Guid StoreId,string StoreName,decimal Amount,string BankName,string MaskedAccountNumber,string Status,string TransferReference,string Reason,DateTimeOffset CreatedAt,DateTimeOffset? ReviewedAt,DateTimeOffset? CompletedAt,decimal? ActualCashAmount=null,decimal? RoundingDifference=null,string TransferStatus="",decimal ShippingDeductionAmount=0,decimal? CustomerRefundAmount=null,decimal ShippingRefundAmount=0);
 public sealed record FinanceSettingsDto(int ProtectionDays,int ShopResponseHours,decimal MinimumWithdrawal,decimal MaximumWithdrawal,Guid Revision,bool SponsorStandardShipping);
 public sealed record FinanceSettingsInput(int ShopResponseHours,decimal MinimumWithdrawal,decimal MaximumWithdrawal,Guid ExpectedRevision,bool SponsorStandardShipping = false);
 public sealed record FinanceDayDto(string Date,decimal CustomerPaid,decimal CashReceived,decimal ShopPaid,decimal ShippingPaid,decimal Refunded,decimal CashOutgoing = 0,decimal AffiliatePaid = 0);
@@ -65,5 +80,5 @@ public sealed record AfterSalesMessageInput(string Reason,string[] Evidence);
 public sealed record ComplaintDetailDto(ComplaintDto Complaint,string[] Evidence,CaseEventDto[] History);
 public sealed record ReturnCaseLineDto(Guid OrderItemId,string ProductName,string SKU,int Quantity,decimal Amount);
 public sealed record CaseEventDto(Guid Id,string Action,string Reason,DateTimeOffset CreatedAt,Guid? ActorAccountId=null,string ActorName="");
-public sealed record ReturnCaseDto(Guid Id,Guid OrderId,string OrderCode,string Mode,string Status,string ReturnStage,decimal Amount,string Reason,string[] Evidence,DateTimeOffset CreatedAt,DateTimeOffset? ResponseDueAt,string ShopResponse,string ReturnCarrier,string ReturnTrackingCode,DateTimeOffset? ReturnReceivedAt,ReturnCaseLineDto[] Items,CaseEventDto[] History,decimal? ActualCashAmount=null,decimal? RoundingDifference=null,string TransferStatus="");
+public sealed record ReturnCaseDto(Guid Id,Guid OrderId,string OrderCode,string Mode,string Status,string ReturnStage,decimal Amount,string Reason,string[] Evidence,DateTimeOffset CreatedAt,DateTimeOffset? ResponseDueAt,string ShopResponse,string ReturnCarrier,string ReturnTrackingCode,DateTimeOffset? ReturnReceivedAt,ReturnCaseLineDto[] Items,CaseEventDto[] History,decimal? ActualCashAmount=null,decimal? RoundingDifference=null,string TransferStatus="",decimal ShippingDeductionAmount=0,decimal? CustomerRefundAmount=null,decimal ShippingRefundAmount=0);
 public sealed record ComplaintDto(Guid Id,Guid OrderId,Guid? RefundId,string Subject,string Status,string Resolution,DateTimeOffset CreatedAt,DateTimeOffset? ResolvedAt);

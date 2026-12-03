@@ -29,16 +29,24 @@ public sealed partial class MarketplaceTransferService(ICommerceStore store,ICon
         {
             var data=await(from r in store.Set<Refund>().AsNoTracking() join p in store.Set<Payment>().AsNoTracking() on r.PaymentId equals p.Id join o in store.Set<Order>().AsNoTracking() on p.OrderId equals o.Id join u in store.Set<User>() on o.UserId equals u.Id where r.Id==id select new{Refund=r,Payment=p,Order=o,Owner=u.AccountId}).SingleOrDefaultAsync(ct)
                 ??throw new BusinessException("Không tìm thấy khoản phải hoàn.",404);
-            if(data.Order.FinanceReviewRequired||data.Payment.Status is not("PAID" or "PARTIALLY_REFUNDED")||data.Refund.Mode=="RETURN_REFUND"&&data.Refund.ReturnReceivedAt==null)
+            if(data.Order.FinanceReviewRequired&&!RefundMoneyRules.ShippingOnly(data.Refund)
+                ||data.Payment.Status is not("PAID" or "PARTIALLY_REFUNDED")&&!(RefundMoneyRules.ShippingOnly(data.Refund)&&data.Payment.Status=="REFUNDED")
+                ||!await CarrierCollectionRules.EarnedPayments(store).AnyAsync(e=>e.Payment.Id==data.Payment.Id,ct)
+                ||data.Refund.Mode=="RETURN_REFUND"&&data.Refund.ReturnReceivedAt==null)
                 throw new BusinessException("Khoản hoàn tiền chưa đủ điều kiện thực hiện.",409);
-            return new(data.Owner,null,data.Refund.Amount,data.Refund.Status,data.Refund.CreatedAt,CashAmount:await FinancialCashRules.RefundCashAsync(store,data.Payment.Id,data.Refund.Amount,ct));
+            await ShippingChargeRules.ValidateRefundDeductionAsync(store,data.Refund,ct);
+            await RefundMoneyRules.RequireCapacityAsync(store,data.Refund,data.Payment,ct);
+            return new(data.Owner,null,RefundMoneyRules.CustomerAmount(data.Refund),data.Refund.Status,data.Refund.CreatedAt,CashAmount:await FinancialCashRules.RefundCashAsync(store,data.Payment.Id,RefundMoneyRules.CustomerAmount(data.Refund),ct));
         }
         throw new BusinessException("Loại khoản chi không hợp lệ.");
     }
     private async Task LockSubjectAsync(string type,Guid id,CancellationToken ct)
     {
         if(type=="REFUND")
+        {
+            await RefundMoneyRules.LockPaymentAsync(store,id,ct);
             _=await store.Set<Refund>().FromSqlInterpolated($"SELECT *, xmin FROM \"Refunds\" WHERE \"Id\" = {id} FOR UPDATE").AsNoTracking().SingleOrDefaultAsync(ct);
+        }
         else if(type=="WITHDRAWAL")
         {
             var shop=await store.Set<ShopWithdrawal>().Where(w=>w.Id==id).Select(w=>(Guid?)w.StoreId).SingleOrDefaultAsync(ct);
@@ -56,6 +64,8 @@ public sealed partial class MarketplaceTransferService(ICommerceStore store,ICon
         await LockSubjectAsync(input.SubjectType,input.SubjectId,ct);
         if(input.SubjectType=="REFUND")
         {
+            var paymentId=await store.Set<Refund>().Where(r=>r.Id==input.SubjectId).Select(r=>r.PaymentId).SingleAsync(ct);
+            await RefundMoneyRules.RequireNoOtherExecutionAsync(store,paymentId,input.SubjectId,ct);
             var online=await store.Set<AuditLog>().Where(a=>a.EntityType=="Refund"&&a.EntityId==input.SubjectId&&(a.Action=="ONLINE_REFUND_UNKNOWN"||a.Action=="ONLINE_REFUND_PROCESSING"||a.Action=="ONLINE_REFUND_FAILED"||a.Action=="ONLINE_REFUND_SUCCEEDED")).OrderByDescending(a=>a.CreatedAt).Select(a=>a.Action).FirstOrDefaultAsync(ct);
             if(online is "ONLINE_REFUND_UNKNOWN" or "ONLINE_REFUND_PROCESSING")throw new BusinessException("Cổng thanh toán chưa xác minh kết quả hoàn. Cần đối soát giao dịch gốc trước khi chuyển khoản thủ công.",409);
         }
@@ -97,7 +107,7 @@ public sealed partial class MarketplaceTransferService(ICommerceStore store,ICon
     {
         Reason(input.Reason);await ledger.RequireAdminAsync(actor,ct);
         var refund=await store.Set<Refund>().AsNoTracking().SingleOrDefaultAsync(r=>r.Id==id,ct)??throw new BusinessException("Không tìm thấy khoản hoàn.",404);
-        if(refund.Amount!=0)throw new BusinessException("Khoản này cần qua lần thực hiện chuyển tiền/làm tròn đã kiểm tra.",409);
+        if(RefundMoneyRules.CustomerAmount(refund)!=0)throw new BusinessException("Khoản này cần qua lần thực hiện chuyển tiền/làm tròn đã kiểm tra.",409);
         await refunds.SetRefundStatusAsync(actor,id,new("COMPLETED","NO-CASH-REFUND:"+id,input.RestockReturnedItems,input.Reason,DateTimeOffset.UtcNow,0),ct);
     }
     public async Task<FinancialActionHistory[]> EventsAsync(Guid actor,Guid id,CancellationToken ct)

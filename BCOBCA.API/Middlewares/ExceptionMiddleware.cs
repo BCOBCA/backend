@@ -16,6 +16,7 @@ public sealed class ExceptionMiddleware(RequestDelegate next, ILogger<ExceptionM
             var (status, message, errors) = ex switch
             {
                 BusinessException business => (business.StatusCode, business.Message, (object?)null),
+                BCOBCA.DAL.Repositories.FinancePeriodClosedException => (409, "Kỳ tài chính đã khóa hoặc giao dịch gốc không được sửa. Cần ghi điều chỉnh có liên kết trong kỳ đang mở.", null),
                 ValidationException validation => (422, "Dữ liệu không hợp lệ", (object?)validation.Errors.GroupBy(x => x.PropertyName).ToDictionary(x => x.Key, x => x.Select(e => e.ErrorMessage).ToArray())),
                 Exception conflict when DatabaseConflicts.IsConcurrency(conflict) => (409, "Dữ liệu vừa thay đổi. Vui lòng thử lại", null),
                 DbUpdateException { InnerException: PostgresException { SqlState: "23505" } } => (409, "Dữ liệu đã tồn tại hoặc yêu cầu đã được xử lý", null),

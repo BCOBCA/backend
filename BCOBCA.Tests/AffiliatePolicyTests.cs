@@ -16,7 +16,7 @@ public sealed class AffiliatePolicyTests
         var policy = AffiliatePolicyConfiguration.Read(Config());
         Assert.Equal("DRAFT", policy.ApprovalStatus);
         Assert.Null(policy.UpdatedOn); Assert.Null(policy.EffectiveOn);
-        Assert.Null(policy.AttributionDays); Assert.Null(policy.ApprovalHoldDays);
+        Assert.Null(policy.AttributionDays); Assert.Equal(7,policy.ApprovalHoldDays);
         Assert.Null(policy.WithdrawalFee); Assert.Null(policy.MinimumWithdrawal);
         Assert.Null(policy.PaymentTime); Assert.Null(policy.AttributionRule);
     }
@@ -30,7 +30,7 @@ public sealed class AffiliatePolicyTests
             ["Affiliate:Policy:ComplaintEmail"] = "support@example.test", ["Jwt:SigningKey"] = "never-public-secret",
             ["Affiliate:Policy:WithdrawalFee"] = "5000",
         }));
-        Assert.Equal(21, policy.AttributionDays); Assert.Equal(0, policy.ApprovalHoldDays);
+        Assert.Equal(21, policy.AttributionDays); Assert.Equal(7, policy.ApprovalHoldDays);
         Assert.Equal(new DateOnly(2030, 1, 3), policy.UpdatedOn);
         Assert.Equal("support@example.test", policy.ComplaintEmail);
         Assert.Null(policy.WithdrawalFee); // No fee configuration is implemented by the withdrawal engine.
@@ -73,7 +73,7 @@ public sealed class AffiliatePolicyTests
             ["Affiliate:Policy:ComplaintEmail"] = "javascript:alert(1)",
             ["Affiliate:Policy:UpdatedOn"] = "2030-02-30",
         }));
-        Assert.Null(policy.AttributionDays); Assert.Null(policy.ApprovalHoldDays);
+        Assert.Null(policy.AttributionDays); Assert.Equal(7,policy.ApprovalHoldDays);
         Assert.Null(policy.ComplaintEmail); Assert.Null(policy.UpdatedOn);
     }
 }

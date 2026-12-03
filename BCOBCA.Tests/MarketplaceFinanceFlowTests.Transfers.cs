@@ -23,7 +23,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             var banking=new MarketplaceBankingService(f.Repo,f.Config);var bank=await banking.RegisterWithdrawalBankAsync(f.Admin.Id,withdrawal,default);db.ChangeTracker.Clear();
             bank=await banking.ReviewAsync(f.Admin.Id,bank.Id,new("VERIFIED","Đối chiếu đúng chủ tài khoản",true,new("bank.png","image/png",Proof),bank.Revision),default);db.ChangeTracker.Clear();
             var transfers=new MarketplaceTransferService(f.Repo,f.Config,f.Ledger,f.Refunds);var execution=await transfers.StartAsync(f.Admin.Id,new(Guid.NewGuid(),"WITHDRAWAL",withdrawal,bank.Id,50000,bank.Revision,"Chuẩn bị trả tiền theo yêu cầu"),default);db.ChangeTracker.Clear();
-            await f.Ledger.RecordChargeAsync(f.Admin.Id,new(data.Shipment.Id,"CUSTOMER_RETURN","SHOP",80000,80000,"DEBT-AFTER-PREPARE","Phí shop chịu phát sinh sau khi đã chuyển"),default);db.ChangeTracker.Clear();
+            await f.RecordShopChargeAsync(new(data.Shipment.Id,"CUSTOMER_RETURN","SHOP",80000,80000,"DEBT-AFTER-PREPARE","Phí shop chịu phát sinh sau khi đã chuyển"));db.ChangeTracker.Clear();
             var result=new TransferOutcomeInput(failed?"VERIFIED_FAILED":"SUCCEEDED",50000,failed?"BANK-FAIL":"BANK-ACTUAL",DateTimeOffset.UtcNow,true,new("result.png","image/png",Proof),"Đã kiểm tra kết quả thực tế tại ngân hàng",execution.Revision);
             await transfers.RecordOutcomeAsync(f.Admin.Id,execution.Id,result,default);db.ChangeTracker.Clear();
             await transfers.RecordOutcomeAsync(f.Admin.Id,execution.Id,result,default);db.ChangeTracker.Clear();

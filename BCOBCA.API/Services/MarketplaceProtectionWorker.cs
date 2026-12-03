@@ -13,16 +13,23 @@ public sealed class MarketplaceProtectionWorker(IServiceScopeFactory scopes,ILog
             {
                 for (var count = 0;count < 100 && !stoppingToken.IsCancellationRequested;count++)
                 {
-                    using var scope = scopes.CreateScope();
-                    var ledger = scope.ServiceProvider.GetRequiredService<MarketplaceLedgerService>();
-                    var completed = await ledger.CompleteLegacyDeliveryOneAsync(stoppingToken);
-                    var settled = await ledger.SettleOneAsync(stoppingToken);
-                    var escalated = await scope.ServiceProvider.GetRequiredService<AfterSalesService>().EscalateOneAsync(stoppingToken);
-                    if (!completed && !settled && !escalated) break;
+                    var completed = await RunAsync("DELIVERY",services=>services.GetRequiredService<MarketplaceLedgerService>().CompleteLegacyDeliveryOneAsync(stoppingToken),stoppingToken);
+                    var settled = await RunAsync("SHOP_SETTLEMENT",services=>services.GetRequiredService<MarketplaceLedgerService>().SettleOneAsync(stoppingToken),stoppingToken);
+                    var affiliateReleased=await RunAsync("AFFILIATE_RELEASE",services=>services.GetRequiredService<FinanceService>().ReleaseOneCommissionAsync(stoppingToken),stoppingToken);
+                    var escalated = await RunAsync("CASE_ESCALATION",services=>services.GetRequiredService<AfterSalesService>().EscalateOneAsync(stoppingToken),stoppingToken);
+                    if (!completed && !settled && !escalated && !affiliateReleased) break;
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             catch (Exception ex) { logger.LogWarning("Marketplace protection will retry; failure type: {ExceptionType}",ex.GetType().Name); }
         } while (await timer.WaitForNextTickAsync(stoppingToken));
+    }
+
+    private async Task<bool> RunAsync(string stage,Func<IServiceProvider,Task<bool>> run,CancellationToken ct)
+    {
+        using var scope=scopes.CreateScope();
+        try{return await run(scope.ServiceProvider);}
+        catch(OperationCanceledException)when(ct.IsCancellationRequested){throw;}
+        catch(Exception ex){logger.LogWarning("Marketplace stage {Stage} will retry; failure type: {ExceptionType}",stage,ex.GetType().Name);return false;}
     }
 }

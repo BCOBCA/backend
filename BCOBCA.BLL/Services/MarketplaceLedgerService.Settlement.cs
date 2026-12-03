@@ -31,8 +31,12 @@ public sealed partial class MarketplaceLedgerService
         await using var tx = await store.BeginTransactionAsync(ct);
         var now = DateTimeOffset.UtcNow;
         var disputed = MarketplaceLedger.DisputedOrderIds(store);
+        var verifiedPayments=CarrierCollectionRules.EarnedPayments(store);
+        var provisionalFunding=PlatformFeeRules.ProvisionalFundingOrderIds(store);
         var order = await store.Set<Order>().Where(o => (o.Status == "DELIVERED" || o.Status == "COMPLETED") && o.SettledAt == null && !o.FinanceReviewRequired && o.PlatformFeeRateSnapshot != null
             && (o.PaymentStatus == "PAID" || o.PaymentStatus == "PARTIALLY_REFUNDED")
+            && verifiedPayments.Any(e=>e.Payment.OrderId==o.Id)
+            && !provisionalFunding.Contains(o.Id)
             && !store.Set<SellerSettlement>().Any(s => s.StoreId == null && s.Status == "PENDING" && store.Set<SellerOrder>().Any(so => so.Id == s.SellerOrderId && so.OrderId == o.Id))
             && o.ProtectionExpiresAt != null && o.ProtectionExpiresAt <= now && !disputed.Contains(o.Id))
             .OrderBy(o => o.ProtectionExpiresAt).ThenBy(o => o.Id).FirstOrDefaultAsync(ct);
@@ -56,6 +60,10 @@ public sealed partial class MarketplaceLedgerService
             MarketplaceLedger.Post(store,settlement.StoreId.Value,"SETTLEMENT_CREDIT",credit,"settlement:"+settlement.Id,"Hết 168 giờ bảo vệ, khách đã thanh toán và không còn tranh chấp. COD GHN chuyển về được đối soát riêng.",order.Id);
             var debtOffset = Math.Min(credit,Math.Max(0,-previousNet-openReturnHolds-openWithdrawals));
             if (debtOffset > 0) MarketplaceLedger.Post(store,settlement.StoreId.Value,"DEBT_OFFSET",0,"debt-offset:"+settlement.Id,"Doanh thu mới cấn trừ công nợ trước khi tăng số dư khả dụng.",order.Id,sourceId: settlement.Id,offset: debtOffset);
+            await AllocateShippingDebtRecoveryAsync(settlement.StoreId.Value,settlement.Id,debtOffset,order.Id,ct);
+            // The same new credit cannot fund both current ledger debt and the
+            // separate legacy paid-refund debt a second time.
+            credit-=debtOffset;
             // Recover legacy paid-refund debt once, before exposing any new spending power.
             var adjustments = await (from debt in store.Set<SellerSettlementAdjustment>() join original in store.Set<SellerSettlement>() on debt.SellerSettlementId equals original.Id
                                      where original.StoreId == settlement.StoreId && debt.RemainingAmount > 0 orderby debt.CreatedAt,debt.Id select debt).ToArrayAsync(ct);
@@ -67,6 +75,9 @@ public sealed partial class MarketplaceLedgerService
                 MarketplaceLedger.Post(store,settlement.StoreId.Value,"LEGACY_DEBT_RECOVERY",-recovered,$"recovery:{adjustment.Id}:{settlement.Id}","Cấn trừ công nợ hoàn tiền đã chi trước đây.",order.Id);
             }
             settlement.SettledAt = now;
+            // Subsequent seller rows of the same shop must see this credit and
+            // recovery. The outer transaction still commits the whole order once.
+            await store.SaveChangesAsync(ct);
         }
         if (order.Status != "COMPLETED")
         {

@@ -26,6 +26,11 @@ public sealed class OrderItemConfiguration : IEntityTypeConfiguration<OrderItem>
         builder.Property(x => x.UnitPrice).HasColumnType("numeric(18,2)").IsRequired();
         builder.Property(x => x.DiscountAmount).HasColumnType("numeric(18,2)").IsRequired();
         builder.Property(x => x.TotalPrice).HasColumnType("numeric(18,2)").IsRequired();
+        builder.Property(x=>x.AffiliateCommissionRateSnapshot).HasPrecision(7,4);
+        builder.Property(x=>x.AffiliateCommissionAmountSnapshot).HasPrecision(18,2);
+        builder.Property(x=>x.AffiliateRankNameSnapshot).HasMaxLength(100);
+        builder.ToTable(t=>t.HasCheckConstraint("CK_OrderItems_AffiliateSnapshot",
+            "(\"AffiliateCommissionRateSnapshot\" IS NULL AND \"AffiliateCommissionAmountSnapshot\" IS NULL) OR (\"AffiliateCommissionRateSnapshot\" IS NOT NULL AND \"AffiliateCommissionAmountSnapshot\" IS NOT NULL AND \"AffiliateCommissionRateSnapshot\" BETWEEN 0 AND 1 AND \"AffiliateCommissionAmountSnapshot\" >= 0)"));
         builder.ToTable(t => t.HasCheckConstraint("CK_OrderItems_Valid", "\"Quantity\" > 0 AND \"UnitPrice\" >= 0 AND \"TotalPrice\" >= 0"));
     }
 }

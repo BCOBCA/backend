@@ -149,6 +149,10 @@ public sealed class StoreOwnedProductsFlowTests
             foreach (var persistedOrder in await db.Orders.Where(o => checkoutIds.Contains(o.Id)).ToListAsync())
             {
                 persistedOrder.Status = "COMPLETED"; persistedOrder.PaymentStatus = "PAID";
+                var paidAt=DateTimeOffset.UtcNow;persistedOrder.DeliveredAt=paidAt;persistedOrder.CompletedAt=paidAt;
+                var payment=await db.Payments.SingleAsync(p=>p.OrderId==persistedOrder.Id);payment.Status="PAID";payment.PaidAt=paidAt;
+                var shipment=new Shipment{OrderId=persistedOrder.Id,Carrier="GHN",TrackingCode="STORE-FINANCE-"+persistedOrder.Id,Status="delivered",DeliveredAt=paidAt,CollectedCodAmount=payment.Amount};
+                db.AddRange(shipment,new CarrierCodCollection{ShipmentId=shipment.Id,Amount=payment.Amount,CollectedAt=paidAt});
             }
             // Finance requires its caller's transaction and a membership; no unrelated ledger rules are mocked.
             db.Add(new UserMembership { UserId = buyer.Id, MemberCode = "STORE-BUYER-MEMBER", TierId = await db.Set<MembershipTier>().OrderBy(t => t.MinPoints).Select(t => t.Id).FirstAsync() });

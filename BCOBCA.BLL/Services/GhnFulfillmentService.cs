@@ -73,18 +73,23 @@ public sealed class GhnFulfillmentService(ICommerceStore store, GhnQuoteClient c
             // Verified COD delivery means the courier collected the customer's payment.
             // GHN remittance is a separate bank receipt; no extra collection flag is required.
             var codDelivery=input.Status=="delivered"&&await store.Set<Payment>().AnyAsync(p=>p.OrderId==order.Id&&p.PaymentMethod=="COD",ct);
-            if (codDelivery && verified.CodAmount > shipment.CollectedCodAmount && verified.CodAmount <= order.TotalAmount)
+            if (codDelivery && verified.CodAmount>0 && verified.CodAmount <= order.TotalAmount)
             {
                 // Keep a dated immutable collection ledger: late/partial collection must not rewrite prior periods.
                 var recordedAmount=await store.Set<CarrierCodCollection>().Where(c=>c.ShipmentId==shipment.Id).SumAsync(c=>c.Amount,ct);
-                if(recordedAmount==0 && shipment.CollectedCodAmount>0)store.Set<CarrierCodCollection>().Add(new(){ShipmentId=shipment.Id,Amount=shipment.CollectedCodAmount,CollectedAt=shipment.DeliveredAt??verifiedTime});
-                store.Set<CarrierCodCollection>().Add(new(){ShipmentId=shipment.Id,Amount=verified.CodAmount-shipment.CollectedCodAmount,CollectedAt=shipment.DeliveredAt??verifiedTime});
-                shipment.CollectedCodAmount = verified.CodAmount;
+                if(recordedAmount==0&&shipment.CollectedCodAmount>0)
+                {
+                    var original=await CarrierCollectionRules.Rows(store).SingleOrDefaultAsync(c=>c.Id==shipment.Id,ct);
+                    if(original!=null){store.Set<CarrierCodCollection>().Add(new(){ShipmentId=shipment.Id,Amount=original.Amount,CollectedAt=original.At});recordedAmount=original.Amount;}
+                }
+                if(verified.CodAmount>recordedAmount)store.Set<CarrierCodCollection>().Add(new(){ShipmentId=shipment.Id,Amount=verified.CodAmount-recordedAmount,CollectedAt=verified.UpdatedAt??DateTimeOffset.UtcNow});
+                if(verified.CodAmount>=recordedAmount)shipment.CollectedCodAmount = verified.CodAmount;
             }
             var siblings = await store.Set<Shipment>().Where(s => s.OrderId == order.Id).ToArrayAsync(ct);
             collected = siblings.Sum(s => s.CollectedCodAmount) == order.TotalAmount;
         }
         var changed = shipment.Status != input.Status;
+        if(!changed&&shipment.ProviderUpdatedAt==input.Time&&previousCollected==shipment.CollectedCodAmount)return;
         var recorded=await store.Set<ShipmentEvent>().AnyAsync(e=>e.ShipmentId==shipment.Id&&e.Type==type&&e.Status==input.Status&&e.OccurredAt==verifiedTime,ct);
         if(recorded&&previousCollected==shipment.CollectedCodAmount)return;
         if(!recorded)store.Set<ShipmentEvent>().Add(new ShipmentEvent { ShipmentId = shipment.Id, Type = type!, Status = input.Status, OccurredAt = verifiedTime });

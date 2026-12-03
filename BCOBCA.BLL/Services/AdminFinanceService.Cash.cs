@@ -87,7 +87,8 @@ public sealed partial class AdminFinanceService
             CreatedAt=l.CreatedAt,Category="CASH"};
         var refunds=from r in store.Set<Refund>() join payment in store.Set<Payment>() on r.PaymentId equals payment.Id
                     join order in store.Set<Order>() on payment.OrderId equals order.Id
-                    where r.Status=="COMPLETED"&&r.CompletedAt!=null&&(r.ActualCashAmount??r.Amount)>0
+                    where r.Status=="COMPLETED"&&r.CompletedAt!=null&&(r.ActualCashAmount??(r.Amount-r.ShippingDeductionAmount))>0
+                        && (payment.PaymentMethod=="COD"||store.Set<MarketplaceTransfer>().Any(t=>t.SubjectType=="REFUND"&&t.SubjectId==r.Id&&t.Status=="SUCCEEDED"))
                     select new FinanceRecordDto{
             Id=r.Id,
             Type="REFUND_PAID",
@@ -95,9 +96,9 @@ public sealed partial class AdminFinanceService
             OrderId=order.Id,
             StoreId=store.Set<OrderItem>().Where(i=>i.OrderId==order.Id).Select(i=>i.StoreId).Distinct().Count()==1?store.Set<OrderItem>().Where(i=>i.OrderId==order.Id).Select(i=>i.StoreId).FirstOrDefault():null,
             StoreName="Khách hàng",
-            Amount=-(r.ActualCashAmount??r.Amount),
+            Amount=-(r.ActualCashAmount??(r.Amount-r.ShippingDeductionAmount)),
             FeeAmount=r.RoundingDifference??0m,
-            SecondaryAmount=r.Amount,
+            SecondaryAmount=r.Amount-r.ShippingDeductionAmount,
             Status="COMPLETED",
             Reference=r.ProviderRefundCode,
             Reason=r.Reason,

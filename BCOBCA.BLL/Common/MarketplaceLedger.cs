@@ -38,5 +38,9 @@ public static class MarketplaceLedger
     public static IQueryable<Guid> DisputedOrderIds(ICommerceStore store) =>
         (from refund in store.Set<Refund>() join payment in store.Set<Payment>() on refund.PaymentId equals payment.Id
          where refund.Status == "PENDING" || refund.Status == "APPROVED" select payment.OrderId)
-        .Concat(store.Set<OrderComplaint>().Where(c => c.Status != "RESOLVED" && c.Status != "REJECTED").Select(c => c.OrderId));
+        .Concat(store.Set<OrderComplaint>().Where(c => c.Status != "RESOLVED" && c.Status != "REJECTED").Select(c => c.OrderId))
+        .Concat(from claim in store.Set<CarrierCompensation>() join shipment in store.Set<Shipment>() on claim.ShipmentId equals shipment.Id
+                where claim.Status=="OPEN" select shipment.OrderId)
+        .Concat(from fee in ShippingChargeRules.Fees(store) join shipment in store.Set<Shipment>() on fee.Charge.ShipmentId equals shipment.Id
+                where fee.At!=null&&fee.UnassignedCost>0 select shipment.OrderId);
 }

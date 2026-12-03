@@ -56,6 +56,7 @@ public sealed class SellerWalletTests
                 var settlement = new SellerSettlement { SellerOrderId = seller.Id,StoreId = shopId,BrandId = brand.Id,GrossAmount = 100000,FeeAmount = 5000,NetAmount = 95000,Status = status,CreatedAt = delivered,PaidAmount = status == "PAID" ? 95000 : 0 };
                 var shipment = new Shipment { OrderId = order.Id,Carrier = "GHN",TrackingCode = code,Status = "DELIVERED",DeliveredAt = delivered };
                 db.AddRange(order,payment,seller,settlement,shipment,new OrderItem { OrderId = order.Id,StoreId = shopId,BrandId = brand.Id,ProductId = product.Id,ProductName = product.Name,SKU = code,Quantity = 1,UnitPrice = 100000,TotalPrice = 100000 });
+                db.Add(new CarrierCodCollection{ShipmentId=shipment.Id,Amount=100000,CollectedAt=delivered});
                 return (order,payment,settlement,shipment);
             }
             var mature = Add("WALLET-READY",8,shop.Id);

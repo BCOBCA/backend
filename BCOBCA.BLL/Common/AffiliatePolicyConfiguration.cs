@@ -27,7 +27,7 @@ public static class AffiliatePolicyConfiguration
 
         // Publish an allowlist only. Unimplemented payout/priority settings cannot be made promises by metadata.
         return new(isApproved ? "APPROVED" : "DRAFT", version, updated, effective, approved,
-            Number("Affiliate:AttributionDays", 1, 90), Number("Affiliate:ApprovalHoldDays", 0, int.MaxValue),
+            Number("Affiliate:AttributionDays", 1, 90), SellerWalletRules.HoldDays,
             null, null, null, null, email, null, Text("OperatorName", 200), Text("OperatorAddress", 500));
     }
 }

@@ -15,6 +15,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options=>{
             await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();var data=await f.Add("LEGACY-FUNDING",3,quantity:2);
+            db.RemoveRange(await db.Set<AuditLog>().Where(a=>a.Action=="ORIGINAL_FUNDING_CAPTURED").ToArrayAsync());
             var order=await db.Orders.SingleAsync();order.TotalAmount=80000;order.DiscountAmount=20000;order.PlatformFeeRateSnapshot=null;
             var item=await db.OrderItems.SingleAsync();item.TotalPrice=80000;item.DiscountAmount=20000;
             (await db.Payments.SingleAsync()).Amount=80000;(await db.Shipments.SingleAsync()).CollectedCodAmount=80000;

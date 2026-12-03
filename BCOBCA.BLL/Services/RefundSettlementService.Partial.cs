@@ -39,10 +39,10 @@ public sealed partial class RefundSettlementService
         {
             var merchandise = await store.Set<OrderItem>().Where(i => i.OrderId == order.Id).SumAsync(i => i.TotalPrice,ct);
             var previous = await store.Set<Refund>().Where(r => r.PaymentId == refund.PaymentId && r.Status == "COMPLETED").ToArrayAsync(ct);
-            var targetPoints = merchandise <= 0 ? 0 : checked((long)decimal.Floor(earned.Points*Math.Min(merchandise,previous.Sum(r => r.Amount)+refund.Amount)/merchandise));
+            var targetPoints = merchandise <= 0 ? 0 : checked((long)decimal.Floor(earned.Points*Math.Min(merchandise,previous.Sum(r => r.Amount-r.ShippingRefundAmount)+RefundMoneyRules.Merchandise(refund))/merchandise));
             refund.ReversedPoints = targetPoints-previous.Sum(r => r.ReversedPoints);
-            if (member.TotalQualifiedSpend < refund.Amount) throw new BusinessException("Doanh số thành viên không khớp khoản hoàn.",409);
-            member.TotalQualifiedSpend -= refund.Amount;RewardLedger.Reverse(store,member,refund.ReversedPoints,refund.Id);
+            if (member.TotalQualifiedSpend < RefundMoneyRules.Merchandise(refund)) throw new BusinessException("Doanh số thành viên không khớp khoản hoàn.",409);
+            member.TotalQualifiedSpend -= RefundMoneyRules.Merchandise(refund);RewardLedger.Reverse(store,member,refund.ReversedPoints,refund.Id);
             await LoyaltyQueries.RefreshMembershipAsync(store,member,ct);
         }
         var itemIds = lines.Select(l => l.Item.Id).ToArray();

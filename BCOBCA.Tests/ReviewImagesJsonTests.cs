@@ -58,8 +58,8 @@ public sealed class ReviewImagesJsonTests
             var emptyItem = new OrderItem { OrderId = order.Id, ProductId = product.Id, BrandId = brand.Id, StoreId = product.StoreId, Quantity = 1 };
             db.Add(product);await db.SaveChangesAsync();
             await InsertHistoricalAsync(db,order,["DeliveredAt","ProtectionExpiresAt","SettledAt","PlatformFeeRateSnapshot","FinanceReviewRequired"]);
-            await InsertHistoricalAsync(db,item,["PlatformVoucherSubsidy"]);
-            await InsertHistoricalAsync(db,emptyItem,["PlatformVoucherSubsidy"]);
+            await InsertHistoricalAsync(db,item,["PlatformVoucherSubsidy","AffiliateCommissionRateSnapshot","AffiliateCommissionAmountSnapshot","AffiliateRankSnapshot","AffiliateRankNameSnapshot"]);
+            await InsertHistoricalAsync(db,emptyItem,["PlatformVoucherSubsidy","AffiliateCommissionRateSnapshot","AffiliateCommissionAmountSnapshot","AffiliateRankSnapshot","AffiliateRankNameSnapshot"]);
             var reviewId = Guid.NewGuid(); var emptyId = Guid.NewGuid(); var revision = Guid.NewGuid();
             foreach (var (id, itemId) in new[] { (reviewId, item.Id), (emptyId, emptyItem.Id) })
                 await db.Database.ExecuteSqlInterpolatedAsync($"""

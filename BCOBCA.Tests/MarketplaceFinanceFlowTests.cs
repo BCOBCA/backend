@@ -65,10 +65,22 @@ public sealed partial class MarketplaceFinanceFlowTests
             var item = new OrderItem { OrderId = order.Id,StoreId = Shop.Id,BrandId = Brand.Id,ProductId = Product.Id,VariantId = Variant.Id,ProductName = "Sản phẩm",SKU = code,Quantity = quantity,UnitPrice = 100000m/quantity,TotalPrice = 100000 };
             SellerSettlement? settlement = earnings ? new() { SellerOrderId = seller.Id,StoreId = Shop.Id,BrandId = Brand.Id,GrossAmount = 100000,FeeAmount = 5000,NetAmount = 95000,Status = "PENDING",CreatedAt = delivered } : null;
             db.AddRange(order,payment,shipment,seller,item);if (settlement != null) db.Add(settlement);
+            db.Add(new AuditLog{AccountId=BuyerAccount.Id,EntityType="Order",EntityId=order.Id,Action="ORIGINAL_FUNDING_CAPTURED",CreatedAt=order.CreatedAt});
+            if(paid&&method=="COD")db.Add(new ShipmentEvent{ShipmentId=shipment.Id,Type="switch_status",Status="delivered",OccurredAt=delivered});
             await db.SaveChangesAsync();db.ChangeTracker.Clear();return (order,payment,shipment,settlement,item);
         }
         public Task<Guid> Match(Shipment shipment,decimal amount,string reference,decimal cash,Guid[]? charges = null)
             => Ledger.ReconcileAsync(Admin.Id,new(reference,reference+"-bank",DateTimeOffset.UtcNow,cash,[new(shipment.Id,amount)],charges ?? [],"Đối chiếu chứng từ chuyển tiền thực tế"),default);
+        public async Task<Guid> RecordShopChargeAsync(BCOBCA.BLL.DTOs.ShippingChargeInput input)
+        {
+            var id=await Ledger.RecordChargeAsync(Admin.Id,input with{Payer="UNASSIGNED"},default);db.ChangeTracker.Clear();
+            if(!await db.Set<OrderComplaint>().AnyAsync(c=>c.Id==id)){
+                var orderId=await db.Shipments.Where(s=>s.Id==input.ShipmentId).Select(s=>s.OrderId).SingleAsync();
+                db.Add(new OrderComplaint{Id=id,OrderId=orderId,UserId=Buyer.Id,Subject="Verified shop-fault test case",Status="RESOLVED",Resolution=input.Reason,ResolvedAt=DateTimeOffset.UtcNow});
+                await db.SaveChangesAsync();db.ChangeTracker.Clear();
+            }
+            await Ledger.DecideShippingLiabilityAsync(Admin.Id,id,new(id,"SHOP_FAULT",input.Reference,input.Reason,"COMPLAINT",id),default);db.ChangeTracker.Clear();return id;
+        }
     }
     [Fact]
     public async Task CodCreditsOnceBeforeRemittanceAndWithdrawalReservesAvailableBalance()
@@ -103,12 +115,14 @@ public sealed partial class MarketplaceFinanceFlowTests
             await f.Ledger.DecideWithdrawalAsync(f.Admin.Id,id,new("PAID","Đã đối chiếu chuyển khoản thực tế","BANK-PAID-1"),default);
             await f.Ledger.DecideWithdrawalAsync(f.Admin.Id,id,new("PAID","Đã đối chiếu chuyển khoản thực tế","BANK-PAID-1"),default);
             Assert.Equal(1,await db.Set<ShopLedgerEntry>().CountAsync(l => l.Type == "WITHDRAW_PAID"));
-            await f.Ledger.RecordChargeAsync(f.Admin.Id,new(order.Shipment.Id,"CUSTOMER_RETURN","SHOP",20000,20000,"SHOP-RETURN-FEE","Kết luận shop chịu phí trả hàng"),default);
-            wallet = await f.Wallet.WalletAsync(f.Owner.Id,f.Shop.Id,new(),default);Assert.Equal(0,wallet.Summary.AvailableBalance);Assert.Equal(15000,wallet.Summary.DebtBalance);
+            await f.RecordShopChargeAsync(new(order.Shipment.Id,"CUSTOMER_RETURN","SHOP",20000,20000,"SHOP-RETURN-FEE","Kết luận shop chịu phí trả hàng"));
+            // Finalized shop fault includes both the actual outbound 30000 and
+            // actual return 20000; only the remaining wallet 5000 is recoverable now.
+            wallet = await f.Wallet.WalletAsync(f.Owner.Id,f.Shop.Id,new(),default);Assert.Equal(0,wallet.Summary.AvailableBalance);Assert.Equal(45000,wallet.Summary.DebtBalance);
             var next = await f.Add("COD-DEBT-RECOVERY");await f.Match(next.Shipment,100000,"GHN-RECOVERY",100000);
             Assert.True(await f.Ledger.SettleOneAsync(default));
-            wallet = await f.Wallet.WalletAsync(f.Owner.Id,f.Shop.Id,new(),default);Assert.Equal(80000,wallet.Summary.AvailableBalance);Assert.Equal(0,wallet.Summary.DebtBalance);
-            Assert.Equal(15000,await db.Set<ShopLedgerEntry>().Where(l => l.Type == "DEBT_OFFSET").SumAsync(l => l.OffsetAmount));
+            wallet = await f.Wallet.WalletAsync(f.Owner.Id,f.Shop.Id,new(),default);Assert.Equal(50000,wallet.Summary.AvailableBalance);Assert.Equal(0,wallet.Summary.DebtBalance);
+            Assert.Equal(45000,await db.Set<ShopLedgerEntry>().Where(l => l.Type == "DEBT_OFFSET").SumAsync(l => l.OffsetAmount));
             await Assert.ThrowsAsync<BusinessException>(() => f.Reports.OverviewAsync(f.Owner.Id,period,default));
         });
     }

@@ -121,7 +121,7 @@ public sealed class ProductAffiliateFlowTests
             Assert.Single(await db.AffiliateCommissions.ToListAsync());
             var history = (await finance.CommissionsAsync(other.User.Id, new CatalogQuery(), default)).Items.Single();
             Assert.Equal(order.OrderCode, history.OrderCode); Assert.Equal("Linked product", history.ProductName);
-            await finance.ApproveCommissionAsync(other.User.AccountId, commission.Id, default);
+            await TestOrders.ApproveLegacyCommissionAsync(store,finance,other.User.AccountId,commission.Id);
             await new WithdrawalConfigurationService(store).UpdateAsync(other.User.AccountId, new(0m, 1m, 50000000m, WithdrawalConfiguration.InitialRevision), default);
             var withdrawal = await finance.WithdrawAsync(other.User.Id, "payout", new(700, "Test bank", "123456789", "TEST OWNER"), default);
             await finance.SetWithdrawalStatusAsync(other.User.AccountId, withdrawal, new("APPROVED"), default);
@@ -146,7 +146,7 @@ public sealed class ProductAffiliateFlowTests
             foreach (var status in new[] { "CONFIRMED", "READY", "SHIPPING" }) await orders.TransitionAsync(other.User.AccountId, recovered.Id, new(status), default);
             await TestOrders.CompleteLegacyAsync(store,config,finance,other.User.AccountId,recovered.Id);
             var newCommission = await db.AffiliateCommissions.SingleAsync(x => x.Status == "PENDING"); Assert.Equal(700, newCommission.CommissionAmount);
-            await finance.ApproveCommissionAsync(other.User.AccountId, newCommission.Id, default);
+            await TestOrders.ApproveLegacyCommissionAsync(store,finance,other.User.AccountId,newCommission.Id);
             Assert.Equal(0, (await db.AffiliateWallets.SingleAsync(x => x.AffiliateProfileId == commission.AffiliateProfileId)).DebtBalance);
             await orders.AddAsync(buyer.User.Id, new(product.Id, variant.Id, 1), default);
             var cancelled = await orders.CheckoutAsync(buyer.User.Id, "cancelled-affiliate", new(address.Id), default, visit.Token);
@@ -178,24 +178,34 @@ public sealed class ProductAffiliateFlowTests
             var outsiderAddress = await member.SaveAddressAsync(outsider.User.Id, null, new AddressRequest("Outsider", "0908888888", "79", "001", "Race address", true), default);
             var outsiderVisit = await links.TrackAsync(first.Code, null, null, default);
             await orders.AddAsync(buyer.User.Id, new(product.Id, variant.Id, 1), default);
-            var raceFirst = await orders.CheckoutAsync(buyer.User.Id, "race-first", new(address.Id), default, visit.Token);
             await orders.AddAsync(outsider.User.Id, new(product.Id, raceVariant.Id, 1), default);
-            var raceSecond = await orders.CheckoutAsync(outsider.User.Id, "race-second", new(outsiderAddress.Id), default, outsiderVisit.Token);
+            var barrier = new BudgetReadBarrier();
+            async Task<OrderDto?> Place(Guid userId,Guid addressId,string key,string token,bool synchronize){
+                var builder=new DbContextOptionsBuilder<ApplicationDbContext>().UseNpgsql(connection);
+                if(synchronize)builder.AddInterceptors(barrier);
+                await using var concurrent=new ApplicationDbContext(builder.Options);var concurrentStore=new CommerceStore(concurrent);
+                try{return await TestOrders.Create(concurrentStore,config,new FinanceService(concurrentStore,config)).CheckoutAsync(userId,key,new(addressId),default,token);}
+                catch(Exception ex)when(DatabaseConflicts.IsConcurrency(ex)||ex is BusinessException{StatusCode:409}){return null;}
+            }
+            var placed=await Task.WhenAll(Place(buyer.User.Id,address.Id,"race-first",visit.Token,true),Place(outsider.User.Id,outsiderAddress.Id,"race-second",outsiderVisit.Token,true));
+            Assert.Equal(2,barrier.Hits);Assert.Single(placed,order=>order!=null);
+            var raceFirst=placed[0]??await Place(buyer.User.Id,address.Id,"race-first",visit.Token,false)??throw new InvalidOperationException("First checkout retry failed");
+            var raceSecond=placed[1]??await Place(outsider.User.Id,outsiderAddress.Id,"race-second",outsiderVisit.Token,false)??throw new InvalidOperationException("Second checkout retry failed");
+            Assert.Equal(700,await db.OrderItems.Where(i=>i.OrderId==raceFirst.Id||i.OrderId==raceSecond.Id).SumAsync(i=>i.AffiliateCommissionAmountSnapshot??0));
             foreach (var raceOrder in new[] { raceFirst, raceSecond })
                 foreach (var status in new[] { "CONFIRMED", "READY", "SHIPPING" }) await orders.TransitionAsync(other.User.AccountId, raceOrder.Id, new(status), default);
-            var barrier = new BudgetReadBarrier();
-            async Task<bool> Complete(Guid orderId, bool synchronize)
+            async Task<bool> Complete(Guid orderId)
             {
                 var builder = new DbContextOptionsBuilder<ApplicationDbContext>().UseNpgsql(connection);
-                if (synchronize) builder.AddInterceptors(barrier);
                 await using var concurrent = new ApplicationDbContext(builder.Options);
                 var concurrentStore = new CommerceStore(concurrent);
                 try { await TestOrders.CompleteLegacyAsync(concurrentStore,config,new FinanceService(concurrentStore,config),other.User.AccountId,orderId); return true; }
                 catch (Exception ex) when (DatabaseConflicts.IsConcurrency(ex)) { return false; }
             }
-            var results = await Task.WhenAll(Complete(raceFirst.Id, true), Complete(raceSecond.Id, true));
-            Assert.Equal(2, barrier.Hits); Assert.Single(results, value => value);
-            Assert.True(await Complete(results[0] ? raceSecond.Id : raceFirst.Id, false));
+            var results = await Task.WhenAll(Complete(raceFirst.Id), Complete(raceSecond.Id));
+            Assert.Contains(true,results);
+            if(!results[0])Assert.True(await Complete(raceFirst.Id));
+            if(!results[1])Assert.True(await Complete(raceSecond.Id));
             Assert.Equal(1400, await db.AffiliateCommissions.Where(x => x.Status != "REVERSED").SumAsync(x => x.CommissionAmount));
             await links.SetProductPolicyAsync(other.User.AccountId, product.Id, new(false), default);
             await Assert.ThrowsAsync<BusinessException>(() => links.CreateAsync(owner.User.Id, product.Id, default));
@@ -214,7 +224,7 @@ public sealed class ProductAffiliateFlowTests
         public int Hits => hits;
         public override async ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command, CommandExecutedEventData eventData, DbDataReader result, CancellationToken cancellationToken = default)
         {
-            if (command.CommandText.Contains("AffiliateCommissions", StringComparison.Ordinal) && command.CommandText.Contains("GROUP BY", StringComparison.Ordinal))
+            if (command.CommandText.Contains("AffiliateCommissionAmountSnapshot\" IS NOT NULL", StringComparison.Ordinal))
             {
                 if (Interlocked.Increment(ref hits) == 2) released.TrySetResult();
                 await released.Task.WaitAsync(TimeSpan.FromSeconds(15), cancellationToken);

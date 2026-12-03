@@ -33,7 +33,12 @@ internal static class TestOrders
             // These compatibility fixtures represent recorded carrier collection, not an
             // admin boolean inventing a customer payment without collection data.
             var amounts=BCOBCA.BLL.Common.CommerceRules.AllocateDiscount(Enumerable.Repeat(payment.Amount,shipments.Length).ToArray(),payment.Amount,2);
-            for(var i=0;i<shipments.Length;i++){shipments[i].Carrier="GHN";shipments[i].CollectedCodAmount=amounts[i];}
+            for(var i=0;i<shipments.Length;i++)
+            {
+                shipments[i].Carrier="GHN";shipments[i].CollectedCodAmount=amounts[i];
+                var recorded=await store.Set<CarrierCodCollection>().Where(c=>c.ShipmentId==shipments[i].Id).SumAsync(c=>c.Amount);
+                if(amounts[i]>recorded)store.Set<CarrierCodCollection>().Add(new(){ShipmentId=shipments[i].Id,Amount=amounts[i]-recorded,CollectedAt=shipments[i].DeliveredAt!.Value});
+            }
         }
         await store.SaveChangesAsync(default);
         await Create(store,config,finance).TransitionAsync(admin,id,new OrderStatusRequest("DELIVERED",true),default);
@@ -44,6 +49,26 @@ internal static class TestOrders
 
     public static async Task ReloadSettlementsAsync(BCOBCA.DAL.Context.ApplicationDbContext db)
     { foreach(var entry in db.ChangeTracker.Entries<SellerSettlement>().ToArray()) await entry.ReloadAsync(); }
+
+    // Historical wallet/refund characterization only: these fixtures explicitly represent
+    // an approval persisted before the seven-day policy. Current approval/release timing
+    // is exercised without this helper in AffiliateProtection tests.
+    public static async Task ApproveLegacyCommissionAsync(ICommerceStore store,IFinanceService finance,Guid actor,Guid id)
+    {
+        await using(var tx=await store.BeginTransactionAsync(default)){
+            var commission=await store.Set<AffiliateCommission>().SingleAsync(c=>c.Id==id);
+            if(commission.Status=="PENDING"){
+                var wallet=await store.Set<AffiliateWallet>().SingleAsync(w=>w.AffiliateProfileId==commission.AffiliateProfileId);
+                var amount=commission.CommissionAmount-commission.ReversedAmount;wallet.PendingBalance-=amount;
+                commission.Status="APPROVED";commission.ApprovedAt=DateTimeOffset.UtcNow;
+                BCOBCA.BLL.Common.WalletLedger.Entry(store,wallet,"PENDING_DEBIT",-amount,wallet.PendingBalance,"Commission",id);
+                BCOBCA.BLL.Common.WalletLedger.CreditAvailable(store,wallet,amount,"Commission",id);
+                await store.SaveChangesAsync(default);
+            }
+            await tx.CommitAsync();
+        }
+        await finance.ApproveCommissionAsync(actor,id,default);
+    }
 
     private sealed class TestShipping(IConfiguration config) : IShippingQuoteService
     {

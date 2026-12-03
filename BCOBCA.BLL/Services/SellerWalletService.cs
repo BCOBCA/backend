@@ -32,6 +32,8 @@ public sealed class SellerWalletService(ICommerceStore store) : ISellerWalletSer
         var now = DateTimeOffset.UtcNow;
         var deliveries = SellerWalletRules.DeliveryRecords(store).GroupBy(s => s.OrderId).Select(g => new { OrderId = g.Key, At = g.Max(s => s.DeliveredAt) });
         var disputedOrders = MarketplaceLedger.DisputedOrderIds(store);
+        var eligiblePayments=CarrierCollectionRules.EarnedPayments(store);
+        var provisionalFunding=PlatformFeeRules.ProvisionalFundingOrderIds(store);
         var source = from settlement in store.Set<SellerSettlement>().AsNoTracking()
                      join seller in store.Set<SellerOrder>() on settlement.SellerOrderId equals seller.Id
                      join order in store.Set<Order>() on seller.OrderId equals order.Id
@@ -40,10 +42,12 @@ public sealed class SellerWalletService(ICommerceStore store) : ISellerWalletSer
                      where settlement.StoreId == storeId && seller.StoreId == storeId
                      let deliveredAt = delivery.At ?? order.DeliveredAt ?? order.CompletedAt
                      let activeReturn = disputedOrders.Contains(order.Id)
+                     let verifiedPayment=eligiblePayments.Any(e=>e.Payment.OrderId==order.Id)
                      let earning = settlement.Status == "PENDING" && (order.Status == "DELIVERED" || order.Status == "COMPLETED") && (order.PaymentStatus == "PAID" || order.PaymentStatus == "PARTIALLY_REFUNDED")
+                         &&verifiedPayment
                      select new { settlement.Id, OrderId = order.Id, order.OrderCode, settlement.GrossAmount, settlement.FeeAmount, NetAmount = settlement.NetAmount-settlement.RefundedNet,
-                         DeliveredAt = deliveredAt, ActiveReturn = activeReturn, settlement.CreatedAt, Earning = earning,PendingEarning = earning && settlement.SettledAt == null,
-                         Status = settlement.Status == "PAID" ? "PAID" : !earning ? "CANCELLED" : order.FinanceReviewRequired ? "FINANCE_REVIEW" : activeReturn ? "RETURN_HOLD" : settlement.SettledAt != null ? "AVAILABLE" : "PENDING" };
+                         DeliveredAt = deliveredAt, ActiveReturn = activeReturn, settlement.CreatedAt, Earning = earning,PendingEarning = earning && settlement.SettledAt == null&&!provisionalFunding.Contains(order.Id),
+                         Status = settlement.Status == "PAID" ? "PAID" : !verifiedPayment&&(order.PaymentStatus=="PAID"||order.PaymentStatus=="PARTIALLY_REFUNDED") ? "FINANCE_REVIEW" : !earning ? "CANCELLED" : order.FinanceReviewRequired||provisionalFunding.Contains(order.Id) ? "FINANCE_REVIEW" : activeReturn ? "RETURN_HOLD" : settlement.SettledAt != null ? "AVAILABLE" : "PENDING" };
         var available = await MarketplaceLedger.NetAsync(store,storeId,ct);
         var pending = await source.Where(s => s.PendingEarning).SumAsync(s => (decimal?)s.NetAmount, ct) ?? 0;
         var debt = await (from adjustment in store.Set<SellerSettlementAdjustment>().AsNoTracking()

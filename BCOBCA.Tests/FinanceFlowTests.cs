@@ -113,7 +113,7 @@ public sealed class FinanceFlowTests
             Assert.Equal(0.1m, (await db.AffiliateCommissions.AsNoTracking().SingleAsync()).CommissionRate);
             Assert.Equal(10000, (await db.AffiliateCommissions.AsNoTracking().SingleAsync()).CommissionAmount);
             await loyalty.UpdateAffiliateRanksAsync(referrer.User.AccountId, new(originalRanks), default);
-            await finance.ApproveCommissionAsync(referrer.User.AccountId, commission.Id, default);
+            await TestOrders.ApproveLegacyCommissionAsync(store,finance,referrer.User.AccountId,commission.Id);
             await finance.ApproveCommissionAsync(referrer.User.AccountId, commission.Id, default);
             Assert.Equal(10000, wallet.AvailableBalance); Assert.Equal(0, wallet.PendingBalance);
             var settingsService = new WithdrawalConfigurationService(store);
@@ -218,7 +218,7 @@ public sealed class FinanceFlowTests
             await Assert.ThrowsAsync<BusinessException>(() => finance.ApproveCommissionAsync(referrer.User.AccountId, nextCommission.Id, default));
             await TestOrders.ReloadSettlementsAsync(db);
             await refunds.SetRefundStatusAsync(referrer.User.AccountId, disputed, new RefundStatusRequest("REJECTED"), default);
-            await finance.ApproveCommissionAsync(referrer.User.AccountId, nextCommission.Id, default);
+            await TestOrders.ApproveLegacyCommissionAsync(store,finance,referrer.User.AccountId,nextCommission.Id);
             Assert.Equal(0, wallet.DebtBalance); Assert.Equal(4000, wallet.AvailableBalance);
             var nextSettlement = await db.SellerSettlements.SingleAsync(x => x.Status == "PENDING");
             await db.Entry(nextSettlement).ReloadAsync();

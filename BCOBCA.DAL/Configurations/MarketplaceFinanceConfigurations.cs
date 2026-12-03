@@ -48,7 +48,7 @@ public sealed class ShippingChargeConfiguration : IEntityTypeConfiguration<Shipp
 {
     public void Configure(EntityTypeBuilder<ShippingCharge> b)
     {
-        b.ToTable("ShippingCharges",t => t.HasCheckConstraint("CK_ShippingCharge_Amounts","\"EstimatedAmount\" >= 0 AND (\"ActualAmount\" IS NULL OR \"ActualAmount\" >= 0) AND \"OffsetAmount\" >= 0 AND \"CashPaidAmount\" >= 0 AND \"OffsetAmount\" + \"CashPaidAmount\" <= COALESCE(\"ActualAmount\",0)"));
+        b.ToTable("ShippingCharges",t => t.HasCheckConstraint("CK_ShippingCharge_Amounts","\"EstimatedAmount\" >= 0 AND (\"ActualAmount\" IS NULL OR \"ActualAmount\" >= 0) AND \"OffsetAmount\" >= 0 AND \"CashPaidAmount\" >= 0"));
         b.HasKey(x => x.Id);FinanceColumns.Amounts(b);b.Property(x => x.Reference).HasMaxLength(150);b.HasIndex(x => x.Reference).IsUnique();b.Property(x => x.Version).IsRowVersion();
         b.HasOne<Shipment>().WithMany().HasForeignKey(x => x.ShipmentId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<Store>().WithMany().HasForeignKey(x => x.StoreId).OnDelete(DeleteBehavior.Restrict);

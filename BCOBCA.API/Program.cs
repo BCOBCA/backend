@@ -62,7 +62,8 @@ builder.Services.AddHttpClient<PushDeliveryService>(client => client.Timeout = T
 builder.Services.AddHostedService<CommerceDeliveryWorker>();
 builder.Services.AddScoped<IAccountSecurityService, AccountSecurityService>();
 builder.Services.AddScoped<IAdminCatalogService, AdminCatalogService>();
-builder.Services.AddScoped<IFinanceService, FinanceService>();
+builder.Services.AddScoped<FinanceService>();
+builder.Services.AddScoped<IFinanceService>(services=>services.GetRequiredService<FinanceService>());
 builder.Services.AddScoped<IRefundSettlementService, RefundSettlementService>();
 builder.Services.AddScoped<ISellerWalletService, SellerWalletService>();
 builder.Services.AddScoped<MarketplaceLedgerService>();

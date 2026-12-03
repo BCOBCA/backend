@@ -49,7 +49,7 @@ public sealed partial class MarketplaceLedgerService
             var charge=await store.Set<ShippingCharge>().AsNoTracking().SingleOrDefaultAsync(c=>c.Id==line.ChargeId,ct)??throw new BusinessException("Không tìm thấy khoản phí.",404);
             var shipment=await store.Set<Shipment>().AsNoTracking().SingleAsync(s=>s.Id==charge.ShipmentId,ct);
             var fee=await ShippingChargeRules.Fees(store).AsNoTracking().SingleAsync(f=>f.Charge.Id==charge.Id,ct);
-            if(shipment.Carrier!="GHN" || charge.Payer is "CARRIER" or "UNASSIGNED" || charge.StoreId==null || fee.At==null
+            if(shipment.Carrier!="GHN" || charge.Payer is "CARRIER" || charge.StoreId==null || fee.At==null
                 || CommerceRules.VietnamDate(fee.At.Value)>input.To || line.Amount>fee.Amount-charge.OffsetAmount-charge.CashPaidAmount)
                 throw new BusinessException("Phí chưa phát sinh, chưa rõ trách nhiệm, ngoài kỳ hoặc vượt số còn phải trả.",409);
             await MarketplaceLedger.CoordinateAsync(store,charge.StoreId.Value,ct);

@@ -68,6 +68,29 @@ public sealed class MarketplaceFinanceController(AdminFinanceService reports,Mar
     public async Task<IActionResult> CarrierBatch(Guid id,CancellationToken ct) => Ok(ApiResponse<CarrierBatchDetailDto>.Ok(await ledger.CarrierBatchAsync(Actor,id,ct)));
     [HttpPost("shipping-charges")]
     public async Task<IActionResult> Charge(ShippingChargeInput input,CancellationToken ct) => StatusCode(201,ApiResponse<ResourceIdDto>.Ok(new(await ledger.RecordChargeAsync(Actor,input,ct))));
+    [HttpPost("shipping-charges/{id:guid}/invoice-adjustments")]
+    public async Task<IActionResult> ShippingInvoice(Guid id,ShippingInvoiceAdjustmentInput input,CancellationToken ct)
+    {await ledger.AdjustShippingInvoiceAsync(Actor,id,input,ct);return Ok(ApiResponse<object>.Ok(new{}));}
+    [HttpPost("shipping-charges/{id:guid}/liability")]
+    public async Task<IActionResult> ShippingLiability(Guid id,ShippingLiabilityInput input,CancellationToken ct)
+    {await ledger.DecideShippingLiabilityAsync(Actor,id,input,ct);return Ok(ApiResponse<object>.Ok(new{}));}
+    [HttpPost("shipping-charges/{id:guid}/customer-deduction")]
+    public async Task<IActionResult> ShippingDeduction(Guid id,ShippingDeductionInput input,CancellationToken ct)
+    {await ledger.DeductCustomerReturnFeeAsync(Actor,id,input,ct);return Ok(ApiResponse<object>.Ok(new{}));}
+    [HttpPost("shipping-charges/{id:guid}/customer-deduction-release")]
+    public async Task<IActionResult> ReleaseShippingDeduction(Guid id,ShippingDeductionInput input,CancellationToken ct)
+    {await ledger.ReleaseCustomerReturnDeductionAsync(Actor,id,input,ct);return Ok(ApiResponse<object>.Ok(new{}));}
+    [HttpGet("shipping-charges/{id:guid}/history")]
+    public async Task<IActionResult> ShippingHistory(Guid id,CancellationToken ct)
+    {Response.Headers.CacheControl="no-store";return Ok(ApiResponse<ShippingChargeHistoryDto[]>.Ok(await ledger.ShippingHistoryAsync(Actor,id,ct)));}
+    [HttpGet("shipping-charges/{id:guid}")]
+    public async Task<IActionResult> ShippingDetail(Guid id,CancellationToken ct)
+    {Response.Headers.CacheControl="no-store";return Ok(ApiResponse<ShippingChargeDetailDto>.Ok(await ledger.ShippingDetailAsync(Actor,id,ct)));}
+    [HttpGet("closed-periods")]
+    public async Task<IActionResult> ClosedPeriods(CancellationToken ct)=>Ok(ApiResponse<ClosedFinancePeriodDto[]>.Ok(await ledger.ClosedPeriodsAsync(Actor,ct)));
+    [HttpPost("closed-periods")]
+    public async Task<IActionResult> ClosePeriod(CloseFinancePeriodInput input,CancellationToken ct)
+    {await ledger.ClosePeriodAsync(Actor,input,ct);return Ok(ApiResponse<object>.Ok(new{}));}
     [HttpPost("carrier-claims")]
     public async Task<IActionResult> Claim(CarrierClaimInput input,CancellationToken ct) => StatusCode(201,ApiResponse<ResourceIdDto>.Ok(new(await ledger.ClaimAsync(Actor,input,ct))));
     [HttpPut("carrier-claims/{id:guid}/status")]

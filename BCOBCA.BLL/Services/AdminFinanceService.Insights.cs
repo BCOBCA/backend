@@ -41,6 +41,8 @@ public sealed partial class AdminFinanceService
             return new FinanceAnalyticDay(day.Date,econ?.Revenue??0,econ?.Cost??0,Math.Max(0,outstanding),onlineDays.FirstOrDefault(d=>d.Day==date)?.Amount??0,c);
         }).ToArray();
         var alerts=new List<FinanceAlertDto>();var b=overview.Balances;
+        if(b["shippingInvoicePendingCount"]>0)alerts.Add(new("SHIPPING_QUOTES","Vận đơn chờ phí GHN thực tế",0,(int)b["shippingInvoicePendingCount"],"SHIPPING_QUOTES","ALL","warning"));
+        if(b["unassignedShippingFees"]>0)alerts.Add(new("UNASSIGNED_SHIPPING","Phí vận chuyển chờ xác định trách nhiệm",b["unassignedShippingFees"],0,"UNASSIGNED_SHIPPING","ALL","warning"));
         var withdrawals=store.Set<ShopWithdrawal>().Where(w=>w.CreatedAt<at&&(w.CompletedAt==null||w.CompletedAt>=at));if(q.StoreId!=null)withdrawals=withdrawals.Where(w=>w.StoreId==q.StoreId);
         if(b["withdrawalReserved"]>0)alerts.Add(new("WITHDRAWALS","Yêu cầu rút tiền cần xử lý",b["withdrawalReserved"],await withdrawals.CountAsync(ct),"WITHDRAWALS","ACTIVE","warning"));
         if(b["refundPending"]>0)alerts.Add(new("REFUNDS","Hoàn tiền cần xử lý",b["refundPending"],0,"REFUNDS","ACTIVE","warning"));

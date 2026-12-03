@@ -2,6 +2,10 @@ namespace BCOBCA.DAL.Entities;
 
 public sealed class OrderItem
 {
+    public decimal? AffiliateCommissionRateSnapshot { get; set; }
+    public decimal? AffiliateCommissionAmountSnapshot { get; set; }
+    public int? AffiliateRankSnapshot { get; set; }
+    public string? AffiliateRankNameSnapshot { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid OrderId { get; set; }
     public Guid ProductId { get; set; }

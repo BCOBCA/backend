@@ -47,22 +47,29 @@ public sealed partial class MarketplaceLedgerService(ICommerceStore store,IConfi
     public async Task<Guid> RecordChargeAsync(Guid actor,ShippingChargeInput input,CancellationToken ct)
     {
         Reference(input.Reference);Reason(input.Reason);MarketplaceMoneyRules.Money(input.EstimatedAmount);if (input.ActualAmount is decimal actual) MarketplaceMoneyRules.Money(actual);
-        input=input with { ActualAmount=input.ActualAmount??input.EstimatedAmount };
+        // A quote is not an invoice, especially when a return service never occurs.
+        if(input.ActualAmount==null)throw new BusinessException("Cần số phí thực tế có chứng từ; không dùng phí ước tính để ghi nhận nghĩa vụ hoặc khấu trừ ví shop.",409);
+        input=input with{Reference=input.Reference.Trim(),Reason=input.Reason.Trim()};
         if (input.Kind is not ("OUTBOUND" or "RETURN_TO_SENDER" or "CUSTOMER_RETURN" or "REDELIVERY" or "COD" or "TRANSFER" or "SURCHARGE")
             || input.Payer is not ("PLATFORM" or "SHOP" or "CUSTOMER" or "CARRIER" or "UNASSIGNED")) throw new BusinessException("Loại phí hoặc bên chịu phí không hợp lệ.");
+        if(input.Payer is "SHOP" or "CUSTOMER")throw new BusinessException("Ghi phí ở trạng thái chờ xác định trách nhiệm, sau đó xác nhận kết luận và bằng chứng chính sách trước khi thu hồi từ shop/khách.",409);
         await using var tx = await store.BeginTransactionAsync(ct);await RequireAdminAsync(actor,ct);
+        await FinancialPeriodRules.RequireOpenAsync(store,DateTimeOffset.UtcNow,ct);
         var existing = await store.Set<ShippingCharge>().SingleOrDefaultAsync(c => c.Reference == input.Reference,ct);
         if (existing != null)
         {
             if (existing.ShipmentId != input.ShipmentId || existing.Kind != input.Kind || existing.EstimatedAmount != input.EstimatedAmount) throw new BusinessException("Mã phí đã được sử dụng.",409);
             if (existing.ActualAmount != null)
             { if (existing.ActualAmount != input.ActualAmount || existing.Payer != input.Payer) throw new BusinessException("Phí đã ghi nhận, cần tạo điều chỉnh có lịch sử.",409);return existing.Id; }
-            existing.ActualAmount = input.ActualAmount;existing.ActualConfirmedAt = DateTimeOffset.UtcNow;existing.Payer = input.Payer;existing.Reason = input.Reason.Trim();existing.ActorAccountId = actor;
-            if (input.Payer == "SHOP" && input.ActualAmount > 0 && existing.StoreId != null)
-            {
-                await MarketplaceLedger.CoordinateAsync(store,existing.StoreId.Value,ct);
-                MarketplaceLedger.Post(store,existing.StoreId.Value,"SHIPPING_DEBIT",-input.ActualAmount.Value,"charge:"+existing.Id,input.Reason,actor: actor,sourceId: existing.Id);
-            }
+            if(await store.Set<AuditLog>().AnyAsync(a=>a.EntityType=="ShippingCharge"&&a.EntityId==existing.Id&&a.Action=="SHIPPING_QUOTE_CAPTURED",ct))
+                throw new BusinessException("Cần xác nhận hóa đơn GHN bằng mã hóa đơn, chứng từ và ngày ghi nhận tại mục điều chỉnh hóa đơn.",409);
+            if(existing.Payer!=input.Payer)throw new BusinessException("Cần quyết định trách nhiệm riêng; không thay đổi phân bổ gốc khi xác nhận hóa đơn.",409);
+            var state=await ShippingStateAsync(actor,existing.Id,null,ct);
+            await MarketplaceLedger.CoordinateAsync(store,existing.StoreId!.Value,ct);
+            await ShippingMovementAsync(actor,existing,state.Order,state.Last,"INVOICE","shipping-confirm:"+existing.Id,input.ActualAmount!.Value-state.Fee.Amount,
+                Allocation(state.Fee),ScaleAllocation(Allocation(state.Fee),state.Fee.Amount,input.ActualAmount.Value),DateTimeOffset.UtcNow,
+                "INVOICE_CONFIRMATION",input.Reference,JsonSerializer.Serialize(input),input.Reason,ct);
+            existing.ActualAmount = input.ActualAmount;existing.ActualConfirmedAt = DateTimeOffset.UtcNow;existing.Reason = input.Reason.Trim();existing.ActorAccountId = actor;
             Audit(actor,"CONFIRM_SHIPPING_CHARGE",existing.Id);await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);return existing.Id;
         }
         var shipment = await store.Set<Shipment>().SingleOrDefaultAsync(s => s.Id == input.ShipmentId,ct) ?? throw new BusinessException("Không tìm thấy vận đơn.",404);
@@ -72,11 +79,11 @@ public sealed partial class MarketplaceLedgerService(ICommerceStore store,IConfi
         if (shops.Length != 1 || shops[0] == null) throw new BusinessException("Cần xác minh cửa hàng của vận đơn.",409);
         var charge = new ShippingCharge { ShipmentId = shipment.Id,StoreId = shops[0],Kind = input.Kind,Payer = input.Payer,Reference = input.Reference,EstimatedAmount = input.EstimatedAmount,ActualAmount = input.ActualAmount,ActualConfirmedAt = input.ActualAmount != null ? DateTimeOffset.UtcNow : null,Reason = input.Reason.Trim(),ActorAccountId = actor };
         store.Set<ShippingCharge>().Add(charge);
-        if (input.Payer == "SHOP" && input.ActualAmount > 0)
-        {
-            await MarketplaceLedger.CoordinateAsync(store,shops[0]!.Value,ct);
-            MarketplaceLedger.Post(store,shops[0]!.Value,"SHIPPING_DEBIT",-input.ActualAmount.Value,"charge:"+charge.Id,input.Reason,shipment.OrderId,actor: actor);
-        }
+        store.Set<ShippingChargeEvent>().Add(new(){ShippingChargeId=charge.Id,Kind="BASELINE",Reference="shipping-baseline:"+charge.Id,
+            Amount=input.ActualAmount!.Value,PlatformCost=input.Payer=="PLATFORM"?input.ActualAmount.Value:0,
+            UnassignedLiability=input.Payer=="UNASSIGNED"?input.ActualAmount.Value:0,CarrierLiability=input.Payer=="CARRIER"?input.ActualAmount.Value:0,
+            OccurredAt=charge.ActualConfirmedAt!.Value,ActorAccountId=actor,Cause="VERIFIED_INVOICE",EvidenceReference=input.Reference,
+            DetailsJson=JsonSerializer.Serialize(input)});
         Audit(actor,"RECORD_SHIPPING_CHARGE",charge.Id);await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);return charge.Id;
     }
     public async Task<Guid> ReconcileAsync(Guid actor,CarrierBatchInput input,CancellationToken ct)
@@ -139,7 +146,7 @@ public sealed partial class MarketplaceLedgerService(ICommerceStore store,IConfi
         if (await store.Set<ShopLedgerEntry>().AnyAsync(e => e.Reference == "carrier-cash:"+input.Reference,ct)) throw new BusinessException("Mã chi phí đã được ghi nhận.",409);
         var charge = await store.Set<ShippingCharge>().SingleOrDefaultAsync(c => c.Id == id,ct) ?? throw new BusinessException("Không tìm thấy khoản phí.",404);
         var fee = await ShippingChargeRules.Fees(store).AsNoTracking().SingleAsync(f=>f.Charge.Id==id,ct);
-        if (charge.Payer is "CARRIER" or "UNASSIGNED" || fee.At == null || input.Amount <= 0 || input.Amount > fee.Amount-charge.OffsetAmount-charge.CashPaidAmount || charge.StoreId == null) throw new BusinessException("Khoản phí chưa phát sinh, không thuộc trách nhiệm sàn hoặc số tiền vượt phí còn phải trả.",409);
+        if (charge.Payer is "CARRIER" || fee.At == null || input.Amount <= 0 || input.Amount > fee.Amount-charge.OffsetAmount-charge.CashPaidAmount || charge.StoreId == null) throw new BusinessException("Khoản phí chưa phát sinh, không thuộc trách nhiệm sàn hoặc số tiền vượt phí còn phải trả.",409);
         await MarketplaceLedger.CoordinateAsync(store,charge.StoreId.Value,ct);charge.ActualAmount??=fee.Amount;charge.ActualConfirmedAt??=fee.At;charge.CashPaidAmount += input.Amount;
         MarketplaceLedger.Post(store,charge.StoreId.Value,"CARRIER_CASH",0,"carrier-cash:"+input.Reference,input.Reason,cash: -input.Amount,actor: actor,sourceId: id);
         Audit(actor,"PAY_CARRIER_CHARGE",id);await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);

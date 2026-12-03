@@ -1544,6 +1544,40 @@ namespace BCOBCA.DAL.Migrations
                         });
                 });
 
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ClosedFinancePeriod", b =>
+                {
+                    b.Property<DateOnly>("Month")
+                        .HasColumnType("date");
+
+                    b.Property<DateTimeOffset>("ClosedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ClosedByAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<string>("Reference")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.HasKey("Month");
+
+                    b.HasIndex("ClosedByAccountId");
+
+                    b.HasIndex("Reference")
+                        .IsUnique();
+
+                    b.ToTable("ClosedFinancePeriods", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ClosedFinancePeriod_FirstDay", "EXTRACT(DAY FROM \"Month\") = 1");
+                        });
+                });
+
             modelBuilder.Entity("BCOBCA.DAL.Entities.DailyCheckIn", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2435,6 +2469,21 @@ namespace BCOBCA.DAL.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<decimal?>("AffiliateCommissionAmountSnapshot")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal?>("AffiliateCommissionRateSnapshot")
+                        .HasPrecision(7, 4)
+                        .HasColumnType("numeric(7,4)");
+
+                    b.Property<string>("AffiliateRankNameSnapshot")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<int?>("AffiliateRankSnapshot")
+                        .HasColumnType("integer");
+
                     b.Property<Guid>("BrandId")
                         .HasColumnType("uuid");
 
@@ -2488,6 +2537,8 @@ namespace BCOBCA.DAL.Migrations
 
                     b.ToTable("OrderItems", null, t =>
                         {
+                            t.HasCheckConstraint("CK_OrderItems_AffiliateSnapshot", "(\"AffiliateCommissionRateSnapshot\" IS NULL AND \"AffiliateCommissionAmountSnapshot\" IS NULL) OR (\"AffiliateCommissionRateSnapshot\" IS NOT NULL AND \"AffiliateCommissionAmountSnapshot\" IS NOT NULL AND \"AffiliateCommissionRateSnapshot\" BETWEEN 0 AND 1 AND \"AffiliateCommissionAmountSnapshot\" >= 0)");
+
                             t.HasCheckConstraint("CK_OrderItems_Valid", "\"Quantity\" > 0 AND \"UnitPrice\" >= 0 AND \"TotalPrice\" >= 0");
                         });
                 });
@@ -3274,6 +3325,14 @@ namespace BCOBCA.DAL.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
 
+                    b.Property<decimal>("ShippingDeductionAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("ShippingRefundAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
                     b.Property<string>("ShopResponse")
                         .IsRequired()
                         .HasColumnType("text");
@@ -3295,7 +3354,7 @@ namespace BCOBCA.DAL.Migrations
 
                     b.HasIndex("PaymentId")
                         .IsUnique()
-                        .HasFilter("\"Status\" IN ('PENDING','APPROVED')");
+                        .HasFilter("\"Status\" IN ('PENDING','APPROVED') AND \"Mode\" NOT IN ('SHIPPING_FEE_REFUND','RETURN_FEE_REFUND')");
 
                     b.HasIndex("ProviderRefundCode")
                         .IsUnique()
@@ -3308,7 +3367,11 @@ namespace BCOBCA.DAL.Migrations
                         {
                             t.HasCheckConstraint("CK_Refunds_Amount", "\"Amount\" >= 0");
 
-                            t.HasCheckConstraint("CK_Refunds_Cash", "(\"ActualCashAmount\" IS NULL AND \"RoundingDifference\" IS NULL) OR (\"ActualCashAmount\" IS NOT NULL AND \"RoundingDifference\" IS NOT NULL AND \"ActualCashAmount\" >= 0 AND trunc(\"ActualCashAmount\") = \"ActualCashAmount\" AND \"RoundingDifference\" = \"Amount\" - \"ActualCashAmount\")");
+                            t.HasCheckConstraint("CK_Refunds_Cash", "(\"ActualCashAmount\" IS NULL AND \"RoundingDifference\" IS NULL) OR (\"ActualCashAmount\" IS NOT NULL AND \"RoundingDifference\" IS NOT NULL AND \"ActualCashAmount\" >= 0 AND trunc(\"ActualCashAmount\") = \"ActualCashAmount\" AND \"RoundingDifference\" = \"Amount\" - \"ShippingDeductionAmount\" - \"ActualCashAmount\")");
+
+                            t.HasCheckConstraint("CK_Refunds_ShippingDeduction", "\"ShippingDeductionAmount\" >= 0 AND \"ShippingDeductionAmount\" <= \"Amount\"");
+
+                            t.HasCheckConstraint("CK_Refunds_ShippingRefund", "\"ShippingRefundAmount\" >= 0 AND \"ShippingRefundAmount\" <= \"Amount\"");
                         });
                 });
 
@@ -3903,7 +3966,110 @@ namespace BCOBCA.DAL.Migrations
 
                     b.ToTable("ShippingCharges", null, t =>
                         {
-                            t.HasCheckConstraint("CK_ShippingCharge_Amounts", "\"EstimatedAmount\" >= 0 AND (\"ActualAmount\" IS NULL OR \"ActualAmount\" >= 0) AND \"OffsetAmount\" >= 0 AND \"CashPaidAmount\" >= 0 AND \"OffsetAmount\" + \"CashPaidAmount\" <= COALESCE(\"ActualAmount\",0)");
+                            t.HasCheckConstraint("CK_ShippingCharge_Amounts", "\"EstimatedAmount\" >= 0 AND (\"ActualAmount\" IS NULL OR \"ActualAmount\" >= 0) AND \"OffsetAmount\" >= 0 AND \"CashPaidAmount\" >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ShippingChargeEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ActorAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("CarrierLiability")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid?>("CaseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CaseType")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<string>("Cause")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("CustomerLiability")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("CustomerRecoveryAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("DetailsJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("EvidenceReference")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("PlatformCost")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid?>("PreviousEventId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reference")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<Guid>("ShippingChargeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("ShopLiability")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("UnassignedLiability")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorAccountId");
+
+                    b.HasIndex("PreviousEventId")
+                        .IsUnique();
+
+                    b.HasIndex("Reference")
+                        .IsUnique();
+
+                    b.HasIndex("ShippingChargeId")
+                        .IsUnique()
+                        .HasFilter("\"Kind\" = 'BASELINE'");
+
+                    b.HasIndex("ShippingChargeId", "OccurredAt");
+
+                    b.ToTable("ShippingChargeEvents", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ShippingChargeEvent_Conservation", "\"Amount\" = \"PlatformCost\" + \"ShopLiability\" + \"CustomerLiability\" + \"UnassignedLiability\" + \"CarrierLiability\"");
                         });
                 });
 
@@ -5153,6 +5319,15 @@ namespace BCOBCA.DAL.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ClosedFinancePeriod", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("ClosedByAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("BCOBCA.DAL.Entities.DailyCheckIn", b =>
                 {
                     b.HasOne("BCOBCA.DAL.Entities.User", null)
@@ -5725,6 +5900,26 @@ namespace BCOBCA.DAL.Migrations
                         .WithMany()
                         .HasForeignKey("StoreId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ShippingChargeEvent", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("ActorAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.ShippingChargeEvent", null)
+                        .WithMany()
+                        .HasForeignKey("PreviousEventId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.ShippingCharge", null)
+                        .WithMany()
+                        .HasForeignKey("ShippingChargeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.ShopLedgerEntry", b =>

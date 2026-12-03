@@ -38,12 +38,14 @@ public sealed class AfterSalesService(ICommerceStore store,MarketplaceLedgerServ
         if (adminActor != null) await ledger.RequireAdminAsync(adminActor.Value,ct);
         var order = await store.Set<Order>().SingleOrDefaultAsync(o => o.Id == orderId && o.UserId == userId,ct) ?? throw new BusinessException("Không tìm thấy đơn của bạn.",404);
         var payment = await store.Set<Payment>().SingleAsync(p => p.OrderId == orderId,ct);
+        if(payment.PaymentMethod=="COD"&&!await CarrierCollectionRules.EarnedPayments(store).AnyAsync(e=>e.Payment.Id==payment.Id,ct))
+            throw new BusinessException("Cần xác minh số tiền COD thực thu trước khi tạo nghĩa vụ hoàn tiền.",409);
         var prior = await store.Set<Refund>().SingleOrDefaultAsync(r => r.PaymentId == payment.Id && r.IdempotencyKey == key,ct);
         if (prior != null) { if (prior.RequestHash != hash) throw new BusinessException("Mã yêu cầu đã dùng cho nội dung khác.",409);return prior.Id; }
         var delivered = await SellerWalletRules.DeliveredAtAsync(store,orderId,order.DeliveredAt ?? order.CompletedAt,ct);
         if (order.Status is not ("DELIVERED" or "COMPLETED" or "RETURNED") || order.PaymentStatus is not ("PAID" or "PARTIALLY_REFUNDED")
             || adminActor == null && (order.Status == "RETURNED" || !SellerWalletRules.InReturnWindow(delivered,DateTimeOffset.UtcNow))) throw new BusinessException("Chỉ tạo yêu cầu trong 7 ngày từ khi giao thành công và đã thanh toán. Ngoại lệ sau hạn cần admin xác minh.",409);
-        if (await store.Set<Refund>().AnyAsync(r => r.PaymentId == payment.Id && (r.Status == "PENDING" || r.Status == "APPROVED"),ct)) throw new BusinessException("Đơn đang có yêu cầu xử lý. Hãy theo dõi yêu cầu hiện tại.",409);
+        if (await store.Set<Refund>().AnyAsync(r => r.PaymentId == payment.Id && r.Mode!="SHIPPING_FEE_REFUND"&&r.Mode!="RETURN_FEE_REFUND"&&(r.Status == "PENDING" || r.Status == "APPROVED"),ct)) throw new BusinessException("Đơn đang có yêu cầu xử lý. Hãy theo dõi yêu cầu hiện tại.",409);
         var items = await store.Set<OrderItem>().Where(i => i.OrderId == orderId).ToArrayAsync(ct);
         var selected = input.Items.Length == 0 ? items.Select(i => new ReturnLineInput(i.Id,i.Quantity)).ToArray() : input.Items;
         var refund = new Refund { PaymentId = payment.Id,IdempotencyKey = key,RequestHash = hash,Reason = input.Reason.Trim(),Mode = input.Mode,ReturnStage = "WAITING_SHOP",EvidenceJson = evidence,Status = "PENDING",CreatedAt = DateTimeOffset.UtcNow };
@@ -63,7 +65,7 @@ public sealed class AfterSalesService(ICommerceStore store,MarketplaceLedgerServ
             sellerGross.Add((item.BrandId,item.StoreId,amount+subsidy));
             store.Set<RefundLine>().Add(new RefundLine { RefundId = refund.Id,OrderItemId = item.Id,Quantity = quantity,Amount = amount,PlatformVoucherSubsidy = subsidy });refund.Amount += amount;
         }
-        var completed = await store.Set<Refund>().Where(r => r.PaymentId == payment.Id && r.Status == "COMPLETED").SumAsync(r => r.Amount,ct);
+        var completed = await store.Set<Refund>().Where(r => r.PaymentId == payment.Id && r.Mode!="RETURN_FEE_REFUND"&&(r.Status == "COMPLETED"||r.Status=="PENDING"||r.Status=="APPROVED")).SumAsync(r => r.Amount,ct);
         if (refund.Amount < 0 || refund.Amount == 0 && subsidyTotal == 0 && !order.FinanceReviewRequired || refund.Amount > payment.Amount-completed) throw new BusinessException("Số tiền hoàn vượt thanh toán còn lại hoặc sản phẩm không có giá trị cần điều chỉnh.",409);
         await store.Set<SellerSettlement>().Where(s => s.Status == "PENDING" && store.Set<SellerOrder>().Any(o => o.Id == s.SellerOrderId && o.OrderId == orderId))
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.NetAmount,x => x.NetAmount),ct);
@@ -214,7 +216,7 @@ public sealed class AfterSalesService(ICommerceStore store,MarketplaceLedgerServ
                 :store.Set<User>().Any(u=>u.Id==o.UserId&&u.AccountId==e.ActorAccountId)?"Người mua"
                 :(from item in store.Set<OrderItem>() join s in store.Set<Store>().IgnoreQueryFilters() on item.StoreId equals s.Id where item.OrderId==o.Id&&s.OwnerAccountId==e.ActorAccountId select s.Name).FirstOrDefault()??"Nhân viên sàn")).ToArrayAsync(ct);
         var transferStatus=await store.Set<MarketplaceTransfer>().Where(t=>t.SubjectType=="REFUND"&&t.SubjectId==id).OrderByDescending(t=>t.CreatedAt).Select(t=>t.Status).FirstOrDefaultAsync(ct)??"";
-        return new(r.Id,o.Id,o.OrderCode,r.Mode,r.Status,r.ReturnStage,r.Amount,r.Reason,JsonSerializer.Deserialize<string[]>(r.EvidenceJson) ?? [],r.CreatedAt,r.ShopResponseDueAt,r.ShopResponse,r.ReturnCarrier,r.ReturnTrackingCode,r.ReturnReceivedAt,lines,events,r.ActualCashAmount,r.RoundingDifference,transferStatus);
+        return new(r.Id,o.Id,o.OrderCode,r.Mode,r.Status,r.ReturnStage,r.Amount,r.Reason,JsonSerializer.Deserialize<string[]>(r.EvidenceJson) ?? [],r.CreatedAt,r.ShopResponseDueAt,r.ShopResponse,r.ReturnCarrier,r.ReturnTrackingCode,r.ReturnReceivedAt,lines,events,r.ActualCashAmount,r.RoundingDifference,transferStatus,r.ShippingDeductionAmount,r.Amount-r.ShippingDeductionAmount,r.ShippingRefundAmount);
     }
     public async Task<ReturnCaseDto[]> BuyerCasesAsync(Guid actor,Guid order,CancellationToken ct)
     {

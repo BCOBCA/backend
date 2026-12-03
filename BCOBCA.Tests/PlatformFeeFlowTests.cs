@@ -51,7 +51,8 @@ public sealed class PlatformFeeFlowTests
             {
                 var order = new Order { UserId = user.Id, OrderCode = Guid.NewGuid().ToString("N"), IdempotencyKey = Guid.NewGuid().ToString("N"), Status = "COMPLETED", PaymentStatus = "PAID", PlatformFeeRateSnapshot = (await settings.GetAsync(admin.Id, default)).PlatformFeeRate, Subtotal = gross, ShippingFee = 100m, TotalAmount = gross + 100m };
                 var sellerOrder = new SellerOrder { OrderId = order.Id, BrandId = brand.Id, StoreId = storeId, Status = "PENDING", Subtotal = gross, TotalAmount = gross };
-                db.AddRange(order, sellerOrder); await db.SaveChangesAsync();
+                var paidAt=DateTimeOffset.UtcNow;order.DeliveredAt=paidAt;
+                db.AddRange(order, sellerOrder,new Payment{OrderId=order.Id,PaymentMethod="MOMO",Amount=order.TotalAmount,Currency="VND",Status="PAID",PaidAt=paidAt,CreatedAt=paidAt}); await db.SaveChangesAsync();
                 await using var tx = await store.BeginTransactionAsync(default);
                 await finance.AccrueOrderAsync(order.Id, default); await tx.CommitAsync();
                 return await db.SellerSettlements.SingleAsync(s => s.SellerOrderId == sellerOrder.Id);

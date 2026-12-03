@@ -11,6 +11,8 @@ public sealed partial class AdminFinanceService
     {
         var now=DateTimeOffset.UtcNow;
         var disputed=MarketplaceLedger.DisputedOrderIds(store);
+        var eligiblePayments=CarrierCollectionRules.EarnedPayments(store);
+        var provisionalFunding=PlatformFeeRules.ProvisionalFundingOrderIds(store);
         var names=store.Set<Store>().IgnoreQueryFilters();
         // A completed order must remain visible before payment confirmation/accrual.
         // This is a read-only preview, never a credit or a synthetic payment record.
@@ -31,11 +33,11 @@ public sealed partial class AdminFinanceService
                    Status=!preview&&settlement!.Status=="PAID"?"PAID"
                        :!preview&&settlement!.Status=="CANCELLED"?"CANCELLED"
                        :preview&&gross==0?"NO_SETTLEMENT"
-                       :order.FinanceReviewRequired||preview&&order.PlatformFeeRateSnapshot==null?"FINANCE_REVIEW"
+                       :order.FinanceReviewRequired||provisionalFunding.Contains(order.Id)||preview&&order.PlatformFeeRateSnapshot==null?"FINANCE_REVIEW"
                        :disputed.Contains(order.Id)?"RETURN_HOLD"
                        :!preview&&settlement!.SettledAt!=null?"SETTLED"
                        :order.ProtectionExpiresAt==null||order.ProtectionExpiresAt>now?"PROTECTION"
-                       :order.PaymentStatus!="PAID"&&order.PaymentStatus!="PARTIALLY_REFUNDED"?"WAITING_PAYMENT":"READY_TO_SETTLE",
+                       :order.PaymentStatus!="PAID"&&order.PaymentStatus!="PARTIALLY_REFUNDED"||!eligiblePayments.Any(e=>e.Payment.OrderId==order.Id)?"WAITING_PAYMENT":"READY_TO_SETTLE",
                    Reference=preview?"":settlement!.TransactionReference,
                    Reason=preview&&order.PlatformFeeRateSnapshot==null&&gross>0?"Thiếu tỷ lệ phí sàn gốc; cần rà soát, không áp dụng tỷ lệ hiện tại cho đơn cũ."
                        :preview?"Khoản dự kiến từ đơn giao thành công, chưa ghi sổ quyết toán. Chờ hết 7 ngày và xác nhận khách đã thanh toán; không chờ GHN chuyển COD."

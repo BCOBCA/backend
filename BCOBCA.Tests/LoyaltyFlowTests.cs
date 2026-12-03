@@ -63,8 +63,10 @@ public sealed class LoyaltyFlowTests
             var finance = new FinanceService(store, rewardsConfig);
             foreach (var sample in new (decimal Subtotal, decimal Discount, long Points)[] { (100000m, 0m, 10L), (95000m, 0m, 9L), (100000m, 5000m, 9L), (9999m, 0m, 0L) })
             {
-                var purchase = new Order { UserId = owner.User.Id, OrderCode = "POINT-" + Guid.NewGuid().ToString("N"), IdempotencyKey = Guid.NewGuid().ToString("N"), Status = "COMPLETED", PaymentStatus = "PAID", Subtotal = sample.Subtotal, DiscountAmount = sample.Discount, ShippingFee = 50000, TotalAmount = sample.Subtotal - sample.Discount + 50000, CreatedAt = DateTimeOffset.UtcNow };
-                db.Orders.Add(purchase); await db.SaveChangesAsync();
+                var purchase = new Order { UserId = owner.User.Id, OrderCode = "POINT-" + Guid.NewGuid().ToString("N"), IdempotencyKey = Guid.NewGuid().ToString("N"), Status = "COMPLETED", PaymentStatus = "PAID", PlatformFeeRateSnapshot=.12m, Subtotal = sample.Subtotal, DiscountAmount = sample.Discount, ShippingFee = 50000, TotalAmount = sample.Subtotal - sample.Discount + 50000, CreatedAt = DateTimeOffset.UtcNow };
+                db.Orders.Add(purchase);
+                db.Payments.Add(new Payment{OrderId=purchase.Id,PaymentMethod="MOMO",Amount=purchase.TotalAmount,Currency="VND",Status="PAID",PaidAt=purchase.CreatedAt,CreatedAt=purchase.CreatedAt});
+                await db.SaveChangesAsync();
                 var beforeAvailable = membership.AvailablePoints; var beforeEarned = membership.LifetimeEarnedPoints;
                 await using (var tx = await store.BeginTransactionAsync(default))
                 {

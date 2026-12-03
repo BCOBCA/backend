@@ -32,12 +32,20 @@ public sealed partial class FinanceService(ICommerceStore store, IConfiguration 
     {
         if (!store.HasTransaction) throw new InvalidOperationException("Order accrual requires the order transaction.");
         var order = await store.Set<Order>().SingleAsync(x => x.Id == orderId, ct);
-        if (order.Status is not ("DELIVERED" or "COMPLETED") || order.PaymentStatus != "PAID") throw new BusinessException("Chỉ tích lũy cho đơn đã giao và đã thu tiền", 409);
+        if (order.Status is not ("DELIVERED" or "COMPLETED") || order.PaymentStatus is not("PAID" or "PARTIALLY_REFUNDED")) throw new BusinessException("Chỉ tích lũy cho đơn đã giao và đã thu tiền", 409);
+        if(!await CarrierCollectionRules.EarnedPayments(store).AnyAsync(e=>e.Payment.OrderId==orderId,ct))
+        {
+            var cod=await store.Set<Payment>().AnyAsync(p=>p.OrderId==orderId&&p.PaymentMethod=="COD",ct);
+            await FlagAccrualReviewAsync(order,cod?"COD_COLLECTION":"PAYMENT_EVIDENCE",ct);return;
+        }
         var originalFeeRate = order.PlatformFeeRateSnapshot;
         if (originalFeeRate == null)
         {
             await FlagAccrualReviewAsync(order,"MISSING_FEE",ct);return;
         }
+        if(await PlatformFeeRules.ProvisionalFundingOrderIds(store).ContainsAsync(order.Id,ct))
+        { await FlagAccrualReviewAsync(order,"VOUCHER_FUNDING",ct);return; }
+        await AccrueAffiliateAsync(order,ct);
         var membership = await store.Set<UserMembership>().SingleAsync(x => x.UserId == order.UserId, ct);
         if (await store.Set<PointTransaction>().AnyAsync(x => x.MembershipId == membership.Id && x.Type == "ORDER_EARN" && x.ReferenceId == orderId, ct))
         {
@@ -46,6 +54,8 @@ public sealed partial class FinanceService(ICommerceStore store, IConfiguration 
             return;
         }
         if (await store.Set<SellerSettlement>().AnyAsync(s => store.Set<SellerOrder>().Any(seller => seller.Id == s.SellerOrderId && seller.OrderId == orderId), ct))
+        { await FlagAccrualReviewAsync(order,"INCOMPLETE_ACCRUAL",ct);return; }
+        if(order.PaymentStatus=="PARTIALLY_REFUNDED")
         { await FlagAccrualReviewAsync(order,"INCOMPLETE_ACCRUAL",ct);return; }
         var spend = order.Subtotal - order.DiscountAmount;
         var spendPerPoint = config.GetValue<decimal>("Membership:SpendPerPoint");
@@ -59,38 +69,6 @@ public sealed partial class FinanceService(ICommerceStore store, IConfiguration 
         {
             var referral = await store.Set<AffiliateReferral>().SingleOrDefaultAsync(x => x.ReferredUserId == order.UserId, ct);
             if (referral is not null) { referral.Status = "QUALIFIED"; referral.QualifiedAt ??= DateTimeOffset.UtcNow; }
-        }
-        var attribution = await store.Set<AffiliateAttribution>().SingleOrDefaultAsync(x => x.OrderId == orderId, ct);
-        var source = attribution is null
-            ? store.Set<AffiliateProfile>().Where(x => x.UserId == referredBy)
-            : store.Set<AffiliateProfile>().Where(x => x.Id == attribution.AffiliateProfileId);
-        var profile = await (from candidate in source join owner in store.Set<User>() on candidate.UserId equals owner.Id join account in store.Set<Account>() on owner.AccountId equals account.Id
-            where candidate.Status == "ACTIVE" && candidate.UserId != order.UserId && account.Status == 1 select candidate).SingleOrDefaultAsync(ct);
-        if (profile is not null)
-        {
-            var rank = await LoyaltyQueries.AffiliateRankAsync(store, profile.UserId, ct);
-            var linkedProduct = attribution?.AffiliateLinkId is Guid linkId ? await store.Set<AffiliateLink>().Where(x => x.Id == linkId).Select(x => x.ProductId).SingleAsync(ct) : null;
-            var wallet = await store.Set<AffiliateWallet>().SingleAsync(x => x.AffiliateProfileId == profile.Id, ct);
-            if (attribution is null) store.Set<AffiliateAttribution>().Add(new AffiliateAttribution { AffiliateProfileId = profile.Id, OrderId = orderId, CreatedAt = DateTimeOffset.UtcNow });
-            var lines = await store.Set<OrderItem>().Where(x => x.OrderId == orderId && (linkedProduct == null || x.ProductId == linkedProduct)).OrderBy(x => x.Id).ToListAsync(ct);
-            var productIds = lines.Select(x => x.ProductId).Distinct().ToArray();
-            var products = await store.Set<Product>().Where(x => productIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
-            var spentByProduct = await (from previous in store.Set<AffiliateCommission>() join item in store.Set<OrderItem>() on previous.OrderItemId equals item.Id
-                where productIds.Contains(item.ProductId) && previous.Status != "REVERSED" group previous by item.ProductId into totals
-                select new { ProductId = totals.Key, Amount = totals.Sum(x => x.CommissionAmount) }).ToDictionaryAsync(x => x.ProductId, x => x.Amount, ct);
-            foreach (var line in lines)
-            {
-                if (!products.TryGetValue(line.ProductId, out var product) || !product.AffiliateEnabled) continue;
-                var rate = Math.Min(rank.CommissionRate, product.AffiliateMaxRate ?? 1m);
-                var amount = decimal.Round(line.TotalPrice * rate, 2, MidpointRounding.AwayFromZero);
-                if (product.AffiliateBudget is decimal budget) amount = Math.Min(amount, Math.Max(0, budget - spentByProduct.GetValueOrDefault(product.Id)));
-                if (amount == 0) continue;
-                spentByProduct[product.Id] = spentByProduct.GetValueOrDefault(product.Id) + amount;
-                var commission = new AffiliateCommission { AffiliateProfileId = profile.Id, OrderItemId = line.Id, CommissionRate = rate, BaseAmount = line.TotalPrice, CommissionAmount = amount, Rank = rank.Rank, RankName = rank.Name, Status = "PENDING", CreatedAt = DateTimeOffset.UtcNow };
-                store.Set<AffiliateCommission>().Add(commission); wallet.PendingBalance += amount;
-                Ledger(wallet, "PENDING_CREDIT", amount, wallet.PendingBalance, "Commission", commission.Id);
-            }
-            wallet.UpdatedAt = DateTimeOffset.UtcNow;
         }
         var feeRate = originalFeeRate.Value;
         PlatformFeeRules.Validate(feeRate);
@@ -218,19 +196,9 @@ public sealed partial class FinanceService(ICommerceStore store, IConfiguration 
         await using var tx = await store.BeginTransactionAsync(ct); await RequireAdmin(accountId, ct);
         var commission = await store.Set<AffiliateCommission>().SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw new BusinessException("Không tìm thấy hoa hồng", 404);
         if (commission.Status is "APPROVED" or "PAID") return;
-        var orderId = await store.Set<OrderItem>().Where(x => x.Id == commission.OrderItemId).Select(x => x.OrderId).SingleAsync(ct);
-        if (!await store.Set<Order>().AnyAsync(x => x.Id == orderId && x.Status == "COMPLETED" && x.SettledAt != null && (x.PaymentStatus == "PAID" || x.PaymentStatus == "PARTIALLY_REFUNDED"), ct)
-            || await (from refund in store.Set<Refund>() join payment in store.Set<Payment>() on refund.PaymentId equals payment.Id where payment.OrderId == orderId && (refund.Status == "PENDING" || refund.Status == "APPROVED") select refund.Id).AnyAsync(ct)) throw new BusinessException("Đơn hàng đang hoàn tiền hoặc chưa đủ điều kiện duyệt hoa hồng", 409);
-        var holdDays = config.GetValue<int>("Affiliate:ApprovalHoldDays");
-        if (holdDays < 0) throw new InvalidOperationException("Approval hold must not be negative.");
-        if (commission.Status != "PENDING" || commission.CreatedAt.AddDays(holdDays) > DateTimeOffset.UtcNow) throw new BusinessException("Hoa hồng chưa đủ điều kiện duyệt", 409);
-        var wallet = await store.Set<AffiliateWallet>().SingleAsync(x => x.AffiliateProfileId == commission.AffiliateProfileId, ct);
-        var remainingAmount = commission.CommissionAmount-commission.ReversedAmount;
-        if (wallet.PendingBalance < remainingAmount) throw new BusinessException("Số dư chờ duyệt không khớp sổ cái", 409);
-        wallet.PendingBalance -= remainingAmount; wallet.UpdatedAt = DateTimeOffset.UtcNow;
-        commission.Status = "APPROVED"; commission.ApprovedAt = DateTimeOffset.UtcNow;
-        Ledger(wallet, "PENDING_DEBIT", -remainingAmount, wallet.PendingBalance, "Commission", id);
-        WalletLedger.CreditAvailable(store, wallet, remainingAmount, "Commission", id); Audit(accountId, "APPROVE_COMMISSION", "AffiliateCommission", id);
+        var candidate=await ReleaseCandidates(DateTimeOffset.UtcNow).SingleOrDefaultAsync(c=>c.Id==id,ct)
+            ??throw new BusinessException("Hoa hồng đang chờ đủ 7 ngày hợp lệ hoặc còn vướng đối soát, hoàn trả, khiếu nại.",409);
+        await ReleaseCommissionAsync(candidate,accountId,ct);
         await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);
     }
 
@@ -248,9 +216,11 @@ public sealed partial class FinanceService(ICommerceStore store, IConfiguration 
             var remaining = withdrawal.Amount;
             foreach (var commission in await store.Set<AffiliateCommission>().Where(x => x.AffiliateProfileId == payoutWallet.AffiliateProfileId && x.Status == "APPROVED" && x.PaidAmount < x.CommissionAmount).OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToListAsync(ct))
             {
-                var portion = Math.Min(remaining, commission.CommissionAmount - commission.PaidAmount);
+                var recovered=-(await store.Set<AffiliateWalletTransaction>().Where(t=>t.WalletId==payoutWallet.Id&&t.ReferenceType=="Commission"&&t.ReferenceId==commission.Id&&t.Type=="RECOVERY_DEBIT").SumAsync(t=>t.Amount,ct));
+                var payable=Math.Max(0,commission.CommissionAmount-commission.ReversedAmount-recovered);
+                var portion = Math.Min(remaining, Math.Max(0,payable-commission.PaidAmount));
                 commission.PaidAmount += portion; remaining -= portion;
-                if (commission.PaidAmount == commission.CommissionAmount) commission.Status = "PAID";
+                if (portion>0&&commission.PaidAmount>=payable) commission.Status = "PAID";
                 if (remaining == 0) break;
             }
             withdrawal.Status = "PAID"; withdrawal.TransactionReference = input.TransactionReference; withdrawal.ProcessedAt = DateTimeOffset.UtcNow;

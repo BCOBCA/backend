@@ -37,7 +37,8 @@ public sealed partial class OrderService
         }
         if (payment != null)
         {
-            var refund = new Refund { PaymentId = payment.Id, Amount = payment.Amount, Reason = "Đơn đã thanh toán được hủy trước khi giao. Chờ xác nhận hoàn tiền thực tế.", Mode = "CANCELLATION", Status = "APPROVED", ReturnStage = "APPROVED_REFUND", IdempotencyKey = "cancel:" + order.Id, RequestHash = "cancel:" + order.Id, CreatedAt = now };
+            var remaining=await RefundMoneyRules.RemainingOriginalAsync(store,payment,order,ct);
+            var refund = new Refund { PaymentId = payment.Id, Amount = remaining.Amount, ShippingRefundAmount=remaining.Shipping, Reason = "Đơn đã thanh toán được hủy trước khi giao. Chờ xác nhận hoàn tiền thực tế.", Mode = "CANCELLATION", Status = "APPROVED", ReturnStage = "APPROVED_REFUND", IdempotencyKey = "cancel:" + order.Id, RequestHash = "cancel:" + order.Id, CreatedAt = now };
             store.Set<Refund>().Add(refund);
             store.Set<AfterSalesEvent>().Add(new() { ActorAccountId = actor, OrderId = order.Id, RefundId = refund.Id, Action = "CANCELLATION_REFUND_APPROVED", Reason = refund.Reason, CreatedAt = now });
         }

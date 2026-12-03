@@ -11,6 +11,8 @@ public sealed class Refund
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid PaymentId { get; set; }
     public decimal Amount { get; set; }
+    public decimal ShippingDeductionAmount { get; set; }
+    public decimal ShippingRefundAmount { get; set; }
     public string Reason { get; set; } = "";
     public string Status { get; set; } = "";
     public string ProviderRefundCode { get; set; } = "";

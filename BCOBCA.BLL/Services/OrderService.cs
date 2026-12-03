@@ -137,7 +137,9 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
                 var shipment = new Shipment { OrderId = child.Id, Carrier = "GHN", Status = "PENDING",
                     GhnShopId = draft.ShopId, RequestJson = payload.ToJsonString() };
                 store.Set<Shipment>().Add(shipment);
-                store.Set<ShippingCharge>().Add(new ShippingCharge { ShipmentId = shipment.Id,StoreId = amounts.StoreId,EstimatedAmount = child.ShippingFee,Payer = "PLATFORM",Reference = "estimate:"+shipment.Id,Reason = "Phí giao hàng theo đơn; tự ghi nhận khi vận đơn bắt đầu vận chuyển." });
+                var quote=new ShippingCharge { ShipmentId = shipment.Id,StoreId = amounts.StoreId,EstimatedAmount = child.ShippingFee,Payer = "PLATFORM",Reference = "estimate:"+shipment.Id,Reason = "Báo giá giao hàng; chờ xác nhận phí GHN thực tế." };
+                store.Set<ShippingCharge>().Add(quote);
+                store.Set<AuditLog>().Add(new(){EntityType="ShippingCharge",EntityId=quote.Id,Action="SHIPPING_QUOTE_CAPTURED",CreatedAt=now});
             }
             await AffiliateSources.CaptureAsync(store, child, childLines, affiliateVisitToken ?? input.AffiliateVisitToken, ct);
             foreach (var group in childLines.GroupBy(x => x.BrandId)) store.Set<SellerOrder>().Add(new SellerOrder { OrderId = child.Id, BrandId = group.Key, StoreId = amounts.StoreId, Status = "PENDING", Subtotal = group.Sum(x => x.UnitPrice * x.Quantity), DiscountAmount = group.Sum(x => x.DiscountAmount), TotalAmount = group.Sum(x => x.TotalPrice), PlatformVoucherSubsidy = group.Sum(x => x.PlatformVoucherSubsidy), CreatedAt = now });
@@ -146,6 +148,8 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
             await UserNotifications.AddAsync(store, userId, "ORDER_CREATED", "Đã tạo đơn hàng " + child.OrderCode, "Đơn hàng của bạn đang chờ xác nhận.", "Order", child.Id, ct);
             var ownerAccountId = await store.Set<Store>().Where(s => s.Id == amounts.StoreId).Select(s => s.OwnerAccountId).SingleAsync(ct);
             var buyerAccountId = await store.Set<User>().Where(u => u.Id == userId).Select(u => u.AccountId).SingleAsync(ct);
+            store.Set<AuditLog>().Add(new AuditLog { AccountId=buyerAccountId,EntityType="Order",EntityId=child.Id,Action="ORIGINAL_FUNDING_CAPTURED",CreatedAt=now,
+                Details=System.Text.Json.JsonSerializer.Serialize(new { child.PlatformFeeRateSnapshot,Items=childLines.Select(i=>new { i.Id,i.Quantity,i.UnitPrice,i.DiscountAmount,i.PlatformVoucherSubsidy }) }) });
             if (ownerAccountId != buyerAccountId) await UserNotifications.AddAccountAsync(store, ownerAccountId, "ORDER_CREATED", "Đơn hàng mới " + child.OrderCode,
                 "Có đơn hàng mới đang chờ shop xác nhận.", "Order", child.Id, ct);
             children.Add(child);
@@ -386,7 +390,8 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
                 var payment = await store.Set<Payment>().SingleAsync(p => p.OrderId == orderId,ct);
                 if (payment.PaidAt != null && !await store.Set<Refund>().AnyAsync(r => r.PaymentId == payment.Id && r.Status != "REJECTED",ct))
                 {
-                    var refund = new Refund { PaymentId = payment.Id,Amount = payment.Amount,Reason = "Vận chuyển đã hoàn hàng về shop, cần admin đối chiếu và hoàn tiền khách đã trả.",Mode = "DELIVERY_FAILURE",ReturnStage = "ESCALATED",Status = "PENDING",IdempotencyKey = "carrier-return:"+orderId,RequestHash = "carrier-return:"+orderId,CreatedAt = DateTimeOffset.UtcNow };
+                    var remaining=await RefundMoneyRules.RemainingOriginalAsync(store,payment,order,ct);
+                    var refund = new Refund { PaymentId = payment.Id,Amount = remaining.Amount,ShippingRefundAmount=remaining.Shipping,Reason = "Vận chuyển đã hoàn hàng về shop, cần admin đối chiếu và hoàn tiền khách đã trả.",Mode = "DELIVERY_FAILURE",ReturnStage = "ESCALATED",Status = "PENDING",IdempotencyKey = "carrier-return:"+orderId,RequestHash = "carrier-return:"+orderId,CreatedAt = DateTimeOffset.UtcNow };
                     store.Set<Refund>().Add(refund);
                     foreach (var item in await store.Set<OrderItem>().Where(i => i.OrderId == orderId).ToArrayAsync(ct)) store.Set<RefundLine>().Add(new RefundLine { RefundId = refund.Id,OrderItemId = item.Id,Quantity = item.Quantity,Amount = item.TotalPrice });
                 }
@@ -469,9 +474,13 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
             payment.Status = "PAID";payment.PaidAt = now;order.PaymentStatus = "PAID";return;
         }
         if (payment.PaymentMethod != "COD" || !confirmCod || payment.Status != "PENDING") return;
-        var collections=await store.Set<Shipment>().Where(s=>s.OrderId==order.Id&&s.Carrier=="GHN").ToArrayAsync(ct);
-        if(collections.Sum(s=>s.CollectedCodAmount)!=payment.Amount)throw new BusinessException("Chưa có xác nhận GHN thu đủ COD. Có thể hoàn thành giao hàng nhưng chưa xác nhận khách đã thanh toán.",409);
-        payment.Status = "PAID";payment.PaidAt = now;order.PaymentStatus = "PAID";
-        store.Set<PaymentTransaction>().Add(new PaymentTransaction { PaymentId = payment.Id,Provider = "COD",TransactionCode = order.OrderCode,EventId = "cod:"+order.Id,Amount = payment.Amount,Status = "SUCCESS",ResponseData = "{}",CreatedAt = now });
+        // Persist the authenticated callback evidence within the enclosing transaction
+        // before checking it. An operator boolean or edited shipment total is insufficient.
+        await store.SaveChangesAsync(ct);
+        var collections=await CarrierCollectionRules.Rows(store).Where(c=>c.OrderId==order.Id).ToArrayAsync(ct);
+        if(collections.Sum(c=>c.Amount)!=payment.Amount)throw new BusinessException("Chưa có bằng chứng GHN thu đủ COD. Chỉ được hoàn thành giao hàng, chưa được xác nhận khách đã thanh toán.",409);
+        var collectedAt=collections.Max(c=>c.At);
+        payment.Status = "PAID";payment.PaidAt = collectedAt;order.PaymentStatus = "PAID";
+        store.Set<PaymentTransaction>().Add(new PaymentTransaction { PaymentId = payment.Id,Provider = "COD",TransactionCode = order.OrderCode,EventId = "cod:"+order.Id,Amount = payment.Amount,Status = "SUCCESS",ResponseData = "{}",CreatedAt = collectedAt });
     }
 }

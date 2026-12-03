@@ -129,8 +129,13 @@ public sealed partial class MarketplaceFinanceFlowTests
             tracked = await db.Orders.SingleAsync(o => o.Id == zero.Order.Id);tracked.DeliveredAt = DateTimeOffset.UtcNow.AddDays(-9);tracked.ProtectionExpiresAt = tracked.DeliveredAt.Value.AddDays(7);(await db.Shipments.SingleAsync(s => s.Id == zero.Shipment.Id)).DeliveredAt = tracked.DeliveredAt;await db.SaveChangesAsync();db.ChangeTracker.Clear();
             await f.Match(zero.Shipment,103000,"ZERO-MERCH-RECEIPT",103000);
             var next = await f.Add("AFTER-ZERO-CREDIT");await f.Match(next.Shipment,100000,"AFTER-ZERO-RECEIPT",100000);
-            Assert.True(await f.Ledger.SettleOneAsync(default));Assert.True(await f.Ledger.SettleOneAsync(default));Assert.False(await f.Ledger.SettleOneAsync(default));
-            Assert.Equal("COMPLETED",(await db.Orders.SingleAsync(o => o.Id == zero.Order.Id)).Status);
+            // All goods were returned. The terminal refunded order needs no
+            // zero-money settlement; it must not block the next valid order.
+            Assert.True(await f.Ledger.SettleOneAsync(default));Assert.False(await f.Ledger.SettleOneAsync(default));
+            Assert.Equal("REFUNDED",(await db.Orders.SingleAsync(o => o.Id == zero.Order.Id)).Status);
+            var reversed=await db.SellerSettlements.SingleAsync(s=>s.Id==zero.Settlement!.Id);
+            Assert.Equal(0,reversed.NetAmount-reversed.RefundedNet);
+            Assert.Empty(await db.Set<ShopLedgerEntry>().Where(e=>e.OrderId==zero.Order.Id&&e.Type=="SETTLEMENT_CREDIT").ToArrayAsync());
         });
     }
 }

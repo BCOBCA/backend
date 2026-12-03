@@ -37,7 +37,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();var data=await f.Add("SHIPPING-PASS-THROUGH");
             var order=await db.Orders.SingleAsync();order.ShippingFee=shippingFee;order.ShippingDiscountAmount=shippingDiscount;order.TotalAmount=100000+shippingFee-shippingDiscount;
             (await db.Payments.SingleAsync()).Amount=order.TotalAmount;(await db.Shipments.SingleAsync()).CollectedCodAmount=order.TotalAmount;
-            db.Add(new ShippingCharge{ShipmentId=data.Shipment.Id,StoreId=f.Shop.Id,Reference="estimate:"+data.Shipment.Id,EstimatedAmount=shippingFee,Payer="PLATFORM"});await db.SaveChangesAsync();db.ChangeTracker.Clear();
+            db.Add(new ShippingCharge{ShipmentId=data.Shipment.Id,StoreId=f.Shop.Id,Reference="estimate:"+data.Shipment.Id,EstimatedAmount=shippingFee,ActualAmount=shippingFee,ActualConfirmedAt=data.Order.DeliveredAt,Payer="PLATFORM"});await db.SaveChangesAsync();db.ChangeTracker.Clear();
             var q=CurrentPeriod() with{From=CurrentPeriod().To.AddDays(-10)};var summary=await f.Reports.InsightsAsync(f.Admin.Id,q,default);
             var carrier=await f.Reports.CarrierPeriodAsync(f.Admin.Id,q with{StoreId=f.Shop.Id,PaymentMethod="COD"},default);Assert.Equal(shippingFee,carrier.ClosingFees);
             var onlineCarrier=await f.Reports.CarrierPeriodAsync(f.Admin.Id,q with{PaymentMethod="ONLINE"},default);Assert.Equal(0,onlineCarrier.ClosingFees);
@@ -109,8 +109,9 @@ public sealed partial class MarketplaceFinanceFlowTests
             (await db.Shipments.SingleAsync()).CollectedCodAmount=850000;await db.SaveChangesAsync();db.ChangeTracker.Clear();
             await using(var tx=await f.Repo.BeginTransactionAsync(default)){await f.Finance.AccrueOrderAsync(order.Id,default);await db.SaveChangesAsync();await tx.CommitAsync();}
             db.ChangeTracker.Clear();Assert.True(await f.Ledger.SettleOneAsync(default));db.ChangeTracker.Clear();
-            var summary=await f.Reports.InsightsAsync(f.Admin.Id,CurrentPeriod(),default);
+            var summary=await f.Reports.InsightsAsync(f.Admin.Id,CurrentPeriod() with{From=CommerceRules.VietnamDate(order.DeliveredAt!.Value)},default);
             Assert.Equal(90000,summary.Performance.RevenueNet);Assert.Equal(50000,summary.Performance.VoucherCost);Assert.Equal(40000,summary.Performance.OperatingResult);
+            var settlementPeriod=await f.Reports.InsightsAsync(f.Admin.Id,CurrentPeriod(),default);Assert.Equal(0,settlementPeriod.Performance.RevenueNet);Assert.Equal(0,settlementPeriod.Performance.VoucherCost);
             var shops=await f.Reports.PortfolioAsync(f.Admin.Id,CurrentPeriod() with{From=CurrentPeriod().To.AddDays(-10),StoreId=f.Shop.Id},default);var shop=Assert.Single(shops.Items);
             Assert.Equal(810000,shop.Available);Assert.Equal(100000,shop.ShopDiscount);Assert.Equal(90000,shop.PlatformFee);
             Assert.Empty((await f.Reports.PortfolioAsync(f.Admin.Id,CurrentPeriod() with{StoreId=Guid.NewGuid()},default)).Items);
