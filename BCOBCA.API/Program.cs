@@ -75,6 +75,7 @@ builder.Services.AddScoped<OnlinePaymentService>();
 builder.Services.AddScoped<MarketplaceBankingService>();
 builder.Services.AddScoped<MarketplaceTransferService>();
 builder.Services.AddHostedService<MarketplaceProtectionWorker>();
+builder.Services.AddHostedService<ShippingLiabilityWorker>();
 builder.Services.AddScoped<IReviewService, ReviewService>();
 builder.Services.AddScoped<IAdminOperationsService, AdminOperationsService>();
 builder.Services.AddScoped<IAdminDashboardService, AdminDashboardService>();

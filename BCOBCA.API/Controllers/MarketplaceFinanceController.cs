@@ -120,4 +120,10 @@ public sealed class MarketplaceFinanceController(AdminFinanceService reports,Mar
     public async Task<IActionResult> DecideReturn(Guid id,ShopReturnDecision input,CancellationToken ct) { await cases.AdminDecisionAsync(Actor,id,input,ct);return Ok(ApiResponse<object>.Ok(new { })); }
     [HttpPut("complaints/{id:guid}/decision")]
     public async Task<IActionResult> Complaint(Guid id,ComplaintDecision input,CancellationToken ct) { await cases.ResolveComplaintAsync(Actor,id,input,ct);return Ok(ApiResponse<object>.Ok(new { })); }
+    [HttpGet("shipping-conclusions/{caseType}/{id:guid}")]
+    public async Task<IActionResult> ShippingConclusion(string caseType,Guid id,CancellationToken ct)
+        =>Ok(ApiResponse<ShippingConclusionDto?>.Ok(await ledger.ShippingConclusionAsync(Actor,caseType,id,ct)));
+    [HttpPost("shipping-conclusions/{caseType}/{id:guid}")]
+    public async Task<IActionResult> ConcludeShipping(string caseType,Guid id,ShippingConclusionInput input,CancellationToken ct)
+    {await ledger.RecordShippingConclusionAsync(Actor,caseType,id,input,ct);return Ok(ApiResponse<object>.Ok(new { }));}
 }

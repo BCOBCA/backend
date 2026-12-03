@@ -26,6 +26,8 @@ The platform pays GHN independently of the final liable party. Keep actual outbo
 
 Occurrence, responsibility decision, carrier payment, shop recovery and compensation receipt have distinct effective timestamps. Replays must be idempotent. No settlement while customer complaints/returns remain unresolved. Do not invent return shipping without actual service. Closed-period figures are preserved with append-only linked adjustments.
 
+Implementation follow-up (3 December): verified GHN failure reasons and structured admin case conclusions now drive automatic allocation of actual invoices. Admin classifies a case once; costs, shop debt and original-shipping refund entitlement are derived without re-entering amounts. Missing evidence and conflicting conclusions remain pending; money refunds are still manual. See `automatic-shipping-liability.md` and `../handoffs/automatic-shipping-liability.md` for source precedence, retries and reconciliation boundaries.
+
 ## Remaining evidence, not invented policy
 
 The applicable published customer return policy/disclosure and GHN contract/evidence have not been supplied. The confirmed conditional rules can be implemented with evidence gates; they cannot be treated as proof that any particular customer already accepted a fee or that GHN approved compensation.

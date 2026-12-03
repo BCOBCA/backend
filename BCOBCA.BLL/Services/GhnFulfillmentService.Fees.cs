@@ -50,5 +50,11 @@ public sealed partial class GhnFulfillmentService
             // Verified delivery/customer collection stay committed. The pending quote
             // remains visible and the worker retries without treating it as money owed.
         }
+        catch(Exception ex) when(DatabaseConflicts.IsConcurrency(ex))
+        {
+            // A competing writer owns this fee. Its transaction must finish first;
+            // our separately persisted retry time remains valid after rollback.
+        }
     }
+
 }

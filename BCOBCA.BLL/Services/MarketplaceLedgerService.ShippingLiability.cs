@@ -38,6 +38,10 @@ public sealed partial class MarketplaceLedgerService
 
     private async Task<(ShippingCharge Charge,Shipment Shipment,Order Order,ShippingChargeRules.RecordedFee Fee,ShippingChargeEvent Last)> ShippingStateAsync(Guid? actor,Guid id,Guid? expected,CancellationToken ct)
     {
+        var shop=await store.Set<ShippingCharge>().AsNoTracking().Where(c=>c.Id==id).Select(c=>c.StoreId).SingleOrDefaultAsync(ct);
+        if(shop==null)throw new BusinessException("Cần xác minh cửa hàng của khoản phí.",409);
+        // All fee writers coordinate the shop before locking individual charges.
+        await MarketplaceLedger.CoordinateAsync(store,shop.Value,ct);
         _=await store.Set<ShippingCharge>().FromSqlInterpolated($"SELECT *, xmin FROM \"ShippingCharges\" WHERE \"Id\" = {id} FOR UPDATE").AsNoTracking().SingleOrDefaultAsync(ct);
         var charge=await store.Set<ShippingCharge>().SingleOrDefaultAsync(c=>c.Id==id,ct)??throw new BusinessException("Không tìm thấy khoản phí.",404);
         var shipment=await store.Set<Shipment>().SingleAsync(s=>s.Id==charge.ShipmentId,ct);

@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BCOBCA.BLL.Services;
 
-public sealed record GhnCallback(int ShopID, string OrderCode, string ClientOrderCode, string Type, string Status, DateTimeOffset Time);
+public sealed record GhnCallback(int ShopID, string OrderCode, string ClientOrderCode, string Type, string Status, DateTimeOffset Time,string? ReasonCode=null);
 public sealed partial class GhnFulfillmentService(ICommerceStore store, GhnQuoteClient client, IOrderService orders, MarketplaceLedgerService ledger)
 {
     public async Task<bool> CreateOneAsync(CancellationToken ct)
@@ -46,6 +46,9 @@ public sealed partial class GhnFulfillmentService(ICommerceStore store, GhnQuote
     public async Task CallbackAsync(GhnCallback input, CancellationToken ct)
     {
         await ApplyCallbackAsync(input,ct);
+        if((input.Type?.ToLowerInvariant() is "switch_status" or "update_fee")
+            &&(input.Status is "delivery_fail" or "return" or "returning" or "returned" or "lost" or "damage" or "scrap" or "cancel"))
+            await TrySyncFailedFeesAsync(input,ct);
         if(input.Status=="delivered"&&(input.Type?.ToLowerInvariant() is "create" or "switch_status" or "cod"))
         {
             var id=await store.Set<Shipment>().Where(s=>s.Carrier=="GHN"&&s.TrackingCode==input.OrderCode&&s.GhnShopId==input.ShopID).Select(s=>(Guid?)s.Id).SingleOrDefaultAsync(ct);

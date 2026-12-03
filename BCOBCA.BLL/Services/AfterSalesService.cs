@@ -99,6 +99,7 @@ public sealed class AfterSalesService(ICommerceStore store,MarketplaceLedgerServ
     }
     public async Task DecideAsync(Guid actor,Guid shop,Guid id,ShopReturnDecision input,CancellationToken ct)
     {
+        if(input.ShippingConclusion!=null)throw new BusinessException("Chỉ admin được kết luận trách nhiệm phí vận chuyển.",403);
         Reason(input.Reason);_ = Evidence(input.Evidence);await using var tx = await store.BeginTransactionAsync(ct);
         var (r,o) = await CaseAsync(id,ct);await ShopOrderAsync(actor,shop,o.Id,ct);
         if (r.Status != "PENDING" || r.ReturnStage != "WAITING_SHOP") throw new BusinessException("Yêu cầu đã được xử lý hoặc chuyển admin.",409);
@@ -181,12 +182,20 @@ public sealed class AfterSalesService(ICommerceStore store,MarketplaceLedgerServ
             }
         }
         c.Status = input.Status;c.Resolution = input.Reason.Trim();if (input.Status != "AWAITING_EVIDENCE") c.ResolvedAt = DateTimeOffset.UtcNow;
-        Event(actor,c.OrderId,"COMPLAINT_"+input.Status,input.Reason+(input.Outcome==null?"":"\nKết luận: "+input.Outcome),c.RefundId,id);await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+        Event(actor,c.OrderId,"COMPLAINT_"+input.Status,input.Reason+(input.Outcome==null?"":"\nKết luận: "+input.Outcome),c.RefundId,id);await store.SaveChangesAsync(ct);
+        if(input.ShippingConclusion!=null)
+        {
+            if(input.Status!="RESOLVED")throw new BusinessException("Chỉ kết luận phí khi hồ sơ đã giải quyết.",409);
+            await ledger.RecordShippingConclusionAsync(actor,"COMPLAINT",id,input.ShippingConclusion,ct);
+        }
+        await tx.CommitAsync(ct);
     }
     public async Task AdminDecisionAsync(Guid actor,Guid id,ShopReturnDecision input,CancellationToken ct)
     {
         Reason(input.Reason);_ = Evidence(input.Evidence);await using var tx = await store.BeginTransactionAsync(ct);await ledger.RequireAdminAsync(actor,ct);
-        await ApplyAdminDecisionAsync(actor,id,input,ct);await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+        await ApplyAdminDecisionAsync(actor,id,input,ct);await store.SaveChangesAsync(ct);
+        if(input.ShippingConclusion!=null)await ledger.RecordShippingConclusionAsync(actor,"REFUND",id,input.ShippingConclusion,ct);
+        await tx.CommitAsync(ct);
     }
     private async Task ApplyAdminDecisionAsync(Guid actor,Guid id,ShopReturnDecision input,CancellationToken ct)
     {

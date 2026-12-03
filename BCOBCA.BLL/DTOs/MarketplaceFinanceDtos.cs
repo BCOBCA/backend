@@ -72,11 +72,14 @@ public sealed record FinanceShopBalanceDto
 public sealed record ReturnLineInput(Guid OrderItemId,int Quantity);
 public sealed record ReturnableItemDto(Guid Id,string ProductName,string SKU,string? VariantName,int Quantity,int ReturnableQuantity,decimal OriginalPaidAmount);
 public sealed record ReturnCaseInput(string Reason,string Mode,ReturnLineInput[] Items,string[] Evidence);
-public sealed record ShopReturnDecision(string Decision,string Reason,string[] Evidence);
+public sealed record ShippingConclusionInput(string Cause,string EvidenceReference,CustomerReturnPolicyEvidence? CustomerPolicy=null);
+public sealed record ShippingConclusionDto(Guid Id,string Cause,string EvidenceReference,DateTimeOffset ConcludedAt);
+public sealed record ShippingAutomationWork(Guid SourceId,Guid? ChargeId);
+public sealed record ShopReturnDecision(string Decision,string Reason,string[] Evidence,ShippingConclusionInput? ShippingConclusion=null);
 public sealed record ReturnShipmentInput(string Carrier,string TrackingCode,string Reason);
 public sealed record ReturnInspectionInput(string Decision,string Reason);
 public sealed record ComplaintInput(Guid? RefundId,string Subject,string[] Evidence);
-public sealed record ComplaintDecision(string Status,string Reason,string? Outcome=null,ReturnCaseInput? Refund=null);
+public sealed record ComplaintDecision(string Status,string Reason,string? Outcome=null,ReturnCaseInput? Refund=null,ShippingConclusionInput? ShippingConclusion=null);
 public sealed record AfterSalesMessageInput(string Reason,string[] Evidence);
 public sealed record ComplaintDetailDto(ComplaintDto Complaint,string[] Evidence,CaseEventDto[] History);
 public sealed record ReturnCaseLineDto(Guid OrderItemId,string ProductName,string SKU,int Quantity,decimal Amount);

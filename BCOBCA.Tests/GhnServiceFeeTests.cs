@@ -8,6 +8,14 @@ namespace BCOBCA.Tests;
 
 public sealed class GhnServiceFeeTests
 {
+    [Fact]
+    public async Task FailedOrderInvoiceSeparatesOnlyActuallyChargedReturnComponents()
+    {
+        using var http=new HttpClient(new Handler("{\"code\":200,\"data\":{\"order_code\":\"FEE1\",\"detail\":{\"main_service\":32000,\"return\":15000,\"total\":47000}}}"));
+        var invoice=await new GhnQuoteClient(http,Config()).ServiceInvoiceAsync(123,"FEE1",default);
+        Assert.Equal(32000,invoice.OutboundAmount);Assert.Equal(15000,invoice.ReturnAmount);
+    }
+
     [Theory]
     [InlineData("{\"main_service\":32000,\"insurance\":1000,\"coupon\":-2000,\"total\":31000}",31000)]
     [InlineData("{\"main_service\":32000,\"coupon\":2000,\"total\":30000}",30000)]

@@ -10,7 +10,7 @@ namespace BCOBCA.BLL.Services;
 
 public sealed partial class MarketplaceLedgerService
 {
-    private async Task ApproveOriginalShippingRefundAsync(Guid actor,Order order,ShippingLiabilityInput decision,CancellationToken ct)
+    private async Task ApproveOriginalShippingRefundAsync(Guid? actor,Order order,ShippingLiabilityInput decision,CancellationToken ct)
     {
         var original=Math.Max(0,order.ShippingFee-order.ShippingDiscountAmount);
         if(original==0)return;
