@@ -153,6 +153,8 @@ public sealed partial class ReferralService(ICommerceStore store, IConfiguration
     }
     public async Task<PageResult<ReferralHistoryDto>> HistoryAsync(Guid userId, CatalogQuery query, CancellationToken ct)
     {
+        if (query.Status is not (null or "" or "PENDING" or "QUALIFIED" or "INVALID" or "HELD")) throw new BusinessException("Trạng thái giới thiệu không hợp lệ");
+        if (query.Status == "") query = query with { Status = null };
         var source = from r in store.Set<AffiliateReferral>().AsNoTracking() join u in store.Set<User>() on r.ReferredUserId equals u.Id
             join period in store.Set<ReferralPeriod>() on r.QualifiedPeriodId equals period.Id into periods from p in periods.DefaultIfEmpty()
             where r.ReferrerUserId == userId && (query.Status == null || r.Status == query.Status) orderby r.CreatedAt descending, r.Id
@@ -171,6 +173,10 @@ public sealed partial class ReferralService(ICommerceStore store, IConfiguration
             where (userId == null || g.UserId == userId) && (periodId == null || g.PeriodId == periodId) && (query.Status == null || g.Status == query.Status)
             orderby g.CreatedAt descending, g.Id select new { Grant = g, p.Month, DisplayName = u.Nickname == "" ? "Thành viên " + u.ReferralCode : u.Nickname };
         var result = await Page(source, query, ct);
-        return new(result.Items.Select(x => { var r = Read<ReferralRewardDto>(x.Grant.RewardJson); return new ReferralGrantDto(x.Grant.Id, x.Month, x.Grant.Type, x.Grant.Status, r.Name ?? "Voucher", r.Value, r.Quantity, x.Grant.ExpiresAt, r.VoucherId, x.Grant.UserId, userId is null ? x.Grant.Error : null, x.Grant.Attempts, x.DisplayName); }).ToArray(), result.Page, result.PageSize, result.TotalItems);
+        var grants = result.Items.Select(x => x.Grant).ToArray();
+        var units = await RewardVoucherUnits(grants, ct);
+        var resultIds = grants.Select(g => g.ResultId).Distinct().ToArray();
+        var snapshots = await store.Set<ReferralResult>().AsNoTracking().Where(r => resultIds.Contains(r.Id)).ToDictionaryAsync(r => r.Id, ct);
+        return new(result.Items.Select(x => GrantDto(x.Grant, x.Month, x.DisplayName, userId is null, snapshots.GetValueOrDefault(x.Grant.ResultId), units.GetValueOrDefault(x.Grant.Id) ?? [])).ToArray(), result.Page, result.PageSize, result.TotalItems);
     }
 }

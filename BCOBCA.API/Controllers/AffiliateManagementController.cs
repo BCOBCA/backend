@@ -14,6 +14,9 @@ public sealed class SellerAffiliateController(AffiliateManagementService managem
     public async Task<IActionResult> Products([FromQuery] CatalogQuery query, CancellationToken ct) => Ok(ApiResponse<PageResult<ManagedAffiliateProductDto>>.Ok(await management.ProductsAsync(Actor, query, false, ct)));
     [HttpPut("products/{id:guid}")]
     public async Task<IActionResult> Enroll(Guid id, AffiliateEnrollmentRequest input, CancellationToken ct) { await management.EnrollAsync(Actor, id, input, ct); return Ok(ApiResponse<object>.Ok(new { })); }
+    [HttpGet("products/{id:guid}/history")]
+    public async Task<IActionResult> History(Guid id, [FromQuery] CatalogQuery query, [FromQuery] DateTimeOffset? from, [FromQuery] DateTimeOffset? to, CancellationToken ct)
+        => Ok(ApiResponse<PageResult<AffiliateProductHistoryDto>>.Ok(await management.ProductHistoryAsync(Actor, id, query, from, to, ct)));
     [HttpPost("products/bulk")]
     public async Task<IActionResult> Bulk(AffiliateBulkEnrollmentRequest input, CancellationToken ct) { await management.BulkEnrollAsync(Actor, input, ct); return Ok(ApiResponse<object>.Ok(new { })); }
     [HttpGet("summary")]

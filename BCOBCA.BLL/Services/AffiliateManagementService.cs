@@ -78,7 +78,7 @@ public sealed class AffiliateManagementService(ICommerceStore store)
         await EnrollCoreAsync(actor, product, input.Enabled, input.ShopCommissionRate, ct);
         await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);
     }
-    private async Task EnrollCoreAsync(Guid actor, Product product, bool enabled, decimal rate, CancellationToken ct)
+    private async Task EnrollCoreAsync(Guid actor, Product product, bool enabled, decimal rate, CancellationToken ct, bool isBulk = false)
     {
         if (enabled)
         {
@@ -87,10 +87,12 @@ public sealed class AffiliateManagementService(ICommerceStore store)
             if (product.AffiliateSuspended) throw new BusinessException("Sản phẩm đang bị đình chỉ Affiliate.", 409);
             if (await store.Set<Store>().AnyAsync(s => s.Id == product.StoreId && s.AffiliateSuspended, ct)) throw new BusinessException("Cửa hàng đang bị đình chỉ Affiliate.", 409);
         }
+        var before = new { Enabled = product.AffiliateV2Enabled, ShopCommissionRate = product.AffiliateShopRate, Revision = product.AffiliateRevision };
         product.AffiliateV2Enabled = enabled;
         if (enabled) { product.AffiliateShopRate = rate; product.AffiliateJoinedAt ??= DateTimeOffset.UtcNow; }
         product.AffiliateRevision++;
-        Audit(actor, "SELLER_AFFILIATE_CONFIGURATION", product.Id, new { enabled, ShopCommissionRate = product.AffiliateShopRate, product.AffiliateRevision });
+        Audit(actor, "SELLER_AFFILIATE_CONFIGURATION", product.Id, new { enabled, ShopCommissionRate = product.AffiliateShopRate, product.AffiliateRevision,
+            Before = before, After = new { Enabled = product.AffiliateV2Enabled, ShopCommissionRate = product.AffiliateShopRate, Revision = product.AffiliateRevision }, IsBulk = isBulk });
     }
     public async Task BulkEnrollAsync(Guid actor, AffiliateBulkEnrollmentRequest input, CancellationToken ct)
     {
@@ -98,8 +100,48 @@ public sealed class AffiliateManagementService(ICommerceStore store)
         await using var tx = await store.BeginTransactionAsync(ct);
         var products = await store.Set<Product>().Where(p => input.ProductIds.Contains(p.Id) && !p.IsDeleted).ToArrayAsync(ct);
         if (products.Length != input.ProductIds.Count) throw new BusinessException("Sản phẩm không tồn tại.", 404);
-        foreach (var product in products) { await ScopeAsync(actor, product.StoreId, false, ct); await EnrollCoreAsync(actor, product, input.Enabled, input.ShopCommissionRate, ct); }
+        foreach (var product in products) { await ScopeAsync(actor, product.StoreId, false, ct); await EnrollCoreAsync(actor, product, input.Enabled, input.ShopCommissionRate, ct, true); }
         await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+    }
+
+    public async Task<PageResult<AffiliateProductHistoryDto>> ProductHistoryAsync(Guid actor, Guid productId, CatalogQuery query, DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct)
+    {
+        var product = await store.Set<Product>().AsNoTracking().SingleOrDefaultAsync(p => p.Id == productId, ct) ?? throw new BusinessException("Không tìm thấy sản phẩm.", 404);
+        await ScopeAsync(actor, product.StoreId, false, ct);
+        if (from > to || query.Status is not (null or "" or "SELLER_AFFILIATE_CONFIGURATION" or "ADMIN_AFFILIATE_SUSPENSION")) throw new BusinessException("Bộ lọc lịch sử Affiliate không hợp lệ.");
+        var source = from entry in store.Set<AuditLog>().AsNoTracking()
+            join account in store.Set<Account>() on entry.AccountId equals (Guid?)account.Id into accounts from account in accounts.DefaultIfEmpty()
+            join user in store.Set<User>() on entry.AccountId equals (Guid?)user.AccountId into users from user in users.DefaultIfEmpty()
+            where entry.EntityType == "AffiliateProductProgram" && entry.EntityId == productId
+                && (entry.Action == "SELLER_AFFILIATE_CONFIGURATION" || entry.Action == "ADMIN_AFFILIATE_SUSPENSION")
+            select new { Entry = entry, Actor = user != null && user.Nickname != "" ? user.Nickname : user != null && user.FullName != "" ? user.FullName : account == null ? "Hệ thống" : account.Role == "Admin" || account.Role == "SuperAdmin" ? "Quản trị viên" : "Tài khoản cửa hàng" };
+        if (from is { } start) source = source.Where(x => x.Entry.CreatedAt >= start);
+        if (to is { } end) source = source.Where(x => x.Entry.CreatedAt < end);
+        if (!string.IsNullOrWhiteSpace(query.Status)) source = source.Where(x => x.Entry.Action == query.Status);
+        if (!string.IsNullOrWhiteSpace(query.Search)) { var term = query.Search.Trim().ToLowerInvariant(); source = source.Where(x => x.Actor.ToLower().Contains(term) || x.Entry.Details != null && x.Entry.Details.ToLower().Contains(term)); }
+        var (page, size) = CatalogService.Paging(query); var total = await source.CountAsync(ct);
+        var rows = await source.OrderByDescending(x => x.Entry.CreatedAt).ThenByDescending(x => x.Entry.Id).Skip((page - 1) * size).Take(size).ToArrayAsync(ct);
+        return new(rows.Select(x => ReadProductHistory(x.Entry, x.Actor)).ToArray(), page, size, total);
+    }
+
+    private static AffiliateProductHistoryDto ReadProductHistory(AuditLog entry, string actor)
+    {
+        static JsonElement? Property(JsonElement? value, string key)
+            => value is { ValueKind: JsonValueKind.Object } obj ? obj.EnumerateObject().Where(x => x.Name.Equals(key, StringComparison.OrdinalIgnoreCase)).Select(x => (JsonElement?)x.Value).FirstOrDefault() : null;
+        static bool? Flag(JsonElement? value) => value?.ValueKind is JsonValueKind.True ? true : value?.ValueKind is JsonValueKind.False ? false : null;
+        static decimal? Amount(JsonElement? value) => value is { ValueKind: JsonValueKind.Number } number && number.TryGetDecimal(out var amount) ? amount : null;
+        static int? Revision(JsonElement? value) => value is { ValueKind: JsonValueKind.Number } number && number.TryGetInt32(out var revision) ? revision : null;
+        try
+        {
+            using var document = JsonDocument.Parse(entry.Details ?? "{}"); var root = document.RootElement;
+            var before = Property(root, "Before"); var after = Property(root, "After");
+            return new(entry.Id, entry.CreatedAt, actor, entry.Action,
+                Flag(Property(before, "Enabled")), Flag(Property(after, "Enabled") ?? Property(root, "enabled")),
+                Amount(Property(before, "ShopCommissionRate")), Amount(Property(after, "ShopCommissionRate") ?? Property(root, "ShopCommissionRate")),
+                Revision(Property(before, "Revision")), Revision(Property(after, "Revision") ?? Property(root, "AffiliateRevision")),
+                Property(root, "Reason") is { ValueKind: JsonValueKind.String } reason ? reason.GetString() : null, Flag(Property(root, "IsBulk")) ?? false);
+        }
+        catch (JsonException) { return new(entry.Id, entry.CreatedAt, actor, entry.Action, null, null, null, null, null, null, null, false); }
     }
     public async Task SuspendAsync(Guid actor, Guid id, AffiliateSuspensionRequest input, CancellationToken ct)
     {

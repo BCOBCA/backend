@@ -5,6 +5,9 @@ public sealed record AffiliateTargetDto(Guid Id, string Name, bool Suspended = f
 public sealed record AffiliateEnrollmentRequest(bool Enabled, decimal ShopCommissionRate, int ExpectedRevision);
 public sealed record AffiliateBulkEnrollmentRequest(IReadOnlyList<Guid> ProductIds, bool Enabled, decimal ShopCommissionRate);
 public sealed record AffiliateSuspensionRequest(bool Suspended, string Reason, int ExpectedRevision);
+public sealed record AffiliateProductHistoryDto(Guid Id, DateTimeOffset CreatedAt, string ActorDisplayName, string Action,
+    bool? OldEnabled, bool? NewEnabled, decimal? OldShopCommissionRate, decimal? NewShopCommissionRate,
+    int? OldRevision, int? NewRevision, string? Reason, bool IsBulk);
 public sealed record ManagedAffiliateProductDto(Guid Id, string Name, string ImageUrl, string CategoryName, Guid? StoreId, string StoreName, decimal Price,
     bool Enabled, decimal ShopCommissionRate, decimal PlatformCommissionRate, decimal CommissionRate, bool Suspended, string SuspensionReason, int Revision,
     int OrderCount, decimal ShopCommissionAmount, decimal PlatformFeeRate, decimal EstimatedShopNet);
