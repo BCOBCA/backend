@@ -20,10 +20,19 @@ public sealed partial class RefundSettlementService
             if (gross == 0) continue;
             if (s.GrossAmount <= 0 || s.RefundedGross+gross > s.GrossAmount) throw new BusinessException("Khoản hoàn vượt doanh thu gốc.",409);
             var nextFee = decimal.Round((s.RefundedGross+gross)*s.FeeAmount/s.GrossAmount,2,MidpointRounding.AwayFromZero);
-            var fee = nextFee-s.RefundedFee;var net = gross-fee;
+            var fee = nextFee-s.RefundedFee;
+            decimal affiliateRebate = 0;
+            foreach (var selected in selectedLines.Where(l => l.Item.AffiliatePolicyVersion == AffiliateV2Rules.Policy))
+            {
+                var previousQuantity = await (from l in store.Set<RefundLine>() join r in store.Set<Refund>() on l.RefundId equals r.Id
+                    where l.OrderItemId == selected.Item.Id && r.Status == "COMPLETED" select (int?)l.Quantity).SumAsync(ct) ?? 0;
+                affiliateRebate += AffiliateV2Rules.Refund(selected.Item.AffiliateShopAmountSnapshot, selected.Item.Quantity, previousQuantity, selected.Line.Quantity);
+            }
+            var net = gross-fee-affiliateRebate;
+            s.RefundedShopAffiliateAmount += affiliateRebate;
             s.RefundedGross += gross;s.RefundedFee = nextFee;s.RefundedNet += net;
             refund.FeeReversal += fee;refund.SellerNetReversal += net;
-            store.Set<SettlementRefundAllocation>().Add(new SettlementRefundAllocation { RefundId = refund.Id,SettlementId = s.Id,GrossAmount = gross,FeeAmount = fee,NetAmount = net,PlatformVoucherSubsidy = subsidy });
+            store.Set<SettlementRefundAllocation>().Add(new SettlementRefundAllocation { RefundId = refund.Id,SettlementId = s.Id,GrossAmount = gross,FeeAmount = fee,NetAmount = net,ShopAffiliateAmount = affiliateRebate,PlatformVoucherSubsidy = subsidy });
             if (s.SettledAt != null && s.StoreId != null)
             {
                 await MarketplaceLedger.CoordinateAsync(store,s.StoreId.Value,ct);
@@ -57,6 +66,14 @@ public sealed partial class RefundSettlementService
                 var previousQuantity = await (from l in store.Set<RefundLine>() join r in store.Set<Refund>() on l.RefundId equals r.Id
                                               where l.OrderItemId == selected.Item.Id && r.Status == "COMPLETED" select (int?)l.Quantity).SumAsync(ct) ?? 0;
                 var reverse = MarketplaceMoneyRules.QuantityRefund(commission.CommissionAmount,selected.Item.Quantity,previousQuantity,selected.Line.Quantity);
+                if (commission.PolicyVersion == AffiliateV2Rules.Policy)
+                {
+                    var shopReverse = AffiliateV2Rules.Refund(commission.ShopCommissionAmount, selected.Item.Quantity, previousQuantity, selected.Line.Quantity);
+                    var platformReverse = AffiliateV2Rules.Refund(commission.PlatformCommissionAmount, selected.Item.Quantity, previousQuantity, selected.Line.Quantity);
+                    await AffiliateSponsorshipBudget.ReverseAsync(store, commission, platformReverse, commission.Status is "APPROVED" or "PAID", refund.Id, ct);
+                    commission.ReversedShopAmount += shopReverse; commission.ReversedPlatformAmount += platformReverse;
+                    reverse = shopReverse + platformReverse;
+                }
                 if (commission.Status == "PENDING") pending += reverse;else approved += reverse;
                 commission.ReversedAmount += reverse;if (commission.ReversedAmount == commission.CommissionAmount) commission.Status = "REVERSED";
             }
@@ -65,6 +82,21 @@ public sealed partial class RefundSettlementService
             var debit = Math.Min(wallet.AvailableBalance,approved);wallet.AvailableBalance -= debit;WalletLedger.Entry(store,wallet,"DEBIT",-debit,wallet.AvailableBalance,"Refund",refund.Id);
             if (approved > debit) { wallet.DebtBalance += approved-debit;WalletLedger.Entry(store,wallet,"DEBT_CREDIT",approved-debit,wallet.DebtBalance,"Refund",refund.Id); }
             wallet.UpdatedAt = DateTimeOffset.UtcNow;
+        }
+        foreach (var selected in lines.Where(l => l.Item.AffiliatePolicyVersion == AffiliateV2Rules.Policy && l.Item.AffiliateSponsorshipIdSnapshot != null))
+        {
+            if (commissions.Any(c => c.OrderItemId == selected.Item.Id)) continue;
+            // Refunds can complete before delivery creates the pending commission.
+            var previousQuantity = await (from l in store.Set<RefundLine>() join r in store.Set<Refund>() on l.RefundId equals r.Id
+                where l.OrderItemId == selected.Item.Id && r.Status == "COMPLETED" select (int?)l.Quantity).SumAsync(ct) ?? 0;
+            var amount = AffiliateV2Rules.Refund(selected.Item.AffiliatePlatformAmountSnapshot, selected.Item.Quantity, previousQuantity, selected.Line.Quantity);
+            var key = $"placement-refund:{refund.Id}:{selected.Item.Id}";
+            if (amount > 0 && !await store.Set<AffiliateBudgetEntry>().AnyAsync(e => e.Reference == key, ct))
+            {
+                var sponsor = await store.Set<AffiliateSponsorship>().SingleAsync(s => s.Id == selected.Item.AffiliateSponsorshipIdSnapshot, ct);
+                sponsor.CommittedAmount -= amount; sponsor.ReleasedAmount += amount;
+                AffiliateSponsorshipBudget.Entry(store, sponsor, selected.Item, "RELEASE", key, amount);
+            }
         }
         if (restock)
         {

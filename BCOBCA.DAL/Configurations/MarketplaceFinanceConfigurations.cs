@@ -109,8 +109,9 @@ public sealed class SettlementRefundAllocationConfiguration : IEntityTypeConfigu
 {
     public void Configure(EntityTypeBuilder<SettlementRefundAllocation> b)
     {
-        b.ToTable("SettlementRefundAllocations",t => t.HasCheckConstraint("CK_SettlementRefundAllocation_Amounts","\"GrossAmount\" >= 0 AND \"FeeAmount\" >= 0 AND \"NetAmount\" >= 0 AND \"GrossAmount\" = \"FeeAmount\" + \"NetAmount\""));
+        b.ToTable("SettlementRefundAllocations",t => t.HasCheckConstraint("CK_SettlementRefundAllocation_Amounts","\"GrossAmount\" >= 0 AND \"FeeAmount\" >= 0 AND \"NetAmount\" >= 0 AND \"ShopAffiliateAmount\" >= 0 AND \"GrossAmount\" = \"FeeAmount\" + \"NetAmount\" + \"ShopAffiliateAmount\""));
         b.HasKey(x => x.Id);FinanceColumns.Amounts(b);b.HasIndex(x => new { x.RefundId,x.SettlementId }).IsUnique();
+        b.Property(x => x.ShopAffiliateAmount).HasPrecision(18,2).HasDefaultValue(0m);
         b.HasOne<Refund>().WithMany().HasForeignKey(x => x.RefundId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<SellerSettlement>().WithMany().HasForeignKey(x => x.SettlementId).OnDelete(DeleteBehavior.Restrict);
     }

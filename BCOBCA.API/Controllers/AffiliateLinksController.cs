@@ -15,7 +15,11 @@ public sealed class AffiliateLinksController(IAffiliateLinkService links, IAuthS
     [Authorize, HttpGet("invitation")]
     public async Task<IActionResult> Invitation(CancellationToken ct) => Ok(ApiResponse<AffiliateInvitationDto>.Ok(await links.InvitationAsync(await UserId(ct), ct)));
     [Authorize, HttpPost("links")]
-    public async Task<IActionResult> Create(AffiliateLinkRequest input, CancellationToken ct) => Ok(ApiResponse<AffiliateLinkDto>.Ok(await links.CreateAsync(await UserId(ct), input.ProductId, ct)));
+    public async Task<IActionResult> Create(AffiliateLinkRequest input, CancellationToken ct)
+    {
+        if (input.Program == "v2" && !AffiliateV2Rules.Active(config, DateTimeOffset.UtcNow)) throw new BusinessException("Chương trình Affiliate sản phẩm mới chưa được kích hoạt.", 503);
+        return Ok(ApiResponse<AffiliateLinkDto>.Ok(await links.CreateAsync(await UserId(ct), input.ProductId, ct)));
+    }
     [Authorize, HttpGet("links")]
     public async Task<IActionResult> List(CancellationToken ct) => Ok(ApiResponse<IReadOnlyList<AffiliateLinkDto>>.Ok(await links.LinksAsync(await UserId(ct), ct)));
     [HttpPost("visits"), EnableRateLimiting("affiliate-tracking")]

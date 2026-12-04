@@ -134,10 +134,16 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<Guid>("AffiliateProfileId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("AffiliateVisitId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamptz");
 
                     b.Property<Guid>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("OrderItemId")
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
@@ -146,7 +152,13 @@ namespace BCOBCA.DAL.Migrations
 
                     b.HasIndex("AffiliateProfileId");
 
+                    b.HasIndex("AffiliateVisitId");
+
                     b.HasIndex("OrderId")
+                        .IsUnique()
+                        .HasFilter("\"OrderItemId\" IS NULL");
+
+                    b.HasIndex("OrderItemId")
                         .IsUnique();
 
                     b.ToTable("AffiliateAttributions", (string)null);
@@ -185,6 +197,50 @@ namespace BCOBCA.DAL.Migrations
                     b.ToTable("AffiliateBankAccounts", (string)null);
                 });
 
+            modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateBudgetEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("OrderItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reference")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<Guid>("SponsorshipId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrderItemId");
+
+                    b.HasIndex("Reference")
+                        .IsUnique();
+
+                    b.HasIndex("SponsorshipId", "OrderItemId");
+
+                    b.ToTable("AffiliateBudgetEntries", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AffiliateBudgetEntries_Amount", "\"Amount\" >= 0");
+                        });
+                });
+
             modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateCommission", b =>
                 {
                     b.Property<Guid>("Id")
@@ -215,6 +271,17 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<decimal>("PaidAmount")
                         .HasColumnType("numeric(18,2)");
 
+                    b.Property<decimal>("PlatformCommissionAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("PolicyVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasDefaultValue("LEGACY");
+
                     b.Property<int?>("Rank")
                         .HasColumnType("int");
 
@@ -225,6 +292,21 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<decimal>("ReversedAmount")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("ReversedPlatformAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("ReversedShopAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("ShopCommissionAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid?>("SponsorshipId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -238,7 +320,11 @@ namespace BCOBCA.DAL.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("OrderItemId");
+                    b.HasIndex("OrderItemId")
+                        .IsUnique()
+                        .HasFilter("\"PolicyVersion\" = 'PRODUCT_AFFILIATE_V2'");
+
+                    b.HasIndex("SponsorshipId");
 
                     b.HasIndex("AffiliateProfileId", "OrderItemId")
                         .IsUnique();
@@ -248,6 +334,8 @@ namespace BCOBCA.DAL.Migrations
                             t.HasCheckConstraint("CK_AffiliateCommissions_Amounts", "\"CommissionRate\" BETWEEN 0 AND 1 AND \"BaseAmount\" >= 0 AND \"CommissionAmount\" >= 0");
 
                             t.HasCheckConstraint("CK_AffiliateCommissions_Paid", "\"PaidAmount\" >= 0 AND \"PaidAmount\" <= \"CommissionAmount\"");
+
+                            t.HasCheckConstraint("CK_AffiliateCommissions_V2Funding", "\"PolicyVersion\" <> 'PRODUCT_AFFILIATE_V2' OR (\"ShopCommissionAmount\" >= 0 AND \"PlatformCommissionAmount\" >= 0 AND \"CommissionAmount\" = \"ShopCommissionAmount\" + \"PlatformCommissionAmount\" AND \"ReversedShopAmount\" BETWEEN 0 AND \"ShopCommissionAmount\" AND \"ReversedPlatformAmount\" BETWEEN 0 AND \"PlatformCommissionAmount\" AND \"ReversedAmount\" = \"ReversedShopAmount\" + \"ReversedPlatformAmount\")");
                         });
                 });
 
@@ -397,6 +485,12 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<DateTimeOffset?>("QualifiedAt")
                         .HasColumnType("timestamptz");
 
+                    b.Property<Guid?>("QualifiedOrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("QualifiedPeriodId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("ReferralCode")
                         .IsRequired()
                         .HasColumnType("varchar(40)");
@@ -407,18 +501,214 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<Guid>("ReferrerUserId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ReviewReason")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasDefaultValue("");
+
+                    b.Property<DateTimeOffset?>("ReviewedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasColumnType("varchar(20)");
 
                     b.HasKey("Id");
 
+                    b.HasIndex("QualifiedOrderId");
+
                     b.HasIndex("ReferredUserId")
                         .IsUnique();
 
                     b.HasIndex("ReferrerUserId");
 
+                    b.HasIndex("QualifiedPeriodId", "ReferrerUserId", "QualifiedAt");
+
                     b.ToTable("AffiliateReferrals", (string)null);
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateSelection", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("AddedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("AffiliateProfileId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("RemovedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductId");
+
+                    b.HasIndex("AffiliateProfileId", "ProductId")
+                        .IsUnique();
+
+                    b.ToTable("AffiliateSelections", (string)null);
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateSponsorship", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Budget")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("CommittedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<DateTimeOffset>("EndsAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<decimal?>("PerOrderCap")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<int>("Priority")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("Rate")
+                        .HasPrecision(7, 4)
+                        .HasColumnType("numeric(7,4)");
+
+                    b.Property<decimal>("ReleasedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<decimal>("SettledAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTimeOffset>("StartsAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Status", "StartsAt", "EndsAt");
+
+                    b.ToTable("AffiliateSponsorships", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AffiliateSponsorships_Amounts", "\"Rate\" > 0 AND \"Rate\" <= 0.10 AND \"Budget\" >= 0 AND \"CommittedAmount\" >= 0 AND \"SettledAmount\" >= 0 AND \"CommittedAmount\" + \"SettledAmount\" <= \"Budget\" AND (\"PerOrderCap\" IS NULL OR \"PerOrderCap\" >= 0) AND \"EndsAt\" > \"StartsAt\"");
+                        });
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateSponsorshipTarget", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("CategoryId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ProductId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SponsorshipId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CategoryId");
+
+                    b.HasIndex("ProductId");
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("SponsorshipId", "CategoryId")
+                        .IsUnique();
+
+                    b.HasIndex("SponsorshipId", "ProductId")
+                        .IsUnique();
+
+                    b.HasIndex("SponsorshipId", "StoreId")
+                        .IsUnique();
+
+                    b.ToTable("AffiliateSponsorshipTargets", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AffiliateSponsorshipTargets_OneTarget", "num_nonnulls(\"ProductId\", \"StoreId\", \"CategoryId\") = 1");
+                        });
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateTrackingSession", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("AffiliateTrackingSessions", (string)null);
                 });
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateVisit", b =>
@@ -440,6 +730,9 @@ namespace BCOBCA.DAL.Migrations
                         .IsRequired()
                         .HasColumnType("varchar(64)");
 
+                    b.Property<Guid?>("TrackingSessionId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("UserId")
                         .HasColumnType("uuid");
 
@@ -453,6 +746,8 @@ namespace BCOBCA.DAL.Migrations
                     b.HasIndex("UserId");
 
                     b.HasIndex("AffiliateLinkId", "CreatedAt");
+
+                    b.HasIndex("TrackingSessionId", "CreatedAt");
 
                     b.ToTable("AffiliateVisits", (string)null);
                 });
@@ -2469,6 +2764,13 @@ namespace BCOBCA.DAL.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<decimal>("AffiliateBaseSnapshot")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTimeOffset?>("AffiliateCapturedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<decimal?>("AffiliateCommissionAmountSnapshot")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
@@ -2477,12 +2779,47 @@ namespace BCOBCA.DAL.Migrations
                         .HasPrecision(7, 4)
                         .HasColumnType("numeric(7,4)");
 
+                    b.Property<Guid?>("AffiliateLinkIdSnapshot")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("AffiliatePlatformAmountSnapshot")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("AffiliatePlatformRateSnapshot")
+                        .HasPrecision(7, 4)
+                        .HasColumnType("numeric(7,4)");
+
+                    b.Property<string>("AffiliatePolicyVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasDefaultValue("LEGACY");
+
+                    b.Property<Guid?>("AffiliateProfileIdSnapshot")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("AffiliateRankNameSnapshot")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
                     b.Property<int?>("AffiliateRankSnapshot")
                         .HasColumnType("integer");
+
+                    b.Property<decimal>("AffiliateShopAmountSnapshot")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("AffiliateShopRateSnapshot")
+                        .HasPrecision(7, 4)
+                        .HasColumnType("numeric(7,4)");
+
+                    b.Property<Guid?>("AffiliateSponsorshipIdSnapshot")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("AffiliateVisitIdSnapshot")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid>("BrandId")
                         .HasColumnType("uuid");
@@ -2525,6 +2862,14 @@ namespace BCOBCA.DAL.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AffiliateLinkIdSnapshot");
+
+                    b.HasIndex("AffiliateProfileIdSnapshot");
+
+                    b.HasIndex("AffiliateSponsorshipIdSnapshot");
+
+                    b.HasIndex("AffiliateVisitIdSnapshot");
+
                     b.HasIndex("BrandId");
 
                     b.HasIndex("OrderId");
@@ -2538,6 +2883,8 @@ namespace BCOBCA.DAL.Migrations
                     b.ToTable("OrderItems", null, t =>
                         {
                             t.HasCheckConstraint("CK_OrderItems_AffiliateSnapshot", "(\"AffiliateCommissionRateSnapshot\" IS NULL AND \"AffiliateCommissionAmountSnapshot\" IS NULL) OR (\"AffiliateCommissionRateSnapshot\" IS NOT NULL AND \"AffiliateCommissionAmountSnapshot\" IS NOT NULL AND \"AffiliateCommissionRateSnapshot\" BETWEEN 0 AND 1 AND \"AffiliateCommissionAmountSnapshot\" >= 0)");
+
+                            t.HasCheckConstraint("CK_OrderItems_AffiliateV2Funding", "\"AffiliatePolicyVersion\" <> 'PRODUCT_AFFILIATE_V2' OR (\"AffiliateBaseSnapshot\" >= 0 AND \"AffiliateShopRateSnapshot\" BETWEEN 0 AND 0.15 AND \"AffiliatePlatformRateSnapshot\" BETWEEN 0 AND 0.10 AND \"AffiliateShopAmountSnapshot\" >= 0 AND \"AffiliatePlatformAmountSnapshot\" >= 0 AND \"AffiliateCommissionAmountSnapshot\" = \"AffiliateShopAmountSnapshot\" + \"AffiliatePlatformAmountSnapshot\" AND \"AffiliateCommissionRateSnapshot\" = \"AffiliateShopRateSnapshot\" + \"AffiliatePlatformRateSnapshot\")");
 
                             t.HasCheckConstraint("CK_OrderItems_Valid", "\"Quantity\" > 0 AND \"UnitPrice\" >= 0 AND \"TotalPrice\" >= 0");
                         });
@@ -2885,8 +3232,29 @@ namespace BCOBCA.DAL.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(true);
 
+                    b.Property<DateTimeOffset?>("AffiliateJoinedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<decimal?>("AffiliateMaxRate")
                         .HasColumnType("numeric(7,4)");
+
+                    b.Property<int>("AffiliateRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("AffiliateShopRate")
+                        .HasPrecision(7, 4)
+                        .HasColumnType("numeric(7,4)");
+
+                    b.Property<bool>("AffiliateSuspended")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("AffiliateSuspensionReason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<bool>("AffiliateV2Enabled")
+                        .HasColumnType("boolean");
 
                     b.Property<decimal>("BasePrice")
                         .HasColumnType("numeric(18,2)");
@@ -2966,6 +3334,8 @@ namespace BCOBCA.DAL.Migrations
                     b.ToTable("Products", null, t =>
                         {
                             t.HasCheckConstraint("CK_Products_AffiliatePolicy", "(\"AffiliateMaxRate\" IS NULL OR \"AffiliateMaxRate\" BETWEEN 0 AND 1) AND (\"AffiliateBudget\" IS NULL OR \"AffiliateBudget\" >= 0)");
+
+                            t.HasCheckConstraint("CK_Products_AffiliateV2Rate", "NOT \"AffiliateV2Enabled\" OR (\"AffiliateShopRate\" IS NOT NULL AND \"AffiliateShopRate\" > 0 AND \"AffiliateShopRate\" <= 0.15)");
 
                             t.HasCheckConstraint("CK_Products_OwningStore", "\"StoreId\" IS NOT NULL OR \"IsDeleted\"");
 
@@ -3190,6 +3560,194 @@ namespace BCOBCA.DAL.Migrations
                     b.HasIndex("Status", "NextAttemptAt");
 
                     b.ToTable("PushDeliveries", (string)null);
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ReferralParticipant", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("JoinedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("PeriodId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("PeriodId", "UserId")
+                        .IsUnique();
+
+                    b.ToTable("ReferralParticipants", (string)null);
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ReferralPeriod", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ClosedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ConfigurationJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("EndsAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Month")
+                        .IsRequired()
+                        .HasMaxLength(7)
+                        .HasColumnType("character varying(7)");
+
+                    b.Property<DateTimeOffset?>("PublishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("StartsAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("VoucherSnapshotsJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Month")
+                        .IsUnique();
+
+                    b.ToTable("ReferralPeriods", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ReferralPeriods_Range", "\"StartsAt\" < \"EndsAt\"");
+                        });
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ReferralResult", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("AchievedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("PeriodId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SnapshotJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<int>("SuccessfulReferrals")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("PeriodId", "Position")
+                        .IsUnique();
+
+                    b.HasIndex("PeriodId", "UserId")
+                        .IsUnique();
+
+                    b.ToTable("ReferralResults", (string)null);
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ReferralRewardGrant", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset?>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("IssuedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("PeriodId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ResultId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("RewardJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("VoucherSnapshotJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid>("VoucherTemplateId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ResultId");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("VoucherTemplateId");
+
+                    b.HasIndex("Status", "CreatedAt");
+
+                    b.HasIndex("PeriodId", "UserId", "Type")
+                        .IsUnique();
+
+                    b.ToTable("ReferralRewardGrants", (string)null);
                 });
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.RefreshToken", b =>
@@ -3507,11 +4065,19 @@ namespace BCOBCA.DAL.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
 
+                    b.Property<decimal>("RefundedShopAffiliateAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
                     b.Property<Guid>("SellerOrderId")
                         .HasColumnType("uuid");
 
                     b.Property<DateTimeOffset?>("SettledAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("ShopAffiliateAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -3790,6 +4356,12 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<Guid>("SettlementId")
                         .HasColumnType("uuid");
 
+                    b.Property<decimal>("ShopAffiliateAmount")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)")
+                        .HasDefaultValue(0m);
+
                     b.HasKey("Id");
 
                     b.HasIndex("SettlementId");
@@ -3799,7 +4371,7 @@ namespace BCOBCA.DAL.Migrations
 
                     b.ToTable("SettlementRefundAllocations", null, t =>
                         {
-                            t.HasCheckConstraint("CK_SettlementRefundAllocation_Amounts", "\"GrossAmount\" >= 0 AND \"FeeAmount\" >= 0 AND \"NetAmount\" >= 0 AND \"GrossAmount\" = \"FeeAmount\" + \"NetAmount\"");
+                            t.HasCheckConstraint("CK_SettlementRefundAllocation_Amounts", "\"GrossAmount\" >= 0 AND \"FeeAmount\" >= 0 AND \"NetAmount\" >= 0 AND \"ShopAffiliateAmount\" >= 0 AND \"GrossAmount\" = \"FeeAmount\" + \"NetAmount\" + \"ShopAffiliateAmount\"");
                         });
                 });
 
@@ -4225,6 +4797,17 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<int>("AffiliateRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("AffiliateSuspended")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("AffiliateSuspensionReason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
 
                     b.Property<string>("CoverUrl")
                         .IsRequired()
@@ -4798,6 +5381,18 @@ namespace BCOBCA.DAL.Migrations
                         .HasColumnType("bigint")
                         .HasDefaultValue(0L);
 
+                    b.Property<Guid?>("ReferralRewardGrantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("RewardOwnerUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("RewardTemplateId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int?>("RewardUnitIndex")
+                        .HasColumnType("integer");
+
                     b.Property<DateTimeOffset>("StartsAt")
                         .HasColumnType("timestamptz");
 
@@ -4828,6 +5423,13 @@ namespace BCOBCA.DAL.Migrations
                         .IsUnique();
 
                     b.HasIndex("DisabledByAccountId");
+
+                    b.HasIndex("RewardOwnerUserId");
+
+                    b.HasIndex("RewardTemplateId");
+
+                    b.HasIndex("ReferralRewardGrantId", "RewardUnitIndex")
+                        .IsUnique();
 
                     b.HasIndex("StoreId", "StartsAt", "ExpiresAt");
 
@@ -4977,11 +5579,21 @@ namespace BCOBCA.DAL.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("BCOBCA.DAL.Entities.AffiliateVisit", null)
+                        .WithMany()
+                        .HasForeignKey("AffiliateVisitId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("BCOBCA.DAL.Entities.Order", null)
                         .WithMany()
                         .HasForeignKey("OrderId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.OrderItem", null)
+                        .WithMany()
+                        .HasForeignKey("OrderItemId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateBankAccount", b =>
@@ -4989,6 +5601,21 @@ namespace BCOBCA.DAL.Migrations
                     b.HasOne("BCOBCA.DAL.Entities.User", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateBudgetEntry", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.OrderItem", null)
+                        .WithMany()
+                        .HasForeignKey("OrderItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.AffiliateSponsorship", null)
+                        .WithMany()
+                        .HasForeignKey("SponsorshipId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
@@ -5006,6 +5633,11 @@ namespace BCOBCA.DAL.Migrations
                         .HasForeignKey("OrderItemId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.AffiliateSponsorship", null)
+                        .WithMany()
+                        .HasForeignKey("SponsorshipId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateLink", b =>
@@ -5033,6 +5665,16 @@ namespace BCOBCA.DAL.Migrations
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateReferral", b =>
                 {
+                    b.HasOne("BCOBCA.DAL.Entities.Order", null)
+                        .WithMany()
+                        .HasForeignKey("QualifiedOrderId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.ReferralPeriod", null)
+                        .WithMany()
+                        .HasForeignKey("QualifiedPeriodId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("BCOBCA.DAL.Entities.User", null)
                         .WithMany()
                         .HasForeignKey("ReferredUserId")
@@ -5046,6 +5688,53 @@ namespace BCOBCA.DAL.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateSelection", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.AffiliateProfile", null)
+                        .WithMany()
+                        .HasForeignKey("AffiliateProfileId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.Product", null)
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateSponsorshipTarget", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.Category", null)
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.Product", null)
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.AffiliateSponsorship", null)
+                        .WithMany()
+                        .HasForeignKey("SponsorshipId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.Store", null)
+                        .WithMany()
+                        .HasForeignKey("StoreId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateTrackingSession", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateVisit", b =>
                 {
                     b.HasOne("BCOBCA.DAL.Entities.AffiliateLink", null)
@@ -5053,6 +5742,11 @@ namespace BCOBCA.DAL.Migrations
                         .HasForeignKey("AffiliateLinkId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.AffiliateTrackingSession", null)
+                        .WithMany()
+                        .HasForeignKey("TrackingSessionId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("BCOBCA.DAL.Entities.User", null)
                         .WithMany()
@@ -5498,6 +6192,26 @@ namespace BCOBCA.DAL.Migrations
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.OrderItem", b =>
                 {
+                    b.HasOne("BCOBCA.DAL.Entities.AffiliateLink", null)
+                        .WithMany()
+                        .HasForeignKey("AffiliateLinkIdSnapshot")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.AffiliateProfile", null)
+                        .WithMany()
+                        .HasForeignKey("AffiliateProfileIdSnapshot")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.AffiliateSponsorship", null)
+                        .WithMany()
+                        .HasForeignKey("AffiliateSponsorshipIdSnapshot")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.AffiliateVisit", null)
+                        .WithMany()
+                        .HasForeignKey("AffiliateVisitIdSnapshot")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("BCOBCA.DAL.Entities.Brand", null)
                         .WithMany()
                         .HasForeignKey("BrandId")
@@ -5716,6 +6430,63 @@ namespace BCOBCA.DAL.Migrations
                     b.HasOne("BCOBCA.DAL.Entities.Notification", null)
                         .WithMany()
                         .HasForeignKey("NotificationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ReferralParticipant", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.ReferralPeriod", null)
+                        .WithMany()
+                        .HasForeignKey("PeriodId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ReferralResult", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.ReferralPeriod", null)
+                        .WithMany()
+                        .HasForeignKey("PeriodId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ReferralRewardGrant", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.ReferralPeriod", null)
+                        .WithMany()
+                        .HasForeignKey("PeriodId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.ReferralResult", null)
+                        .WithMany()
+                        .HasForeignKey("ResultId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.Voucher", null)
+                        .WithMany()
+                        .HasForeignKey("VoucherTemplateId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
@@ -6078,6 +6849,21 @@ namespace BCOBCA.DAL.Migrations
                     b.HasOne("BCOBCA.DAL.Entities.Account", null)
                         .WithMany()
                         .HasForeignKey("DisabledByAccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.ReferralRewardGrant", null)
+                        .WithMany()
+                        .HasForeignKey("ReferralRewardGrantId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("RewardOwnerUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.Voucher", null)
+                        .WithMany()
+                        .HasForeignKey("RewardTemplateId")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("BCOBCA.DAL.Entities.Store", null)

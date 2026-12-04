@@ -10,6 +10,10 @@ public sealed class VoucherConfiguration : IEntityTypeConfiguration<Voucher>
     {
         builder.ToTable("Vouchers");
         builder.HasKey(x => x.Id);
+        builder.HasOne<User>().WithMany().HasForeignKey(x => x.RewardOwnerUserId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<ReferralRewardGrant>().WithMany().HasForeignKey(x => x.ReferralRewardGrantId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Voucher>().WithMany().HasForeignKey(x => x.RewardTemplateId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(x => new { x.ReferralRewardGrantId, x.RewardUnitIndex }).IsUnique();
         builder.Property(x => x.StoreId).HasColumnType("uuid");
         builder.HasOne<Store>().WithMany().HasForeignKey(x => x.StoreId).OnDelete(DeleteBehavior.Restrict);
         builder.Property(x => x.Code).HasColumnType("varchar(50)").IsRequired();

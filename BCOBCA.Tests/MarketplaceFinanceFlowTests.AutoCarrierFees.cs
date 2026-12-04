@@ -195,9 +195,7 @@ public sealed partial class MarketplaceFinanceFlowTests
                 await using var other=new ApplicationDbContext(options);var worker=new Fixture(other);
                 var service=new GhnFulfillmentService(worker.Repo,new GhnQuoteClient(http,worker.Config),TestOrders.Create(worker.Repo,worker.Config,worker.Finance),worker.Ledger);
                 try{await service.SyncOneDeliveredFeeAsync(default);}
-                catch(DbUpdateConcurrencyException){}
-                catch(Npgsql.PostgresException ex) when(ex.SqlState=="40001"){}
-                catch(DbUpdateException ex) when(ex.InnerException is Npgsql.PostgresException{SqlState:"40001"}){}
+                catch(Exception ex) when(DatabaseConflicts.IsConcurrency(ex)){}
             }
             await Task.WhenAll(Attempt(),Attempt());db.ChangeTracker.Clear();
             Assert.Single(await db.Set<ShippingChargeEvent>().Where(e=>e.Kind=="INVOICE").ToArrayAsync());

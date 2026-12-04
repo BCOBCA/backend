@@ -7,7 +7,7 @@ namespace BCOBCA.BLL.Common;
 
 public static class AffiliatePolicyConfiguration
 {
-    public static AffiliatePolicyDto Read(IConfiguration config)
+    public static AffiliatePolicyDto Read(IConfiguration config, bool productProgram = false)
     {
         string? Text(string key, int maxLength)
         {
@@ -24,10 +24,12 @@ public static class AffiliatePolicyConfiguration
             && updated <= approved && approved <= effective;
         var email = Text("ComplaintEmail", 254);
         if (email is not null && (!MailAddress.TryCreate(email, out var address) || address.Address != email)) email = null;
+        var attributionDays = Number("Affiliate:AttributionDays", 1, 90);
+        if (productProgram) attributionDays = config["Affiliate:V2:AttributionDays"] is null ? 7 : Number("Affiliate:V2:AttributionDays", 1, 90);
 
         // Publish an allowlist only. Unimplemented payout/priority settings cannot be made promises by metadata.
         return new(isApproved ? "APPROVED" : "DRAFT", version, updated, effective, approved,
-            Number("Affiliate:AttributionDays", 1, 90), SellerWalletRules.HoldDays,
+            attributionDays, SellerWalletRules.HoldDays,
             null, null, null, null, email, null, Text("OperatorName", 200), Text("OperatorAddress", 500));
     }
 }

@@ -65,7 +65,7 @@ public sealed partial class FinanceService(ICommerceStore store, IConfiguration 
         membership.TotalQualifiedSpend += spend;
         await LoyaltyQueries.RefreshMembershipAsync(store, membership, ct);
         var referredBy = await store.Set<User>().Where(x => x.Id == order.UserId).Select(x => x.ReferredByUserId).SingleAsync(ct);
-        if (referredBy is not null)
+        if (referredBy is not null && !await store.Set<ReferralPeriod>().AnyAsync(p => p.PublishedAt != null && p.PublishedAt <= DateTimeOffset.UtcNow && p.StartsAt <= DateTimeOffset.UtcNow, ct))
         {
             var referral = await store.Set<AffiliateReferral>().SingleOrDefaultAsync(x => x.ReferredUserId == order.UserId, ct);
             if (referral is not null) { referral.Status = "QUALIFIED"; referral.QualifiedAt ??= DateTimeOffset.UtcNow; }
@@ -76,7 +76,8 @@ public sealed partial class FinanceService(ICommerceStore store, IConfiguration 
         {
             var gross = sellerOrder.TotalAmount+sellerOrder.PlatformVoucherSubsidy;
             var fee = decimal.Round(gross * feeRate, 2, MidpointRounding.AwayFromZero);
-            store.Set<SellerSettlement>().Add(new SellerSettlement { BrandId = sellerOrder.BrandId, StoreId = sellerOrder.StoreId, SellerOrderId = sellerOrder.Id, GrossAmount = gross, FeeAmount = fee, NetAmount = gross-fee,PlatformVoucherSubsidy = sellerOrder.PlatformVoucherSubsidy, Status = "PENDING", CreatedAt = DateTimeOffset.UtcNow });
+            var affiliate = await store.Set<OrderItem>().Where(i => i.OrderId == orderId && i.BrandId == sellerOrder.BrandId && i.StoreId == sellerOrder.StoreId && i.AffiliatePolicyVersion == AffiliateV2Rules.Policy).SumAsync(i => i.AffiliateShopAmountSnapshot, ct);
+            store.Set<SellerSettlement>().Add(new SellerSettlement { BrandId = sellerOrder.BrandId, StoreId = sellerOrder.StoreId, SellerOrderId = sellerOrder.Id, GrossAmount = gross, FeeAmount = fee, ShopAffiliateAmount = affiliate, NetAmount = gross-fee-affiliate,PlatformVoucherSubsidy = sellerOrder.PlatformVoucherSubsidy, Status = "PENDING", CreatedAt = DateTimeOffset.UtcNow });
         }
         await store.SaveChangesAsync(ct);
     }
@@ -160,7 +161,7 @@ public sealed partial class FinanceService(ICommerceStore store, IConfiguration 
         var profileId = await store.Set<AffiliateProfile>().Where(x => x.UserId == userId).Select(x => x.Id).SingleAsync(ct);
         return await Page((from commission in store.Set<AffiliateCommission>().AsNoTracking() join item in store.Set<OrderItem>() on commission.OrderItemId equals item.Id join order in store.Set<Order>() on item.OrderId equals order.Id
             where commission.AffiliateProfileId == profileId orderby commission.CreatedAt descending, commission.Id
-            select new CommissionDto(commission.Id, commission.OrderItemId, commission.BaseAmount, commission.CommissionRate, commission.CommissionAmount, commission.Status, commission.CreatedAt, commission.ApprovedAt, order.Id, order.OrderCode, item.ProductId, item.ProductName, commission.RankName, commission.Rank, commission.PaidAmount)), query, ct);
+            select new CommissionDto(commission.Id, commission.OrderItemId, commission.BaseAmount, commission.CommissionRate, commission.CommissionAmount, commission.Status, commission.CreatedAt, commission.ApprovedAt, order.Id, order.OrderCode, item.ProductId, item.ProductName, commission.RankName, commission.Rank, commission.PaidAmount, commission.ShopCommissionAmount, commission.PlatformCommissionAmount, commission.ReversedShopAmount, commission.ReversedPlatformAmount, commission.PolicyVersion)), query, ct);
     }
     public async Task<LeaderboardPageDto> LeaderboardAsync(CatalogQuery query, CancellationToken ct, string period = "all", Guid? userId = null)
     {

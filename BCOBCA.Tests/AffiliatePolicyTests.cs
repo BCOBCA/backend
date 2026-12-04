@@ -11,6 +11,17 @@ public sealed class AffiliatePolicyTests
         => new ConfigurationBuilder().AddInMemoryCollection(values ?? []).Build();
 
     [Fact]
+    public void ProductPolicyUsesItsOwnAttributionWindowWithoutChangingLegacyTerms()
+    {
+        var config = Config(new() { ["Affiliate:AttributionDays"] = "30" });
+        Assert.Equal(7, AffiliatePolicyConfiguration.Read(config, productProgram: true).AttributionDays);
+        Assert.Equal(30, AffiliatePolicyConfiguration.Read(config).AttributionDays);
+        config = Config(new() { ["Affiliate:AttributionDays"] = "30", ["Affiliate:V2:AttributionDays"] = "14" });
+        Assert.Equal(14, AffiliatePolicyConfiguration.Read(config, productProgram: true).AttributionDays);
+        Assert.Null(AffiliatePolicyConfiguration.Read(Config(new() { ["Affiliate:V2:AttributionDays"] = "91" }), productProgram: true).AttributionDays);
+    }
+
+    [Fact]
     public void MissingPublicationDataRemainsDraftAndUnknownTermsRemainNull()
     {
         var policy = AffiliatePolicyConfiguration.Read(Config());

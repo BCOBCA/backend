@@ -1,4 +1,6 @@
 using BCOBCA.BLL.Services;
+using BCOBCA.BLL.Common;
+using BCOBCA.DAL.Interfaces;
 
 namespace BCOBCA.API.Services;
 
@@ -17,7 +19,8 @@ public sealed class MarketplaceProtectionWorker(IServiceScopeFactory scopes,ILog
                     var settled = await RunAsync("SHOP_SETTLEMENT",services=>services.GetRequiredService<MarketplaceLedgerService>().SettleOneAsync(stoppingToken),stoppingToken);
                     var affiliateReleased=await RunAsync("AFFILIATE_RELEASE",services=>services.GetRequiredService<FinanceService>().ReleaseOneCommissionAsync(stoppingToken),stoppingToken);
                     var escalated = await RunAsync("CASE_ESCALATION",services=>services.GetRequiredService<AfterSalesService>().EscalateOneAsync(stoppingToken),stoppingToken);
-                    if (!completed && !settled && !escalated && !affiliateReleased) break;
+                    var affiliateBudgetReleased = await RunAsync("AFFILIATE_BUDGET_RELEASE",services=>AffiliateSponsorshipBudget.ReleaseCancelledOneAsync(services.GetRequiredService<ICommerceStore>(),stoppingToken),stoppingToken);
+                    if (!completed && !settled && !escalated && !affiliateReleased && !affiliateBudgetReleased) break;
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }

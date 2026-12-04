@@ -2,6 +2,9 @@ namespace BCOBCA.DAL.Entities;
 
 public sealed class Store
 {
+    public bool AffiliateSuspended { get; set; }
+    public string AffiliateSuspensionReason { get; set; } = "";
+    public int AffiliateRevision { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid OwnerAccountId { get; set; }
     public short StoreType { get; set; }

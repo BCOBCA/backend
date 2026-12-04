@@ -3,6 +3,7 @@ using System.Text;
 using BCOBCA.DAL.Entities;
 using BCOBCA.DAL.Interfaces;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 
 namespace BCOBCA.BLL.Common;
 
@@ -10,8 +11,10 @@ public static class AffiliateSources
 {
     public static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
-    public static async Task CaptureAsync(ICommerceStore store, Order order, IReadOnlyList<OrderItem> lines, string? token, CancellationToken ct)
+    public static async Task CaptureAsync(ICommerceStore store, Order order, IReadOnlyList<OrderItem> lines, string? token, CancellationToken ct, IConfiguration? config = null)
     {
+        if (config is not null && AffiliateV2Rules.Active(config, DateTimeOffset.UtcNow))
+        { await AffiliateProductSources.CaptureAsync(store, order, lines, token, ct); return; }
         if (!store.HasTransaction) throw new InvalidOperationException("Attribution requires the checkout transaction.");
         if(lines.Any(l=>l.AffiliateCommissionRateSnapshot!=null))throw new InvalidOperationException("Original Affiliate snapshots are immutable.");
         foreach(var line in lines){line.AffiliateCommissionRateSnapshot=0;line.AffiliateCommissionAmountSnapshot=0;line.AffiliateRankNameSnapshot="";}

@@ -2,6 +2,8 @@ namespace BCOBCA.DAL.Entities;
 
 public sealed class SellerSettlement
 {
+    public decimal ShopAffiliateAmount { get; set; }
+    public decimal RefundedShopAffiliateAmount { get; set; }
     public decimal PaidAmount { get; set; }
     public string TransactionReference { get; set; } = "";
     public uint Version { get; set; }

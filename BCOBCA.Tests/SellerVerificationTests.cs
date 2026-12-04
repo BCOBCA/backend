@@ -17,7 +17,15 @@ namespace BCOBCA.Tests;
 public sealed class SellerVerificationTests
 {
     // Deliberately independent of backend/.env: these tests must never create databases on production.
-    private const string Local = "Host=127.0.0.1;Port=55433;Database=postgres;Username=postgres;Pooling=false;Timeout=5";
+    private static string Local
+    {
+        get
+        {
+            var configured = Environment.GetEnvironmentVariable("BCOBCA_TEST_POSTGRES_PORT");
+            var port = configured is null ? 55433 : int.TryParse(configured, out var value) && value is >= 1024 and <= 65535 ? value : throw new InvalidOperationException("Invalid isolated PostgreSQL test port.");
+            return $"Host=127.0.0.1;Port={port};Database=postgres;Username=postgres;Pooling=false;Timeout=5";
+        }
+    }
     private static SellerVerificationService Service(ApplicationDbContext db, Storage storage)
     {
         var store = new CommerceStore(db);

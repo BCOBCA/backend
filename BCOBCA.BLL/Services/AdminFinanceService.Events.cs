@@ -67,17 +67,27 @@ public sealed partial class AdminFinanceService
                 PaymentMethod=store.Set<Payment>().Where(p=>p.OrderId==o.Id).Select(p=>p.PaymentMethod).FirstOrDefault()??"",CreatedAt=f.At!.Value,FeeAmount=0m,SecondaryAmount=0m,Direction=""};
         var affiliate=from e in store.Set<AffiliateWalletTransaction>() join c in store.Set<AffiliateCommission>() on e.ReferenceId equals c.Id
             join item in store.Set<OrderItem>() on c.OrderItemId equals item.Id join o in store.Set<Order>() on item.OrderId equals o.Id
-            where e.ReferenceType=="Commission"&&e.Type=="CREDIT"
+            where e.ReferenceType=="Commission"&&e.Type=="CREDIT"&&c.PolicyVersion!=AffiliateV2Rules.Policy
             select new FinanceRecordDto{Id=e.Id,Type="AFFILIATE_COST",Category="COST",Code=o.OrderCode,OrderId=o.Id,StoreId=item.StoreId,StoreName="Hoa hồng Affiliate",
                 Amount=e.Amount,Status="POSTED",Reference="affiliate:"+e.Id,Reason="Hoa hồng đủ 7 ngày hợp lệ đã chuyển từ chờ về sang khả dụng; chưa phải tiền thực chi ngân hàng.",
                 PaymentMethod=store.Set<Payment>().Where(p=>p.OrderId==o.Id).Select(p=>p.PaymentMethod).FirstOrDefault()??"",CreatedAt=e.CreatedAt,FeeAmount=0m,SecondaryAmount=0m,Direction=""};
         var affiliateReversals=from e in store.Set<AffiliateWalletTransaction>() join r in store.Set<Refund>() on e.ReferenceId equals r.Id
             join p in store.Set<Payment>() on r.PaymentId equals p.Id join o in store.Set<Order>() on p.OrderId equals o.Id
             where e.ReferenceType=="Refund"&&(e.Type=="DEBIT"||e.Type=="DEBT_CREDIT")
+                &&!store.Set<OrderItem>().Any(i=>i.OrderId==o.Id&&i.AffiliatePolicyVersion==AffiliateV2Rules.Policy)
             select new FinanceRecordDto{Id=e.Id,Type="AFFILIATE_COST_REVERSAL",Category="COST",Code=o.OrderCode,OrderId=o.Id,
                 StoreId=store.Set<OrderItem>().Where(i=>i.OrderId==o.Id).Select(i=>i.StoreId).FirstOrDefault(),StoreName="Điều chỉnh Affiliate",
                 Amount=e.Type=="DEBT_CREDIT"?-e.Amount:e.Amount,Status="POSTED",Reference="affiliate-reversal:"+e.Id,Reason="Hoàn nhập hoa hồng theo hoàn tiền.",PaymentMethod=p.PaymentMethod,CreatedAt=e.CreatedAt,FeeAmount=0m,SecondaryAmount=0m,Direction=""};
-        return accrued.Concat(feeReversals).Concat(vouchers).Concat(voucherReversals).Concat(shipping).Concat(affiliate).Concat(affiliateReversals).Where(r=>r.Amount!=0);
+        var sponsorships = from entry in store.Set<AffiliateBudgetEntry>() join item in store.Set<OrderItem>() on entry.OrderItemId equals item.Id
+            join order in store.Set<Order>() on item.OrderId equals order.Id
+            where entry.Type == "SETTLE" || entry.Type == "REVERSAL"
+            select new FinanceRecordDto { Id = entry.Id, Type = entry.Type == "SETTLE" ? "AFFILIATE_COST" : "AFFILIATE_COST_REVERSAL", Category = "COST",
+                Code = order.OrderCode, OrderId = order.Id, StoreId = item.StoreId, StoreName = "Sàn tài trợ Affiliate",
+                Amount = entry.Type == "SETTLE" ? entry.Amount : -entry.Amount, Status = "POSTED", Reference = "affiliate-sponsor:" + entry.Reference,
+                Reason = "Chi phí sàn tài trợ Affiliate; phần shop chịu là khoản phải trả, không phải chi phí marketing sàn.",
+                PaymentMethod = store.Set<Payment>().Where(p => p.OrderId == order.Id).Select(p => p.PaymentMethod).FirstOrDefault() ?? "",
+                CreatedAt = entry.CreatedAt, FeeAmount = 0m, SecondaryAmount = 0m, Direction = "" };
+        return accrued.Concat(feeReversals).Concat(vouchers).Concat(voucherReversals).Concat(shipping).Concat(affiliate).Concat(affiliateReversals).Concat(sponsorships).Where(r=>r.Amount!=0);
     }
 
     private IQueryable<FinanceRecordDto> InternalEvents()=>from e in store.Set<ShopLedgerEntry>()

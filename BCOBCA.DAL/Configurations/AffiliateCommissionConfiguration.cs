@@ -10,6 +10,15 @@ public sealed class AffiliateCommissionConfiguration : IEntityTypeConfiguration<
     {
         builder.ToTable("AffiliateCommissions");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.PolicyVersion).HasMaxLength(40).HasDefaultValue("LEGACY");
+        builder.Property(x => x.ShopCommissionAmount).HasPrecision(18,2);
+        builder.Property(x => x.PlatformCommissionAmount).HasPrecision(18,2);
+        builder.Property(x => x.ReversedShopAmount).HasPrecision(18,2);
+        builder.Property(x => x.ReversedPlatformAmount).HasPrecision(18,2);
+        builder.HasOne<AffiliateSponsorship>().WithMany().HasForeignKey(x => x.SponsorshipId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(x => x.OrderItemId).IsUnique().HasFilter("\"PolicyVersion\" = 'PRODUCT_AFFILIATE_V2'");
+        builder.ToTable(t => t.HasCheckConstraint("CK_AffiliateCommissions_V2Funding",
+            "\"PolicyVersion\" <> 'PRODUCT_AFFILIATE_V2' OR (\"ShopCommissionAmount\" >= 0 AND \"PlatformCommissionAmount\" >= 0 AND \"CommissionAmount\" = \"ShopCommissionAmount\" + \"PlatformCommissionAmount\" AND \"ReversedShopAmount\" BETWEEN 0 AND \"ShopCommissionAmount\" AND \"ReversedPlatformAmount\" BETWEEN 0 AND \"PlatformCommissionAmount\" AND \"ReversedAmount\" = \"ReversedShopAmount\" + \"ReversedPlatformAmount\")"));
         builder.Property(x => x.ReversedAmount).HasPrecision(18,2);
         builder.ToTable(t => t.HasCheckConstraint("CK_AffiliateCommissions_Amounts", "\"CommissionRate\" BETWEEN 0 AND 1 AND \"BaseAmount\" >= 0 AND \"CommissionAmount\" >= 0"));
         builder.Property(x => x.AffiliateProfileId).HasColumnType("uuid").IsRequired();

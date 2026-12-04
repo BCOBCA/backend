@@ -26,4 +26,10 @@ public sealed class Product
     public bool AffiliateEnabled { get; set; } = true;
     public decimal? AffiliateMaxRate { get; set; }
     public decimal? AffiliateBudget { get; set; }
+    public bool AffiliateV2Enabled { get; set; }
+    public decimal? AffiliateShopRate { get; set; }
+    public bool AffiliateSuspended { get; set; }
+    public string AffiliateSuspensionReason { get; set; } = "";
+    public int AffiliateRevision { get; set; }
+    public DateTimeOffset? AffiliateJoinedAt { get; set; }
 }

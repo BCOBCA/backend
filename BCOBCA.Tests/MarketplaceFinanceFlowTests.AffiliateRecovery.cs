@@ -81,7 +81,7 @@ public sealed partial class MarketplaceFinanceFlowTests
                 await f.Finance.AccrueOrderAsync(data.Order.Id,default);await tx.CommitAsync();
             }db.ChangeTracker.Clear();
             await db.GetService<IMigrator>().MigrateAsync("20261202022335_VoucherOnlyShippingSupport");db.ChangeTracker.Clear();
-            Assert.Equal(10000,(await db.AffiliateWallets.SingleAsync()).PendingBalance);Assert.Equal(10000,(await db.AffiliateCommissions.SingleAsync()).CommissionAmount);
+            Assert.Equal(10000,(await db.AffiliateWallets.SingleAsync()).PendingBalance);Assert.Equal(10000,await db.AffiliateCommissions.Select(c=>c.CommissionAmount).SingleAsync());
             await db.GetService<IMigrator>().MigrateAsync();db.ChangeTracker.Clear();Assert.False(db.Database.HasPendingModelChanges());
             Assert.Null((await db.OrderItems.SingleAsync()).AffiliateCommissionRateSnapshot);Assert.Equal(10000,(await db.AffiliateWallets.SingleAsync()).PendingBalance);
             Assert.Equal(.1m,(await db.AffiliateCommissions.SingleAsync()).CommissionRate);Assert.Empty(await db.Set<PlatformReceipt>().ToArrayAsync());

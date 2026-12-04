@@ -10,6 +10,8 @@ public sealed class SellerSettlementConfiguration : IEntityTypeConfiguration<Sel
     {
         builder.ToTable("SellerSettlements");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.ShopAffiliateAmount).HasPrecision(18,2);
+        builder.Property(x => x.RefundedShopAffiliateAmount).HasPrecision(18,2);
         builder.HasOne<Store>().WithMany().HasForeignKey(x => x.StoreId).OnDelete(DeleteBehavior.Restrict);
         builder.Property(x => x.PaidAmount).HasPrecision(18, 2);
         builder.Property(x => x.TransactionReference).HasMaxLength(150).IsRequired();

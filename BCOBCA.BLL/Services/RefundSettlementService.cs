@@ -157,7 +157,16 @@ public sealed partial class RefundSettlementService(ICommerceStore store) : IRef
             var available = Math.Min(wallet.AvailableBalance, approved); wallet.AvailableBalance -= available;
             WalletLedger.Entry(store, wallet, "DEBIT", -available, wallet.AvailableBalance, "Refund", refundId);
             if (available < approved) { wallet.DebtBalance += approved - available; WalletLedger.Entry(store, wallet, "DEBT_CREDIT", approved - available, wallet.DebtBalance, "Refund", refundId); }
-            wallet.UpdatedAt = DateTimeOffset.UtcNow; foreach (var commission in group) commission.Status = "REVERSED";
+            wallet.UpdatedAt = DateTimeOffset.UtcNow; foreach (var commission in group)
+            {
+                if (commission.PolicyVersion == AffiliateV2Rules.Policy)
+                {
+                    await AffiliateSponsorshipBudget.ReverseAsync(store, commission, commission.PlatformCommissionAmount - commission.ReversedPlatformAmount, commission.Status is "APPROVED" or "PAID", refundId, ct);
+                    commission.ReversedShopAmount = commission.ShopCommissionAmount; commission.ReversedPlatformAmount = commission.PlatformCommissionAmount;
+                    commission.ReversedAmount = commission.CommissionAmount;
+                }
+                commission.Status = "REVERSED";
+            }
         }
     }
 
@@ -174,8 +183,9 @@ public sealed partial class RefundSettlementService(ICommerceStore store) : IRef
             }
             if (settlement.Status == "PENDING") settlement.Status = "CANCELLED";
             else if (settlement.SettledAt == null && settlement.Status == "PAID" && net > 0) store.Set<SellerSettlementAdjustment>().Add(new SellerSettlementAdjustment { SellerSettlementId = settlement.Id, RefundId = refundId, Amount = net, RemainingAmount = net, Status = "OPEN", CreatedAt = DateTimeOffset.UtcNow });
-            store.Set<SettlementRefundAllocation>().Add(new SettlementRefundAllocation { RefundId = refundId,SettlementId = settlement.Id,GrossAmount = settlement.GrossAmount-settlement.RefundedGross,FeeAmount = settlement.FeeAmount-settlement.RefundedFee,NetAmount = net,PlatformVoucherSubsidy = settlement.PlatformVoucherSubsidy });
+            store.Set<SettlementRefundAllocation>().Add(new SettlementRefundAllocation { RefundId = refundId,SettlementId = settlement.Id,GrossAmount = settlement.GrossAmount-settlement.RefundedGross,FeeAmount = settlement.FeeAmount-settlement.RefundedFee,NetAmount = net,ShopAffiliateAmount = settlement.ShopAffiliateAmount - settlement.RefundedShopAffiliateAmount,PlatformVoucherSubsidy = settlement.PlatformVoucherSubsidy });
             settlement.RefundedGross = settlement.GrossAmount;settlement.RefundedFee = settlement.FeeAmount;settlement.RefundedNet = settlement.NetAmount;
+            settlement.RefundedShopAffiliateAmount = settlement.ShopAffiliateAmount;
         }
     }
 
@@ -187,7 +197,7 @@ public sealed partial class RefundSettlementService(ICommerceStore store) : IRef
         var source = store.Set<SellerSettlement>().AsNoTracking().Where(x => allBrands
             || x.StoreId != null && store.Set<Store>().Any(s => s.Id == x.StoreId && s.OwnerAccountId == accountId && s.StoreType == 1 && s.DeletedAt == null)
             || x.StoreId == null && (store.Set<Brand>().Any(b => b.Id == x.BrandId && b.OwnerAccountId == accountId) || store.Set<BrandMember>().Any(m => m.BrandId == x.BrandId && m.AccountId == accountId && m.Status == 1 && (m.Role == "Owner" || m.Role == "Manager"))));
-        return await Page(from s in source join seller in store.Set<SellerOrder>() on s.SellerOrderId equals seller.Id orderby s.CreatedAt descending, s.Id select new SettlementDto(s.Id, seller.OrderId, s.BrandId, s.GrossAmount, s.FeeAmount, s.NetAmount, s.PaidAmount, s.Status, s.TransactionReference, s.CreatedAt, s.PaidAt, s.StoreId), query, ct);
+        return await Page(from s in source join seller in store.Set<SellerOrder>() on s.SellerOrderId equals seller.Id orderby s.CreatedAt descending, s.Id select new SettlementDto(s.Id, seller.OrderId, s.BrandId, s.GrossAmount, s.FeeAmount, s.NetAmount, s.PaidAmount, s.Status, s.TransactionReference, s.CreatedAt, s.PaidAt, s.StoreId, s.ShopAffiliateAmount, s.RefundedShopAffiliateAmount, s.PlatformVoucherSubsidy), query, ct);
     }
 
     public async Task PaySettlementAsync(Guid accountId, Guid id, SettlementPaymentRequest input, CancellationToken ct)

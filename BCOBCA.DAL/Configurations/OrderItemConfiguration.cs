@@ -10,6 +10,18 @@ public sealed class OrderItemConfiguration : IEntityTypeConfiguration<OrderItem>
     {
         builder.ToTable("OrderItems");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.AffiliatePolicyVersion).HasMaxLength(40).HasDefaultValue("LEGACY");
+        builder.Property(x => x.AffiliateBaseSnapshot).HasPrecision(18,2);
+        builder.Property(x => x.AffiliateShopAmountSnapshot).HasPrecision(18,2);
+        builder.Property(x => x.AffiliatePlatformAmountSnapshot).HasPrecision(18,2);
+        builder.Property(x => x.AffiliateShopRateSnapshot).HasPrecision(7,4);
+        builder.Property(x => x.AffiliatePlatformRateSnapshot).HasPrecision(7,4);
+        builder.ToTable(t => t.HasCheckConstraint("CK_OrderItems_AffiliateV2Funding",
+            "\"AffiliatePolicyVersion\" <> 'PRODUCT_AFFILIATE_V2' OR (\"AffiliateBaseSnapshot\" >= 0 AND \"AffiliateShopRateSnapshot\" BETWEEN 0 AND 0.15 AND \"AffiliatePlatformRateSnapshot\" BETWEEN 0 AND 0.10 AND \"AffiliateShopAmountSnapshot\" >= 0 AND \"AffiliatePlatformAmountSnapshot\" >= 0 AND \"AffiliateCommissionAmountSnapshot\" = \"AffiliateShopAmountSnapshot\" + \"AffiliatePlatformAmountSnapshot\" AND \"AffiliateCommissionRateSnapshot\" = \"AffiliateShopRateSnapshot\" + \"AffiliatePlatformRateSnapshot\")"));
+        builder.HasOne<AffiliateProfile>().WithMany().HasForeignKey(x => x.AffiliateProfileIdSnapshot).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<AffiliateLink>().WithMany().HasForeignKey(x => x.AffiliateLinkIdSnapshot).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<AffiliateVisit>().WithMany().HasForeignKey(x => x.AffiliateVisitIdSnapshot).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<AffiliateSponsorship>().WithMany().HasForeignKey(x => x.AffiliateSponsorshipIdSnapshot).OnDelete(DeleteBehavior.Restrict);
         builder.Property(x => x.PlatformVoucherSubsidy).HasPrecision(18,2);
         builder.HasOne<Store>().WithMany().HasForeignKey(x => x.StoreId).OnDelete(DeleteBehavior.Restrict);
         builder.Property(x => x.OrderId).HasColumnType("uuid").IsRequired();

@@ -6,10 +6,11 @@ using BCOBCA.DAL.Entities;
 using BCOBCA.DAL.Interfaces;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 
 namespace BCOBCA.BLL.Services;
 
-public sealed class MemberService(ICommerceStore store) : IMemberService
+public sealed class MemberService(ICommerceStore store, IConfiguration? configuration = null) : IMemberService
 {
     private static async Task<PageResult<T>> PageAsync<T>(IQueryable<T> source, CatalogQuery query, CancellationToken ct)
     {
@@ -65,7 +66,7 @@ public sealed class MemberService(ICommerceStore store) : IMemberService
     public async Task<PageResult<VoucherDto>> VouchersAsync(Guid? userId, CatalogQuery query, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
-        return await PageAsync(store.Set<Voucher>().AsNoTracking().Where(x => (x.Status == "ACTIVE" || x.Status == "MEMBER_OFFER" && (x.PointCost > 0 || x.MinLevel > 1 || x.DiscountType == "SHIPPING")) && x.StartsAt <= now && x.ExpiresAt > now
+        return await PageAsync(store.Set<Voucher>().AsNoTracking().Where(x => (x.RewardOwnerUserId == null || x.RewardOwnerUserId == userId) && (x.Status == "ACTIVE" || x.Status == "MEMBER_OFFER" && (x.PointCost > 0 || x.MinLevel > 1 || x.DiscountType == "SHIPPING")) && x.StartsAt <= now && x.ExpiresAt > now
                 && (x.UsageLimit == null || (x.PointCost > 0 ? store.Set<UserVoucher>().Count(v => v.VoucherId == x.Id) : store.Set<VoucherUsage>().Count(u => u.VoucherId == x.Id && u.Status == "APPLIED")) < x.UsageLimit || store.Set<UserVoucher>().Any(v => v.UserId == userId && v.VoucherId == x.Id))
                 && store.Set<VoucherUsage>().Count(u => u.VoucherId == x.Id && u.UserId == userId && u.Status == "APPLIED") < x.PerUserLimit
                 && (query.Status != "UNCLAIMED" || !store.Set<UserVoucher>().Any(v => v.UserId == userId && v.VoucherId == x.Id))
@@ -108,7 +109,7 @@ public sealed class MemberService(ICommerceStore store) : IMemberService
     {
         await using var tx = await store.BeginTransactionAsync(ct);
         var now = DateTimeOffset.UtcNow;
-        var voucher = await store.Set<Voucher>().SingleOrDefaultAsync(x => x.Id == voucherId && (x.Status == "ACTIVE" || x.Status == "MEMBER_OFFER" && (x.PointCost > 0 || x.MinLevel > 1 || x.DiscountType == "SHIPPING")) && x.StartsAt <= now && x.ExpiresAt > now, ct) ?? throw new BusinessException("Voucher không khả dụng", 404);
+        var voucher = await store.Set<Voucher>().SingleOrDefaultAsync(x => x.Id == voucherId && (x.RewardOwnerUserId == null || x.RewardOwnerUserId == userId) && (x.Status == "ACTIVE" || x.Status == "MEMBER_OFFER" && (x.PointCost > 0 || x.MinLevel > 1 || x.DiscountType == "SHIPPING")) && x.StartsAt <= now && x.ExpiresAt > now, ct) ?? throw new BusinessException("Voucher không khả dụng", 404);
         if (voucher.StoreId is { } shop && !await store.Set<Store>().AnyAsync(x => x.Id == shop && x.Status == 1 && x.StoreType == 1 && x.DeletedAt == null, ct)) throw new BusinessException("Cửa hàng không khả dụng", 409);
         if (await store.Set<UserVoucher>().AnyAsync(x => x.UserId == userId && x.VoucherId == voucherId, ct)) return;
         await VoucherEligibility.RequireLevelAsync(store, userId, voucher.MinLevel, ct);
@@ -178,7 +179,8 @@ public sealed class MemberService(ICommerceStore store) : IMemberService
             join profile in store.Set<AffiliateProfile>() on commission.AffiliateProfileId equals profile.Id
             where profile.UserId == userId && commission.Status != "REVERSED"
             select (decimal?)commission.CommissionAmount).SumAsync(ct) ?? 0m;
-        return affiliate with { RankInfo = await LoyaltyQueries.AffiliateRankAsync(store, userId, ct), TotalCommission = totalCommission };
+        var productProgram = configuration is not null && AffiliateV2Rules.Active(configuration, DateTimeOffset.UtcNow);
+        return affiliate with { RankInfo = productProgram ? null : await LoyaltyQueries.AffiliateRankAsync(store, userId, ct), TotalCommission = totalCommission };
     }
 
     public async Task<PageResult<ReferralDto>> ReferralsAsync(Guid userId, CatalogQuery query, CancellationToken ct)

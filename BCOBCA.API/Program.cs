@@ -49,6 +49,10 @@ builder.Services.AddScoped<IWithdrawalConfigurationService, WithdrawalConfigurat
 builder.Services.AddScoped<IAffiliateBankAccountService, AffiliateBankAccountService>();
 builder.Services.AddScoped<IAffiliateLinkService, AffiliateLinkService>();
 builder.Services.AddScoped<IAffiliateCatalogService, AffiliateCatalogService>();
+builder.Services.AddScoped<AffiliateSelectionService>();
+builder.Services.AddScoped<AffiliateManagementService>();
+builder.Services.AddScoped<ReferralService>();
+builder.Services.AddHostedService<ReferralProgramWorker>();
 builder.Services.AddScoped<IOrderService, OrderService>();
 builder.Services.AddHttpClient<GhnQuoteClient>(client => client.Timeout = TimeSpan.FromSeconds(15))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });

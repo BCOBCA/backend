@@ -9,6 +9,6 @@ namespace BCOBCA.API.Controllers;
 public sealed class AffiliatePolicyController(IConfiguration configuration) : ControllerBase
 {
     [HttpGet]
-    public ActionResult<ApiResponse<AffiliatePolicyDto>> Get()
-        => Ok(ApiResponse<AffiliatePolicyDto>.Ok(AffiliatePolicyConfiguration.Read(configuration)));
+    public ActionResult<ApiResponse<AffiliatePolicyDto>> Get([FromQuery] string? program = null)
+        => Ok(ApiResponse<AffiliatePolicyDto>.Ok(AffiliatePolicyConfiguration.Read(configuration, program == "v2")));
 }

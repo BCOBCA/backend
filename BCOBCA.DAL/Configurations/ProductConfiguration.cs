@@ -10,6 +10,9 @@ public sealed class ProductConfiguration : IEntityTypeConfiguration<Product>
     {
         builder.ToTable("Products");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.AffiliateShopRate).HasPrecision(7,4);
+        builder.Property(x => x.AffiliateSuspensionReason).HasMaxLength(1000);
+        builder.ToTable(t => t.HasCheckConstraint("CK_Products_AffiliateV2Rate", "NOT \"AffiliateV2Enabled\" OR (\"AffiliateShopRate\" IS NOT NULL AND \"AffiliateShopRate\" > 0 AND \"AffiliateShopRate\" <= 0.15)"));
         builder.HasOne<Store>().WithMany().HasForeignKey(x => x.StoreId).OnDelete(DeleteBehavior.Restrict);
         builder.ToTable(t => t.HasCheckConstraint("CK_Products_OwningStore", "\"StoreId\" IS NOT NULL OR \"IsDeleted\""));
         builder.Property(x => x.BrandId).HasColumnType("uuid").IsRequired();

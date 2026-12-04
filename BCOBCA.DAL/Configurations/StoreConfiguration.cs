@@ -14,6 +14,7 @@ public sealed class StoreConfiguration : IEntityTypeConfiguration<Store>
             t.HasCheckConstraint("CK_Stores_Status", "\"Status\" BETWEEN 0 AND 3");
         });
         b.HasKey(x => x.Id);
+        b.Property(x => x.AffiliateSuspensionReason).HasMaxLength(1000);
         b.HasOne<Account>().WithMany().HasForeignKey(x => x.OwnerAccountId).OnDelete(DeleteBehavior.Restrict);
         b.Property(x => x.Name).HasMaxLength(200).IsRequired();
         b.Property(x => x.Slug).HasMaxLength(220).IsRequired();

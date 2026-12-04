@@ -153,6 +153,7 @@ public sealed class SettlementRefundAllocation
     public decimal GrossAmount { get; set; }
     public decimal FeeAmount { get; set; }
     public decimal NetAmount { get; set; }
+    public decimal ShopAffiliateAmount { get; set; }
     public decimal PlatformVoucherSubsidy { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

@@ -8,7 +8,9 @@ public sealed partial class FinanceService
 {
     private async Task AccrueAffiliateAsync(Order order,CancellationToken ct)
     {
-        var attribution=await store.Set<AffiliateAttribution>().SingleOrDefaultAsync(a=>a.OrderId==order.Id,ct);
+        if (await store.Set<OrderItem>().AnyAsync(i => i.OrderId == order.Id && i.AffiliatePolicyVersion == AffiliateV2Rules.Policy, ct))
+        { await AccrueProductAffiliateAsync(order, ct); return; }
+        var attribution=await store.Set<AffiliateAttribution>().SingleOrDefaultAsync(a=>a.OrderId==order.Id&&a.OrderItemId==null,ct);
         if(attribution==null){
             if(await store.Set<User>().AnyAsync(u=>u.Id==order.UserId&&u.ReferredByUserId!=null,ct)
                 &&await store.Set<OrderItem>().AnyAsync(i=>i.OrderId==order.Id&&i.AffiliateCommissionRateSnapshot==null
@@ -81,7 +83,7 @@ public sealed partial class FinanceService
             join owner in store.Set<User>() on profile.UserId equals owner.Id
             join account in store.Set<Account>() on owner.AccountId equals account.Id
             join wallet in store.Set<AffiliateWallet>() on profile.Id equals wallet.AffiliateProfileId
-            where commission.Status=="PENDING"&&commission.CommissionAmount>commission.ReversedAmount
+            where commission.Status=="PENDING"&&commission.PolicyVersion!=AffiliateV2Rules.Policy&&commission.CommissionAmount>commission.ReversedAmount
                 &&wallet.PendingBalance>=commission.CommissionAmount-commission.ReversedAmount
                 &&profile.Status=="ACTIVE"&&account.Status==1&&!order.FinanceReviewRequired&&!PlatformFeeRules.ProvisionalFundingOrderIds(store).Contains(order.Id)
                 &&(order.Status=="COMPLETED"||order.Status=="DELIVERED")&&!disputed.Contains(order.Id)&&delivery.At!=null
@@ -108,6 +110,7 @@ public sealed partial class FinanceService
         commission.Status="APPROVED";commission.ApprovedAt=DateTimeOffset.UtcNow;
         Ledger(wallet,"PENDING_DEBIT",-amount,wallet.PendingBalance,"Commission",commission.Id);
         WalletLedger.CreditAvailable(store,wallet,amount,"Commission",commission.Id);
+        if (commission.PolicyVersion == AffiliateV2Rules.Policy) await AffiliateSponsorshipBudget.SettleAsync(store, commission, ct);
         store.Set<AuditLog>().Add(new(){AccountId=actor,EntityType="AffiliateCommission",EntityId=commission.Id,
             Action=actor==null?"AUTO_RELEASE_COMMISSION":"APPROVE_COMMISSION",CreatedAt=DateTimeOffset.UtcNow,
             Details=System.Text.Json.JsonSerializer.Serialize(new{EligibleAt=candidate.EarnedAt,ReleasedAt=commission.ApprovedAt})});
@@ -119,5 +122,46 @@ public sealed partial class FinanceService
         var candidate=await ReleaseCandidates(DateTimeOffset.UtcNow).OrderBy(c=>c.EarnedAt).ThenBy(c=>c.Id).FirstOrDefaultAsync(ct);
         if(candidate==null)return false;
         await ReleaseCommissionAsync(candidate,null,ct);await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);return true;
+    }
+
+    private async Task AccrueProductAffiliateAsync(Order order, CancellationToken ct)
+    {
+        var lines = await store.Set<OrderItem>().Where(i => i.OrderId == order.Id && i.AffiliatePolicyVersion == AffiliateV2Rules.Policy && i.AffiliateProfileIdSnapshot != null).ToArrayAsync(ct);
+        foreach (var line in lines)
+        {
+            if (await store.Set<AffiliateCommission>().AnyAsync(c => c.OrderItemId == line.Id, ct)) continue;
+            var profile = await store.Set<AffiliateProfile>().SingleAsync(p => p.Id == line.AffiliateProfileIdSnapshot, ct);
+            if (profile.UserId == order.UserId) throw new BusinessException("Nguồn Affiliate không hợp lệ.", 409);
+            var wallet = await store.Set<AffiliateWallet>().SingleAsync(w => w.AffiliateProfileId == profile.Id, ct);
+            var commission = new AffiliateCommission { AffiliateProfileId = profile.Id, OrderItemId = line.Id, PolicyVersion = AffiliateV2Rules.Policy,
+                BaseAmount = line.AffiliateBaseSnapshot, CommissionRate = line.AffiliateCommissionRateSnapshot ?? 0,
+                ShopCommissionAmount = line.AffiliateShopAmountSnapshot, PlatformCommissionAmount = line.AffiliatePlatformAmountSnapshot,
+                SponsorshipId = line.AffiliateSponsorshipIdSnapshot, CommissionAmount = line.AffiliateCommissionAmountSnapshot ?? 0,
+                Status = "PENDING", CreatedAt = DateTimeOffset.UtcNow };
+            var returned = await (from refundLine in store.Set<RefundLine>() join refund in store.Set<Refund>() on refundLine.RefundId equals refund.Id
+                where refundLine.OrderItemId == line.Id && refund.Status == "COMPLETED" select (int?)refundLine.Quantity).SumAsync(ct) ?? 0;
+            if (returned > line.Quantity) throw new BusinessException("Số lượng hoàn không khớp snapshot Affiliate.", 409);
+            commission.ReversedShopAmount = AffiliateV2Rules.Refund(commission.ShopCommissionAmount, line.Quantity, 0, returned);
+            commission.ReversedPlatformAmount = AffiliateV2Rules.Refund(commission.PlatformCommissionAmount, line.Quantity, 0, returned);
+            commission.ReversedAmount = commission.ReversedShopAmount + commission.ReversedPlatformAmount;
+            var amount = commission.CommissionAmount - commission.ReversedAmount;
+            if (amount == 0) commission.Status = "REVERSED";
+            store.Set<AffiliateCommission>().Add(commission); wallet.PendingBalance += amount;
+            Ledger(wallet, "PENDING_CREDIT", amount, wallet.PendingBalance, "Commission", commission.Id);
+            wallet.UpdatedAt = DateTimeOffset.UtcNow;
+        }
+        await store.SaveChangesAsync(ct);
+    }
+
+    public async Task SettleOrderAffiliateAsync(Guid orderId, CancellationToken ct)
+    {
+        if (!store.HasTransaction) throw new InvalidOperationException("Affiliate and shop settlement require one transaction.");
+        if (await AffiliateProductSettlement.HeldOrderIds(store).ContainsAsync(orderId, ct))
+            throw new BusinessException("Khoản Affiliate đang được tạm giữ do tài khoản hoặc hồ sơ cần kiểm tra.", 409);
+        var pending = await (from commission in store.Set<AffiliateCommission>() join item in store.Set<OrderItem>() on commission.OrderItemId equals item.Id
+            where item.OrderId == orderId && commission.PolicyVersion == AffiliateV2Rules.Policy && commission.Status == "PENDING"
+            select commission).ToArrayAsync(ct);
+        foreach (var commission in pending)
+            await ReleaseCommissionAsync(new CommissionCandidate { Id = commission.Id, EarnedAt = DateTimeOffset.UtcNow }, null, ct);
     }
 }

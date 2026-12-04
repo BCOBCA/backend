@@ -20,10 +20,21 @@ public sealed class ReviewImagesJsonTests
     private static async Task InsertHistoricalAsync(ApplicationDbContext db,object entity,string[] excluded)
     {
         var entry=db.Entry(entity);
-        var properties=entry.Properties.Where(p=>!excluded.Contains(p.Metadata.Name)&&!p.Metadata.IsConcurrencyToken).ToArray();
+        await db.Database.OpenConnectionAsync();
+        await using var command=db.Database.GetDbConnection().CreateCommand();
+        command.CommandText="SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = @table";
+        var table=command.CreateParameter();table.ParameterName="table";table.Value=entry.Metadata.GetTableName();command.Parameters.Add(table);
+        var historicalColumns=new HashSet<string>();
+        await using(var reader=await command.ExecuteReaderAsync())while(await reader.ReadAsync())historicalColumns.Add(reader.GetString(0));
+        var properties=entry.Properties.Where(p=>!excluded.Contains(p.Metadata.Name)&&!p.Metadata.IsConcurrencyToken&&historicalColumns.Contains(p.Metadata.Name)).ToArray();
         var columns=string.Join(",",properties.Select(p=>"\""+p.Metadata.Name+"\""));
         var values=string.Join(",",properties.Select((_,i)=>"@p"+i));
-        var parameters=properties.Select((p,i)=>(object)new NpgsqlParameter("p"+i,p.CurrentValue??DBNull.Value)).ToArray();
+        var parameters=properties.Select((p,i)=>
+        {
+            var parameter=new NpgsqlParameter("p"+i,p.CurrentValue??DBNull.Value);
+            if(p.Metadata.GetColumnType()=="jsonb")parameter.NpgsqlDbType=NpgsqlTypes.NpgsqlDbType.Jsonb;
+            return (object)parameter;
+        }).ToArray();
         // Identifiers come only from the compiled EF model; all values remain parameters.
 #pragma warning disable EF1002
         await db.Database.ExecuteSqlRawAsync($"INSERT INTO \"{entry.Metadata.GetTableName()}\" ({columns}) VALUES ({values})",parameters);
@@ -56,7 +67,15 @@ public sealed class ReviewImagesJsonTests
             var order = new Order { UserId = user.Id, OrderCode = "REVIEW-JSON", Status = "COMPLETED", PaymentStatus = "PAID", CompletedAt = DateTimeOffset.UtcNow };
             var item = new OrderItem { OrderId = order.Id, ProductId = product.Id, BrandId = brand.Id, StoreId = product.StoreId, Quantity = 1 };
             var emptyItem = new OrderItem { OrderId = order.Id, ProductId = product.Id, BrandId = brand.Id, StoreId = product.StoreId, Quantity = 1 };
-            db.Add(product);await db.SaveChangesAsync();
+            db.Add(product);
+            // Seed through historical columns rather than writing today's Affiliate fields to
+            // a schema deliberately migrated back before those fields existed.
+            await InsertHistoricalAsync(db,account,[]);
+            await InsertHistoricalAsync(db,user,[]);
+            await InsertHistoricalAsync(db,brand,[]);
+            await InsertHistoricalAsync(db,category,[]);
+            foreach(var shop in db.ChangeTracker.Entries<Store>().Select(e=>e.Entity).ToArray())await InsertHistoricalAsync(db,shop,[]);
+            await InsertHistoricalAsync(db,product,[]);
             await InsertHistoricalAsync(db,order,["DeliveredAt","ProtectionExpiresAt","SettledAt","PlatformFeeRateSnapshot","FinanceReviewRequired"]);
             await InsertHistoricalAsync(db,item,["PlatformVoucherSubsidy","AffiliateCommissionRateSnapshot","AffiliateCommissionAmountSnapshot","AffiliateRankSnapshot","AffiliateRankNameSnapshot"]);
             await InsertHistoricalAsync(db,emptyItem,["PlatformVoucherSubsidy","AffiliateCommissionRateSnapshot","AffiliateCommissionAmountSnapshot","AffiliateRankSnapshot","AffiliateRankNameSnapshot"]);

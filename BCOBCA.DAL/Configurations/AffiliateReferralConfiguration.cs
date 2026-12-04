@@ -19,5 +19,9 @@ public sealed class AffiliateReferralConfiguration : IEntityTypeConfiguration<Af
         builder.Property(x => x.Status).HasColumnType("varchar(20)").IsRequired();
         builder.Property(x => x.QualifiedAt).HasColumnType("timestamptz");
         builder.Property(x => x.CreatedAt).HasColumnType("timestamptz").IsRequired();
+        builder.Property(x => x.ReviewReason).HasMaxLength(1000).HasDefaultValue("");
+        builder.HasOne<Order>().WithMany().HasForeignKey(x => x.QualifiedOrderId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<ReferralPeriod>().WithMany().HasForeignKey(x => x.QualifiedPeriodId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(x => new { x.QualifiedPeriodId, x.ReferrerUserId, x.QualifiedAt });
     }
 }

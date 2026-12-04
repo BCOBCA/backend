@@ -33,10 +33,12 @@ public sealed partial class MarketplaceLedgerService
         var disputed = MarketplaceLedger.DisputedOrderIds(store);
         var verifiedPayments=CarrierCollectionRules.EarnedPayments(store);
         var provisionalFunding=PlatformFeeRules.ProvisionalFundingOrderIds(store);
+        var affiliateHeld = AffiliateProductSettlement.HeldOrderIds(store);
         var order = await store.Set<Order>().Where(o => (o.Status == "DELIVERED" || o.Status == "COMPLETED") && o.SettledAt == null && !o.FinanceReviewRequired && o.PlatformFeeRateSnapshot != null
             && (o.PaymentStatus == "PAID" || o.PaymentStatus == "PARTIALLY_REFUNDED")
             && verifiedPayments.Any(e=>e.Payment.OrderId==o.Id)
             && !provisionalFunding.Contains(o.Id)
+            && !affiliateHeld.Contains(o.Id)
             && !store.Set<SellerSettlement>().Any(s => s.StoreId == null && s.Status == "PENDING" && store.Set<SellerOrder>().Any(so => so.Id == s.SellerOrderId && so.OrderId == o.Id))
             && o.ProtectionExpiresAt != null && o.ProtectionExpiresAt <= now && !disputed.Contains(o.Id))
             .OrderBy(o => o.ProtectionExpiresAt).ThenBy(o => o.Id).FirstOrDefaultAsync(ct);
@@ -85,6 +87,7 @@ public sealed partial class MarketplaceLedgerService
             order.Status = "COMPLETED";order.CompletedAt ??= order.DeliveredAt ?? now;
             foreach (var seller in await store.Set<SellerOrder>().Where(s => s.OrderId == order.Id).ToArrayAsync(ct)) seller.Status = "COMPLETED";
         }
+        await finance.SettleOrderAffiliateAsync(order.Id, ct);
         order.SettledAt = now;
         await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);return true;
     }
