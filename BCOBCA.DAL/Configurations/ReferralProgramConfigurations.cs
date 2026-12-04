@@ -9,7 +9,9 @@ public sealed class ReferralPeriodConfiguration : IEntityTypeConfiguration<Refer
     public void Configure(EntityTypeBuilder<ReferralPeriod> b)
     {
         b.ToTable("ReferralPeriods"); b.HasKey(x => x.Id);
-        b.Property(x => x.Month).HasMaxLength(7); b.HasIndex(x => x.Month).IsUnique();
+        b.Property(x => x.Month).HasMaxLength(7); b.Property(x => x.PeriodType).HasMaxLength(20).HasDefaultValue("LEGACY_MONTHLY");
+        b.HasIndex(x => new { x.PeriodType, x.Month }).IsUnique();
+        b.HasOne<ReferralPeriod>().WithMany().HasForeignKey(x => x.ParentAnnualId).OnDelete(DeleteBehavior.Restrict);
         b.Property(x => x.Status).HasMaxLength(20); b.Property(x => x.ConfigurationJson).HasColumnType("jsonb");
         b.Property(x => x.VoucherSnapshotsJson).HasColumnType("jsonb");
         b.Property(x => x.Revision).IsConcurrencyToken();

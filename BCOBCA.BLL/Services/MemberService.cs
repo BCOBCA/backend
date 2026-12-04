@@ -188,7 +188,7 @@ public sealed class MemberService(ICommerceStore store, IConfiguration? configur
 
     public async Task<PageResult<NotificationDto>> NotificationsAsync(Guid accountId, CatalogQuery query, CancellationToken ct)
         => await PageAsync(store.Set<Notification>().AsNoTracking().Where(x => x.RecipientAccountId == accountId).OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id)
-            .Select(x => new NotificationDto(x.Id, x.Title, x.Body, x.TargetType, x.TargetId, x.ReadAt, x.CreatedAt)), query, ct);
+            .Select(x => new NotificationDto(x.Id, x.Title, x.Body, x.TargetType, x.TargetId, x.ReadAt, x.CreatedAt, x.Type)), query, ct);
 
     public async Task ReadNotificationAsync(Guid accountId, Guid id, CancellationToken ct)
     {

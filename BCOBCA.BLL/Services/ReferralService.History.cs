@@ -7,6 +7,9 @@ namespace BCOBCA.BLL.Services;
 
 public sealed partial class ReferralService
 {
+    private sealed record ReferralGrantHoldSnapshot(string PreviousStatus, string? PreviousError);
+    private sealed record ReferralVoucherHoldSnapshot(string PreviousStatus, DateTimeOffset? PreviousDisabledAt, Guid? PreviousDisabledByAccountId,
+        string? PreviousDisabledReason, DateTimeOffset HeldAt, Guid HeldBy, string HeldReason);
     public async Task<ReferralHistorySummaryDto> HistorySummaryAsync(Guid userId, CancellationToken ct)
     {
         var counts = await store.Set<AffiliateReferral>().AsNoTracking().Where(r => r.ReferrerUserId == userId)
@@ -14,12 +17,17 @@ public sealed partial class ReferralService
         return new(counts.Values.Sum(), counts.GetValueOrDefault("PENDING"), counts.GetValueOrDefault("QUALIFIED"), counts.GetValueOrDefault("INVALID"), counts.GetValueOrDefault("HELD"));
     }
 
-    private static ReferralGrantDto GrantDto(ReferralRewardGrant grant, string month, string displayName, bool admin, ReferralResult? snapshot, IReadOnlyList<ReferralVoucherUnitDto> units)
+    private static ReferralGrantDto GrantDto(ReferralRewardGrant grant, string month, string displayName, bool admin, ReferralResult? snapshot, IReadOnlyList<ReferralVoucherUnitDto> units, string? periodType = null)
     {
-        var reward = Read<ReferralRewardDto>(grant.RewardJson);
+        var rewards = GrantRewards(grant);
+        var reward = rewards.Count == 1 ? rewards[0] : null;
+        var bundle = grant.RewardJson.TrimStart().StartsWith('[');
         var entry = snapshot is null ? null : Read<ReferralEntryDto>(snapshot.SnapshotJson);
-        return new(grant.Id, month, grant.Type, grant.Status, reward.Name ?? "Voucher", reward.Value, reward.Quantity, grant.ExpiresAt, reward.VoucherId,
-            grant.UserId, admin ? grant.Error : null, grant.Attempts, displayName, entry?.Rank, snapshot?.Position, snapshot?.SuccessfulReferrals, units);
+        return new(grant.Id, month, grant.Type, grant.Status, bundle ? "Bộ voucher thưởng hạng" : reward?.Name ?? "Voucher", reward?.Value ?? 0,
+            rewards.Sum(r => r.Quantity), grant.ExpiresAt, reward?.VoucherId ?? grant.VoucherTemplateId,
+            grant.UserId, admin ? grant.Error : null, grant.Attempts, displayName, entry?.Rank, snapshot?.Position, snapshot?.SuccessfulReferrals, units,
+            periodType ?? (grant.Type switch { "ANNUAL_RANK" => "ANNUAL_RANK", "MONTHLY_TOP" => "MONTHLY_TOP", _ => "LEGACY_MONTHLY" }),
+            rewards, rewards.Sum(r => r.Value * r.Quantity), grant.IssuedAt);
     }
 
     private async Task<Dictionary<Guid, IReadOnlyList<ReferralVoucherUnitDto>>> RewardVoucherUnits(IReadOnlyList<ReferralRewardGrant> grants, CancellationToken ct)
@@ -47,7 +55,8 @@ public sealed partial class ReferralService
                 : voucher.ExpiresAt <= now ? "EXPIRED"
                 : voucher.Status != "ACTIVE" || claim is null || claim.Status != "AVAILABLE" ? "UNAVAILABLE"
                 : voucher.StartsAt > now ? "UPCOMING" : "AVAILABLE";
-            var value = voucher.DiscountType == "FIXED" ? voucher.DiscountValue : voucher.MaxDiscount ?? Read<ReferralRewardDto>(grant.RewardJson).Value;
+            var reward = GrantRewards(grant).FirstOrDefault(r => r.VoucherId == (voucher.RewardTemplateId ?? grant.VoucherTemplateId));
+            var value = voucher.DiscountType is "FIXED" or "SHIPPING" ? voucher.DiscountValue : voucher.MaxDiscount ?? reward?.Value ?? 0;
             return new ReferralVoucherUnitDto(voucher.Id, voucher.Code, status, voucher.ExpiresAt, used ? claim?.UsedAt ?? applied?.CreatedAt : null,
                 value, voucher.DiscountType, voucher.DiscountValue, voucher.MaxDiscount, voucher.MinOrderAmount);
         }).ToArray());
@@ -57,7 +66,7 @@ public sealed partial class ReferralService
     {
         var source = from result in store.Set<ReferralResult>().AsNoTracking() join period in store.Set<ReferralPeriod>() on result.PeriodId equals period.Id
             where result.UserId == userId && period.Status == "CLOSED"
-            orderby period.Month descending select new { Result = result, Period = period };
+            orderby period.EndsAt descending, period.Month descending, period.PeriodType, period.Id select new { Result = result, Period = period };
         var page = await Page(source, query, ct);
         var periodIds = page.Items.Select(x => x.Period.Id).ToArray();
         var grants = await store.Set<ReferralRewardGrant>().AsNoTracking().Where(g => g.UserId == userId && periodIds.Contains(g.PeriodId)).OrderBy(g => g.Type).ThenBy(g => g.Id).ToArrayAsync(ct);
@@ -65,9 +74,13 @@ public sealed partial class ReferralService
         var rows = page.Items.Select(row =>
         {
             var entry = Read<ReferralEntryDto>(row.Result.SnapshotJson);
-            var group = grants.Where(g => g.PeriodId == row.Period.Id).Select(g => GrantDto(g, row.Period.Month, entry.DisplayName, false, row.Result, units.GetValueOrDefault(g.Id) ?? [])).ToArray();
+            var group = grants.Where(g => g.PeriodId == row.Period.Id).Select(g => GrantDto(g, row.Period.Month, entry.DisplayName, false, row.Result, units.GetValueOrDefault(g.Id) ?? [], row.Period.PeriodType)).ToArray();
+            IReadOnlyList<ReferralRewardDto> rankRewards = row.Period.PeriodType == "MONTHLY_TOP" ? [] : entry.RankRewards ?? (entry.RankReward is { } original ? [original]
+                : grants.Where(g => g.PeriodId == row.Period.Id && g.Type == "ANNUAL_RANK").SelectMany(GrantRewards).ToArray());
+            var rankReward = row.Period.PeriodType is "MONTHLY_TOP" or "ANNUAL_RANK" ? null : entry.RankReward;
+            var topReward = row.Period.PeriodType == "ANNUAL_RANK" ? null : entry.TopReward;
             return new ReferralRewardMonthDto(row.Period.Month, row.Period.Status, entry.Rank, entry.RankName, entry.RankIcon, entry.RankColor, row.Result.Position,
-                row.Result.SuccessfulReferrals, entry.RankReward, entry.TopReward, (entry.RankReward?.Value * entry.RankReward?.Quantity ?? 0) + (entry.TopReward?.Value * entry.TopReward?.Quantity ?? 0), group);
+                row.Result.SuccessfulReferrals, rankReward, topReward, rankRewards.Sum(r => r.Value * r.Quantity) + (topReward?.Value * topReward?.Quantity ?? 0), group, row.Period.PeriodType, rankRewards);
         }).ToArray();
         return new(rows, page.Page, page.PageSize, page.TotalItems);
     }

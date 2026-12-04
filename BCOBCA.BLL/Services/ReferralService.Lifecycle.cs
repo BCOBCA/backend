@@ -28,7 +28,7 @@ public sealed partial class ReferralService
             join order in store.Set<Order>() on referral.ReferredUserId equals order.UserId
             join delivery in deliveries on order.Id equals delivery.OrderId
             join payment in paid on order.Id equals payment.Payment.OrderId
-            where referral.Status == "PENDING" && referral.QualifiedAt == null && !buyer.IsDeleted && !owner.IsDeleted && buyerAccount.Status == 1 && ownerAccount.Status == 1
+            where referral.Status == "PENDING" && referral.QualifiedAt == null && !buyer.IsDeleted && !owner.IsDeleted && buyerAccount.Status == 1 && ownerAccount.Status == 1 && !buyerAccount.IsDeleted && !ownerAccount.IsDeleted
                 && referral.ReferrerUserId != referral.ReferredUserId && !order.FinanceReviewRequired
                 && (order.Status == "COMPLETED" || order.Status == "DELIVERED") && (order.PaymentStatus == "PAID" || order.PaymentStatus == "PARTIALLY_REFUNDED")
                 && !disputed.Contains(order.Id) && delivery.At != null
@@ -40,24 +40,27 @@ public sealed partial class ReferralService
             let complaintClosed = store.Set<OrderComplaint>().Where(c => c.OrderId == order.Id).Max(c => c.ResolvedAt)
             let refundDeadline = refundClosed > paidDeadline ? refundClosed!.Value : paidDeadline
             let clearedDeadline = complaintClosed > refundDeadline ? complaintClosed!.Value : refundDeadline
-            let eligibleAt = referral.ReviewedAt > clearedDeadline ? referral.ReviewedAt!.Value : clearedDeadline
+            let rawEligibleAt = referral.ReviewedAt > clearedDeadline ? referral.ReviewedAt!.Value : clearedDeadline
+            let verifiedAt = store.Set<AccountActionToken>().Where(t => t.AccountId == buyerAccount.Id && t.Action == "VERIFY_EMAIL" && t.UsedAt != null).Min(t => t.UsedAt)
             from period in store.Set<ReferralPeriod>()
-            where period.Status == "PUBLISHED" && (periodId == null || period.Id == periodId) && eligibleAt >= period.StartsAt && eligibleAt < period.EndsAt && period.PublishedAt <= eligibleAt && eligibleAt <= now
+            let eligibleAt = period.PeriodType == ReferralProgramRules.AnnualRank && verifiedAt > rawEligibleAt ? verifiedAt!.Value : rawEligibleAt
+            where period.Status == "PUBLISHED" && period.PeriodType != ReferralProgramRules.MonthlyTop && (periodId == null || period.Id == periodId) && eligibleAt >= period.StartsAt && eligibleAt < period.EndsAt && period.PublishedAt <= eligibleAt && eligibleAt <= now
+                && (period.PeriodType != ReferralProgramRules.AnnualRank || buyerAccount.EmailVerified && verifiedAt != null)
             let merchandise = store.Set<OrderItem>().Where(i => i.OrderId == order.Id).Sum(i => (decimal?)i.TotalPrice) ?? 0
             let returned = (from line in store.Set<RefundLine>() join refund in store.Set<Refund>() on line.RefundId equals refund.Id join p in store.Set<Payment>() on refund.PaymentId equals p.Id where p.OrderId == order.Id && refund.Status == "COMPLETED" select (decimal?)line.Amount).Sum() ?? 0
             select new QualificationCandidate { ReferralId = referral.Id, OrderId = order.Id, PeriodId = period.Id, At = eligibleAt, RemainingAmount = merchandise - returned };
     }
-    public async Task<bool> QualifyOneAsync(CancellationToken ct, Guid? periodId = null)
+    public async Task<bool> QualifyOneAsync(CancellationToken ct, Guid? periodId = null, DateTimeOffset? eligibleBeforeExclusive = null)
     {
         await using var tx = await store.BeginTransactionAsync(ct);
         // Multiple orders may be eligible. Scan in eligibility order so a cancelled or fully returned
         // first order cannot consume the account's lifetime qualification.
         var now = DateTimeOffset.UtcNow;
-        var periods = await store.Set<ReferralPeriod>().Where(p => p.Status == "PUBLISHED" && p.StartsAt <= now && (periodId == null || p.Id == periodId)).OrderBy(p => p.StartsAt).ToArrayAsync(ct);
+        var periods = await store.Set<ReferralPeriod>().Where(p => p.Status == "PUBLISHED" && p.PeriodType != ReferralProgramRules.MonthlyTop && p.StartsAt <= now && (periodId == null || p.Id == periodId)).OrderBy(p => p.PeriodType == ReferralProgramRules.AnnualRank ? 0 : 1).ThenBy(p => p.StartsAt).ToArrayAsync(ct);
         foreach (var period in periods)
         {
             var minimum = Config(period).MinOrderAmount;
-            var candidate = await QualificationCandidates(now, period.Id).Where(c => c.RemainingAmount > 0 && c.RemainingAmount >= minimum).OrderBy(c => c.At).ThenBy(c => c.OrderId).ThenBy(c => c.ReferralId).FirstOrDefaultAsync(ct);
+            var candidate = await QualificationCandidates(now, period.Id).Where(c => (eligibleBeforeExclusive == null || c.At < eligibleBeforeExclusive) && c.RemainingAmount > 0 && c.RemainingAmount >= minimum).OrderBy(c => c.At).ThenBy(c => c.OrderId).ThenBy(c => c.ReferralId).FirstOrDefaultAsync(ct);
             if (candidate is null) continue;
             var referral = await store.Set<AffiliateReferral>().SingleAsync(r => r.Id == candidate.ReferralId, ct);
             referral.Status = "QUALIFIED"; referral.QualifiedAt = candidate.At; referral.QualifiedOrderId = candidate.OrderId; referral.QualifiedPeriodId = candidate.PeriodId;
@@ -74,17 +77,18 @@ public sealed partial class ReferralService
         if (target.Status != "PUBLISHED" || DateTimeOffset.UtcNow < target.EndsAt) throw new BusinessException("Kỳ chưa kết thúc hoặc chưa công bố", 409);
         // Drain eligible work before freezing snapshots. Serializable closure also detects a
         // qualification or review committed concurrently and retries instead of losing a result.
+        var qualificationId = target.PeriodType == ReferralProgramRules.MonthlyTop ? target.ParentAnnualId ?? throw new BusinessException("Thiếu chương trình hạng năm gốc", 409) : id;
         for (var count = 0; count < 100; count++)
-            if (!await QualifyOneAsync(ct, id)) break;
+            if (!await QualifyOneAsync(ct, qualificationId, target.EndsAt)) break;
         await using var tx = await store.BeginTransactionAsync(ct); var p = await Period(id, ct);
         if (p.Status == "CLOSED") return;
         if (p.Status != "PUBLISHED" || DateTimeOffset.UtcNow < p.EndsAt) throw new BusinessException("Kỳ chưa kết thúc hoặc chưa công bố", 409);
         var cfg = Config(p);
-        if (await QualificationCandidates(DateTimeOffset.UtcNow, p.Id).AnyAsync(c => c.RemainingAmount > 0 && c.RemainingAmount >= cfg.MinOrderAmount, ct)) throw new BusinessException("Đang xử lý lượt đủ điều kiện; hệ thống sẽ tiếp tục chốt ở lần chạy kế tiếp", 409);
+        if (await QualificationCandidates(DateTimeOffset.UtcNow, qualificationId).AnyAsync(c => c.At < p.EndsAt && c.RemainingAmount > 0 && c.RemainingAmount >= cfg.MinOrderAmount, ct)) throw new BusinessException("Đang xử lý lượt đủ điều kiện; hệ thống sẽ tiếp tục chốt ở lần chạy kế tiếp", 409);
         var entries = await Entries(p, ct);
         var resultUsers = entries.Select(e => e.UserId).ToArray();
         var accounts = await store.Set<User>().Where(u => resultUsers.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.AccountId, ct);
-        var achieved = await store.Set<AffiliateReferral>().Where(r => r.QualifiedPeriodId == p.Id && r.Status == "QUALIFIED" && resultUsers.Contains(r.ReferrerUserId))
+        var achieved = await QualifiedReferrals(p).Where(r => resultUsers.Contains(r.ReferrerUserId))
             .GroupBy(r => r.ReferrerUserId).Select(g => new { UserId = g.Key, At = g.Max(r => r.QualifiedAt) }).ToDictionaryAsync(g => g.UserId, g => g.At, ct);
         var templates = Read<Dictionary<Guid, VoucherRewardSnapshot>>(p.VoucherSnapshotsJson);
         decimal promised = 0;
@@ -92,20 +96,25 @@ public sealed partial class ReferralService
         {
             var result = new ReferralResult { PeriodId = p.Id, UserId = entry.UserId, Position = entry.Position, SuccessfulReferrals = entry.SuccessfulReferrals, AchievedAt = achieved[entry.UserId]!.Value, SnapshotJson = Write(entry) };
             store.Set<ReferralResult>().Add(result);
-            var rewards = ReferralProgramRules.Rewards(cfg, entry.SuccessfulReferrals, entry.Position);
-            foreach (var (type, reward) in new[] { ("RANK", rewards.Rank), ("LEADERBOARD", rewards.Top) })
+            void AddGrant(string type, IReadOnlyList<ReferralRewardDto> rewards, bool bundle)
             {
-                if (reward is null) continue;
-                promised += reward.Value * reward.Quantity;
-                store.Set<ReferralRewardGrant>().Add(new() { PeriodId = p.Id, UserId = entry.UserId, ResultId = result.Id, VoucherTemplateId = reward.VoucherId, Type = type, RewardJson = Write(reward), VoucherSnapshotJson = Write(templates[reward.VoucherId]) });
+                if (rewards.Count == 0) return;
+                promised += RewardValue(rewards);
+                store.Set<ReferralRewardGrant>().Add(new() { PeriodId = p.Id, UserId = entry.UserId, ResultId = result.Id, VoucherTemplateId = rewards[0].VoucherId, Type = type,
+                    RewardJson = bundle ? Write(rewards) : Write(rewards[0]), VoucherSnapshotJson = bundle ? Write(rewards.ToDictionary(r => r.VoucherId, r => templates[r.VoucherId])) : Write(templates[rewards[0].VoucherId]) });
             }
-            store.Set<Notification>().Add(new() { RecipientAccountId = accounts[entry.UserId], Type = "REFERRAL_RESULT", Title = "Kết quả giới thiệu tháng " + p.Month, Body = $"Bạn đạt hạng {entry.RankName}, vị trí {entry.Position} với {entry.SuccessfulReferrals} lượt thành công. Xem lịch sử voucher thưởng.", TargetType = "ReferralPeriod", TargetId = p.Id, CreatedAt = DateTimeOffset.UtcNow });
+            if (p.PeriodType == ReferralProgramRules.AnnualRank) AddGrant("ANNUAL_RANK", entry.RankRewards ?? [], true);
+            else if (entry.RankReward is { } rankReward) AddGrant("RANK", [rankReward], false);
+            if (entry.TopReward is { } topReward) AddGrant(p.PeriodType == ReferralProgramRules.MonthlyTop ? "MONTHLY_TOP" : "LEADERBOARD", [topReward], false);
+            var title = p.PeriodType == ReferralProgramRules.AnnualRank ? "Kết quả hạng giới thiệu năm " : "Kết quả giới thiệu tháng ";
+            var body = p.PeriodType == ReferralProgramRules.MonthlyTop ? $"Bạn có {entry.SuccessfulReferrals} lượt hợp lệ, vị trí {entry.Position}. Xem kết quả Top 50 và voucher thưởng." : entry.Rank == 0 ? $"Bạn có {entry.SuccessfulReferrals} lượt hợp lệ, chưa được xếp hạng nhận voucher của năm. Mỗi hạng chỉ có một người đủ điều kiện." : $"Bạn đạt hạng {entry.RankName} với {entry.SuccessfulReferrals} lượt hợp lệ. Xem lịch sử voucher thưởng.";
+            store.Set<Notification>().Add(new() { RecipientAccountId = accounts[entry.UserId], Type = "REFERRAL_RESULT", Title = title + p.Month, Body = body, TargetType = "ReferralPeriod", TargetId = p.Id, CreatedAt = DateTimeOffset.UtcNow });
         }
-        if (promised > cfg.Budget) throw new BusinessException("Nghĩa vụ phần thưởng vượt ngân sách công bố; cần đối soát", 409);
+        if (p.PeriodType != ReferralProgramRules.AnnualRank && promised > cfg.Budget) throw new BusinessException("Nghĩa vụ phần thưởng vượt ngân sách công bố; cần đối soát", 409);
         p.Status = "CLOSED"; p.ClosedAt = DateTimeOffset.UtcNow; p.Revision++;
-        var nextMonth = ReferralProgramRules.Month(p.EndsAt); var range = ReferralProgramRules.Range(nextMonth);
-        if (!await store.Set<ReferralPeriod>().AnyAsync(x => x.Month == nextMonth, ct))
-            store.Set<ReferralPeriod>().Add(new() { Month = nextMonth, StartsAt = range.Start, EndsAt = range.End, ConfigurationJson = Write(cfg with { Budget = 0 }), VoucherSnapshotsJson = p.VoucherSnapshotsJson });
+        var nextMonth = p.PeriodType == ReferralProgramRules.AnnualRank ? ReferralProgramRules.Year(p.EndsAt) : ReferralProgramRules.Month(p.EndsAt); var range = ReferralProgramRules.Range(nextMonth, p.PeriodType);
+        if (!await store.Set<ReferralPeriod>().AnyAsync(x => x.Month == nextMonth && x.PeriodType == p.PeriodType, ct))
+            store.Set<ReferralPeriod>().Add(new() { Month = nextMonth, PeriodType = p.PeriodType, StartsAt = range.Start, EndsAt = range.End, ConfigurationJson = Write(cfg with { Budget = 0 }), VoucherSnapshotsJson = p.VoucherSnapshotsJson });
         Audit(actor, "CLOSE_REFERRAL_PERIOD", p.Id, new { Count = entries.Count, PromisedVoucherValue = promised });
         await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);
     }
@@ -124,20 +133,36 @@ public sealed partial class ReferralService
             await using var tx = await store.BeginTransactionAsync(ct);
             var grant = await store.Set<ReferralRewardGrant>().Where(g => g.Status == "PENDING").OrderBy(g => g.CreatedAt).ThenBy(g => g.Id).FirstOrDefaultAsync(ct);
             if (grant is null) return false;
-            candidateId = grant.Id; var reward = Read<ReferralRewardDto>(grant.RewardJson); var snapshot = Read<VoucherRewardSnapshot>(grant.VoucherSnapshotJson);
-            var now = DateTimeOffset.UtcNow; var expiry = now.AddDays(reward.ValidDays);
-            for (var index = 0; index < reward.Quantity; index++)
+            candidateId = grant.Id;
+            var rewards = GrantRewards(grant);
+            if (rewards.Count == 0) throw new BusinessException("Bộ voucher thưởng không có dữ liệu", 409);
+            var bundled = grant.RewardJson.TrimStart().StartsWith('[');
+            var snapshots = bundled ? Read<Dictionary<Guid, VoucherRewardSnapshot>>(grant.VoucherSnapshotJson) : null;
+            var now = DateTimeOffset.UtcNow;
+            var unitIndex = 0;
+            foreach (var reward in rewards)
             {
-                if (await store.Set<Voucher>().AnyAsync(v => v.ReferralRewardGrantId == grant.Id && v.RewardUnitIndex == index, ct)) continue;
-                var voucher = new Voucher { Code = "RF" + Guid.NewGuid().ToString("N").ToUpperInvariant(), Description = reward.Name ?? "Voucher", DiscountType = snapshot.DiscountType, DiscountValue = snapshot.DiscountValue, MaxDiscount = snapshot.MaxDiscount, MinOrderAmount = snapshot.MinOrderAmount, MinLevel = snapshot.MinLevel,
-                    StartsAt = now, ExpiresAt = expiry, Status = "ACTIVE", PerUserLimit = 1, UsageLimit = 1, RewardOwnerUserId = grant.UserId, ReferralRewardGrantId = grant.Id, RewardUnitIndex = index, RewardTemplateId = reward.VoucherId };
-                store.Set<Voucher>().Add(voucher); store.Set<UserVoucher>().Add(new() { UserId = grant.UserId, VoucherId = voucher.Id, Status = "AVAILABLE", ClaimedAt = now });
-                foreach (var target in snapshot.Targets) store.Set<VoucherTarget>().Add(new() { VoucherId = voucher.Id, BrandId = target.BrandId, ProductId = target.ProductId, CategoryId = target.CategoryId });
+                var snapshot = bundled ? snapshots![reward.VoucherId] : Read<VoucherRewardSnapshot>(grant.VoucherSnapshotJson);
+                for (var itemIndex = 0; itemIndex < reward.Quantity; itemIndex++, unitIndex++)
+                {
+                    var index = unitIndex;
+                    var existing = await store.Set<Voucher>().SingleOrDefaultAsync(v => v.ReferralRewardGrantId == grant.Id && v.RewardUnitIndex == index, ct);
+                    if (existing is not null)
+                    {
+                        if (existing.RewardOwnerUserId != grant.UserId || existing.RewardTemplateId != reward.VoucherId) throw new BusinessException("Voucher đã cấp không khớp chủ sở hữu hoặc mẫu gốc", 409);
+                        continue;
+                    }
+                    var voucher = new Voucher { Code = "RF" + Guid.NewGuid().ToString("N").ToUpperInvariant(), Description = reward.Name ?? "Voucher", DiscountType = snapshot.DiscountType, DiscountValue = snapshot.DiscountValue, MaxDiscount = snapshot.MaxDiscount, MinOrderAmount = snapshot.MinOrderAmount, MinLevel = snapshot.MinLevel,
+                        StartsAt = now, ExpiresAt = now.AddDays(reward.ValidDays), Status = "ACTIVE", PerUserLimit = 1, UsageLimit = 1, RewardOwnerUserId = grant.UserId, ReferralRewardGrantId = grant.Id, RewardUnitIndex = index, RewardTemplateId = reward.VoucherId };
+                    store.Set<Voucher>().Add(voucher); store.Set<UserVoucher>().Add(new() { UserId = grant.UserId, VoucherId = voucher.Id, Status = "AVAILABLE", ClaimedAt = now });
+                    foreach (var target in snapshot.Targets) store.Set<VoucherTarget>().Add(new() { VoucherId = voucher.Id, BrandId = target.BrandId, ProductId = target.ProductId, CategoryId = target.CategoryId });
+                }
             }
-            grant.Status = "ISSUED"; grant.Attempts++; grant.Error = null; grant.IssuedAt = now; grant.ExpiresAt = expiry;
+            grant.Status = "ISSUED"; grant.Attempts++; grant.Error = null; grant.IssuedAt = now;
+            grant.ExpiresAt = rewards.Select(r => r.ValidDays).Distinct().Count() == 1 ? now.AddDays(rewards[0].ValidDays) : null;
             var accountId = await store.Set<User>().Where(u => u.Id == grant.UserId).Select(u => u.AccountId).SingleAsync(ct);
-            store.Set<Notification>().Add(new() { RecipientAccountId = accountId, Type = "REFERRAL_REWARD", Title = grant.Type == "RANK" ? "Bạn đã nhận thưởng hạng" : "Bạn đã nhận thưởng Top", Body = $"{reward.Quantity} voucher {reward.Name} đã có trong Ưu đãi của tôi.", TargetType = "ReferralRewardGrant", TargetId = grant.Id, CreatedAt = now });
-            Audit(null, "ISSUE_REFERRAL_REWARD", grant.Id, new { reward.Quantity, ExpiresAt = expiry });
+            store.Set<Notification>().Add(new() { RecipientAccountId = accountId, Type = "REFERRAL_REWARD", Title = grant.Type is "RANK" or "ANNUAL_RANK" ? "Bạn đã nhận bộ voucher thưởng hạng" : "Bạn đã nhận voucher thưởng Top", Body = $"{unitIndex} voucher đã có trong kho voucher của bạn. Xem giá trị và hạn sử dụng của từng mã.", TargetType = "ReferralRewardGrant", TargetId = grant.Id, CreatedAt = now });
+            Audit(null, "ISSUE_REFERRAL_REWARD", grant.Id, new { Quantity = unitIndex, Value = RewardValue(rewards), ExpiresAt = grant.ExpiresAt });
             await store.SaveChangesAsync(ct); await tx.CommitAsync(ct); return true;
         }
         catch (OperationCanceledException) { throw; }

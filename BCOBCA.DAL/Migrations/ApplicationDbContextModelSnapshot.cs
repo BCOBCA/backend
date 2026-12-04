@@ -3611,6 +3611,16 @@ namespace BCOBCA.DAL.Migrations
                         .HasMaxLength(7)
                         .HasColumnType("character varying(7)");
 
+                    b.Property<Guid?>("ParentAnnualId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("PeriodType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("LEGACY_MONTHLY");
+
                     b.Property<DateTimeOffset?>("PublishedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -3632,7 +3642,9 @@ namespace BCOBCA.DAL.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Month")
+                    b.HasIndex("ParentAnnualId");
+
+                    b.HasIndex("PeriodType", "Month")
                         .IsUnique();
 
                     b.ToTable("ReferralPeriods", null, t =>
@@ -6447,6 +6459,14 @@ namespace BCOBCA.DAL.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ReferralPeriod", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.ReferralPeriod", null)
+                        .WithMany()
+                        .HasForeignKey("ParentAnnualId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.ReferralResult", b =>

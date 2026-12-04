@@ -7,7 +7,7 @@ namespace BCOBCA.BLL.Services;
 
 public sealed partial class AdminFinanceService
 {
-    private sealed record ReferralVoucherEvidence(Voucher Voucher, Guid GrantId, Guid PeriodId, string Month, string RewardType, string GrantStatus);
+    private sealed record ReferralVoucherEvidence(Voucher Voucher, Guid GrantId, Guid PeriodId, string Month, string RewardType, string GrantStatus, string PeriodType);
     private static decimal ReferralFace(Voucher voucher) => voucher.DiscountType == "PERCENT" ? voucher.MaxDiscount ?? 0 : voucher.DiscountValue;
 
     public async Task<ReferralFinanceReportDto> ReferralRewardsAsync(Guid actor, FinancePeriod query, CancellationToken ct)
@@ -30,8 +30,8 @@ public sealed partial class AdminFinanceService
                 && (voucher.CreatedAt >= rangeStart || voucher.ExpiresAt >= rangeStart && voucher.ExpiresAt < end || expenseVoucherIds.Contains(voucher.Id)
                     || voucher.ExpiresAt >= asOf && !store.Set<OrderVoucherApplication>().Any(a => a.VoucherId == voucher.Id
                         && store.Set<Order>().Any(o => o.Id == a.OrderId && o.CreatedAt < asOf && (o.CancelledAt == null || o.CancelledAt >= asOf))))
-            select new { Voucher = voucher, GrantId = grant.Id, PeriodId = period.Id, period.Month, RewardType = grant.Type, GrantStatus = grant.Status }).ToArrayAsync(ct);
-        var evidence = evidenceRows.Select(e => new ReferralVoucherEvidence(e.Voucher, e.GrantId, e.PeriodId, e.Month, e.RewardType, e.GrantStatus)).ToDictionary(e => e.Voucher.Id);
+            select new { Voucher = voucher, GrantId = grant.Id, PeriodId = period.Id, period.Month, RewardType = grant.Type, GrantStatus = grant.Status, period.PeriodType }).ToArrayAsync(ct);
+        var evidence = evidenceRows.Select(e => new ReferralVoucherEvidence(e.Voucher, e.GrantId, e.PeriodId, e.Month, e.RewardType, e.GrantStatus, e.PeriodType)).ToDictionary(e => e.Voucher.Id);
         var voucherIds = evidence.Keys.ToArray();
         var committedVoucherIds = (await (from application in store.Set<OrderVoucherApplication>().AsNoTracking()
             join order in store.Set<Order>() on application.OrderId equals order.Id
@@ -51,7 +51,7 @@ public sealed partial class AdminFinanceService
         void Add(ReferralVoucherEvidence item, string id, string type, DateTimeOffset at, decimal expense, Guid? orderId, string? orderCode, string reference)
         {
             if (at >= rangeStart && at < end && at <= asOf) rows.Add(new(id, type, at, item.Month, item.PeriodId, item.GrantId, item.RewardType,
-                item.Voucher.Id, item.Voucher.Code, ReferralFace(item.Voucher), expense, orderId, orderCode, reference));
+                item.Voucher.Id, item.Voucher.Code, ReferralFace(item.Voucher), expense, orderId, orderCode, reference, item.PeriodType));
         }
         foreach (var item in evidence.Values)
         {

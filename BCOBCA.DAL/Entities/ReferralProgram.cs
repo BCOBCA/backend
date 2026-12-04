@@ -4,6 +4,8 @@ public sealed class ReferralPeriod
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Month { get; set; } = "";
+    public string PeriodType { get; set; } = "LEGACY_MONTHLY";
+    public Guid? ParentAnnualId { get; set; }
     public DateTimeOffset StartsAt { get; set; }
     public DateTimeOffset EndsAt { get; set; }
     public string Status { get; set; } = "DRAFT";
