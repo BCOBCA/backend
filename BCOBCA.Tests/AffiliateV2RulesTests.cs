@@ -7,6 +7,14 @@ namespace BCOBCA.Tests;
 public sealed class AffiliateV2RulesTests
 {
     [Fact]
+    public void OneDongAffiliateBasisHasNoMinimumOrderThreshold()
+    {
+        var amounts = AffiliateV2Rules.Calculate(1m, 0m, .1m, .05m);
+        Assert.Equal(1m, amounts.BaseAmount);
+        Assert.Equal(.1m, amounts.ShopAmount);
+        Assert.Equal(.05m, amounts.PlatformAmount);
+    }
+    [Fact]
     public void ActivationIsExplicitAndDateBound()
     {
         var empty = new ConfigurationBuilder().Build();

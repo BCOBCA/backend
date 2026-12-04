@@ -49,7 +49,7 @@ public sealed partial class MarketplaceFinanceFlowTests
         }
         db.AddRange(accounts); db.AddRange(users); db.AddRange(referrals); await db.SaveChangesAsync(); db.ChangeTracker.Clear();
         var templateIds = await db.Vouchers.Where(v => v.Status == ReferralRewardDefaults.TemplateStatus).Select(v => v.Id).ToArrayAsync();
-        Assert.Equal(9, templateIds.Length);
+        Assert.Equal(monthly ? 16 : 9, templateIds.Length);
         Assert.False(await db.Set<ReferralParticipant>().AnyAsync(p => p.PeriodId == annualId));
         return new(annualId, monthlyId, fixture.Buyer.Id, fixture.BuyerAccount.Id, users[0].Id, templateIds);
     }
@@ -64,8 +64,27 @@ public sealed partial class MarketplaceFinanceFlowTests
         Assert.All(annual.Ranks.SelectMany(r => r.Rewards!), reward => Assert.Equal(180, reward.ValidDays));
         Assert.Empty(annual.TopRewards); Assert.Equal(0, annual.MaximumParticipants); Assert.Equal(0, annual.Budget);
         var monthly = ReferralRewardDefaults.Monthly(); Assert.Equal(7, monthly.TopRewards.Count);
-        Assert.Equal(2550000, monthly.TopRewards.Sum(t => (t.ToPosition - t.FromPosition + 1) * t.Reward.Value * t.Reward.Quantity));
-        Assert.All(monthly.TopRewards, top => { Assert.Equal(3, top.MinSuccessfulReferrals); Assert.Equal(1, top.Reward.Quantity); Assert.Equal(30, top.Reward.ValidDays); });
+        Assert.Equal(new decimal[] { 500000,400000,300000,200000,150000,100000,50000 }, monthly.TopRewards.Select(t => t.Reward.Value));
+        Assert.Equal(6100000, monthly.TopRewards.Sum(t => (t.ToPosition - t.FromPosition + 1) * t.Reward.Value * t.Reward.Quantity));
+        Assert.All(monthly.TopRewards, top => { Assert.Equal(1, top.MinSuccessfulReferrals); Assert.Equal(0, top.Reward.MinOrderAmount); Assert.Equal(1, top.Reward.Quantity); Assert.Equal(30, top.Reward.ValidDays); });
+    }
+
+    [Fact]
+    public async Task MonthlyTopWithOneValidReferralIssuesFiveHundredThousandVoucherWithZeroMinimumSpend()
+    {
+        await SellerVerificationTests.WithDatabase(async options =>
+        {
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            var campaign = await RewardDeliverySetup(db, f, 1, true); var service = RewardDeliveryService(db);
+            await service.CloseAsync(f.Admin.Id, campaign.MonthlyId!.Value, default);
+            Assert.True(await service.IssueOneAsync(default)); Assert.False(await service.IssueOneAsync(default));
+            var grant = await db.Set<ReferralRewardGrant>().SingleAsync(); Assert.Equal("MONTHLY_TOP", grant.Type);
+            var voucher = await db.Vouchers.SingleAsync(v => v.ReferralRewardGrantId == grant.Id);
+            Assert.Equal(500000, voucher.DiscountValue); Assert.Equal(0, voucher.MinOrderAmount);
+            Assert.Equal(campaign.OwnerId, voucher.RewardOwnerUserId); Assert.Equal(1, await db.UserVouchers.CountAsync());
+            await service.CloseAsync(f.Admin.Id, campaign.AnnualId, default);
+            Assert.Single(await db.Set<ReferralRewardGrant>().ToArrayAsync());
+        });
     }
 
     [Fact]
@@ -90,10 +109,10 @@ public sealed partial class MarketplaceFinanceFlowTests
             var annualUnits = units.Where(v => v.ReferralRewardGrantId == rank.Id).ToArray(); Assert.Equal(14, annualUnits.Length); Assert.Equal(7000000, annualUnits.Sum(v => v.DiscountValue));
             Assert.Equal(Enumerable.Range(0, 14).ToArray(), annualUnits.Select(v => v.RewardUnitIndex!.Value).OrderBy(i => i).ToArray());
             Assert.All(annualUnits, unit => Assert.Equal(180, (unit.ExpiresAt - unit.StartsAt).TotalDays));
-            var monthlyUnit = Assert.Single(units, v => v.ReferralRewardGrantId == top.Id); Assert.Equal(300000, monthlyUnit.DiscountValue); Assert.Equal(30, (monthlyUnit.ExpiresAt - monthlyUnit.StartsAt).TotalDays);
+            var monthlyUnit = Assert.Single(units, v => v.ReferralRewardGrantId == top.Id); Assert.Equal(500000, monthlyUnit.DiscountValue); Assert.Equal(0, monthlyUnit.MinOrderAmount); Assert.Equal(30, (monthlyUnit.ExpiresAt - monthlyUnit.StartsAt).TotalDays);
             Assert.Equal(15, await db.UserVouchers.CountAsync(v => v.UserId == campaign.OwnerId));
             var member = new MemberService(new CommerceStore(db));
-            var warehouse = await member.MyVouchersAsync(campaign.OwnerId, new(PageSize: 100), default); Assert.Equal(15, warehouse.TotalItems); Assert.Equal(7300000, warehouse.Items.Sum(v => v.DiscountValue));
+            var warehouse = await member.MyVouchersAsync(campaign.OwnerId, new(PageSize: 100), default); Assert.Equal(15, warehouse.TotalItems); Assert.Equal(7500000, warehouse.Items.Sum(v => v.DiscountValue));
             var publicCatalog = await member.VouchersAsync(null, new(PageSize: 100), default); Assert.DoesNotContain(publicCatalog.Items, v => campaign.TemplateIds.Contains(v.Id));
             var otherCatalog = await member.VouchersAsync(campaign.OtherUserId, new(PageSize: 100), default); Assert.DoesNotContain(otherCatalog.Items, v => units.Select(u => u.Id).Contains(v.Id) || campaign.TemplateIds.Contains(v.Id));
             Assert.Equal(404, (await Assert.ThrowsAsync<BusinessException>(() => member.ClaimAsync(campaign.OtherUserId, annualUnits[0].Id, default))).StatusCode);
@@ -104,7 +123,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             Assert.Equal(2, inbox.Items.Count(n => n.Type == "REFERRAL_RESULT")); Assert.Equal(2, inbox.Items.Count(n => n.Type == "REFERRAL_REWARD"));
             Assert.Equal(2, inbox.Items.Count(n => n.TargetType == "ReferralPeriod")); Assert.Equal(2, inbox.Items.Count(n => n.TargetType == "ReferralRewardGrant"));
             var history = await service.RewardHistoryAsync(campaign.OwnerId, new(PageSize: 20), default);
-            Assert.Equal(7300000, history.Items.Sum(r => r.TotalValue)); Assert.Equal(15, history.Items.SelectMany(r => r.Grants).Sum(g => g.Vouchers!.Count));
+            Assert.Equal(7500000, history.Items.Sum(r => r.TotalValue)); Assert.Equal(15, history.Items.SelectMany(r => r.Grants).Sum(g => g.Vouchers!.Count));
             Assert.Equal(0, await db.Set<AffiliateWalletTransaction>().CountAsync());
         });
     }

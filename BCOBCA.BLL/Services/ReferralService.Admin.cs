@@ -18,6 +18,8 @@ public sealed partial class ReferralService
     }
     private async Task<(ReferralConfigurationDto Config, Dictionary<Guid, VoucherRewardSnapshot> Snapshots)> Hydrate(ReferralConfigurationDto input, CancellationToken ct, string periodType = ReferralProgramRules.LegacyMonthly)
     {
+        if (periodType == ReferralProgramRules.MonthlyTop)
+            input = input with { TopRewards = input.TopRewards.Select(t => t with { MinSuccessfulReferrals = 1, Reward = t.Reward with { MinSuccessfulReferrals = 1 } }).ToArray() };
         ReferralProgramRules.Validate(input, periodType);
         var snapshots = new Dictionary<Guid, VoucherRewardSnapshot>(); var ranks = new List<ReferralRankDto>(); var tops = new List<ReferralTopRewardDto>();
         foreach (var rank in input.Ranks.OrderBy(r => r.Rank))
@@ -30,7 +32,9 @@ public sealed partial class ReferralService
         }
         foreach (var top in input.TopRewards.OrderBy(t => t.FromPosition))
         {
-            var hydrated = await HydrateReward(top.Reward, ct); snapshots[hydrated.Reward.VoucherId] = hydrated.Snapshot;
+            var hydrated = await HydrateReward(top.Reward, ct);
+            if (periodType == ReferralProgramRules.MonthlyTop) hydrated = (hydrated.Reward with { MinOrderAmount = 0 }, hydrated.Snapshot with { MinOrderAmount = 0 });
+            snapshots[hydrated.Reward.VoucherId] = hydrated.Snapshot;
             tops.Add(top with { Id = top.Id == Guid.Empty ? Guid.NewGuid() : top.Id, Reward = hydrated.Reward });
         }
         return (input with { Ranks = ranks, TopRewards = tops }, snapshots);
@@ -85,7 +89,7 @@ public sealed partial class ReferralService
         var p = await Period(id, ct);
         if (p.Status != "DRAFT" || p.Revision != input.ExpectedRevision) throw new BusinessException("Chỉ sửa bản nháp chưa thay đổi. Vui lòng tải lại", 409);
         var previous = Config(p);
-        var requested = new ReferralConfigurationDto(input.MinOrderAmount, input.Budget, input.MaximumParticipants, input.Ranks, input.TopRewards);
+        var requested = new ReferralConfigurationDto(0, input.Budget, input.MaximumParticipants, input.Ranks, input.TopRewards);
         if (p.PeriodType == ReferralProgramRules.MonthlyTop)
         {
             var parent = await AnnualParent(p, false, ct); p.ParentAnnualId = parent.Id;

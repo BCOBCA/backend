@@ -59,8 +59,7 @@ public sealed partial class ReferralService
         var periods = await store.Set<ReferralPeriod>().Where(p => p.Status == "PUBLISHED" && p.PeriodType != ReferralProgramRules.MonthlyTop && p.StartsAt <= now && (periodId == null || p.Id == periodId)).OrderBy(p => p.PeriodType == ReferralProgramRules.AnnualRank ? 0 : 1).ThenBy(p => p.StartsAt).ToArrayAsync(ct);
         foreach (var period in periods)
         {
-            var minimum = Config(period).MinOrderAmount;
-            var candidate = await QualificationCandidates(now, period.Id).Where(c => (eligibleBeforeExclusive == null || c.At < eligibleBeforeExclusive) && c.RemainingAmount > 0 && c.RemainingAmount >= minimum).OrderBy(c => c.At).ThenBy(c => c.OrderId).ThenBy(c => c.ReferralId).FirstOrDefaultAsync(ct);
+            var candidate = await QualificationCandidates(now, period.Id).Where(c => (eligibleBeforeExclusive == null || c.At < eligibleBeforeExclusive) && c.RemainingAmount > 0).OrderBy(c => c.At).ThenBy(c => c.OrderId).ThenBy(c => c.ReferralId).FirstOrDefaultAsync(ct);
             if (candidate is null) continue;
             var referral = await store.Set<AffiliateReferral>().SingleAsync(r => r.Id == candidate.ReferralId, ct);
             referral.Status = "QUALIFIED"; referral.QualifiedAt = candidate.At; referral.QualifiedOrderId = candidate.OrderId; referral.QualifiedPeriodId = candidate.PeriodId;
@@ -84,7 +83,7 @@ public sealed partial class ReferralService
         if (p.Status == "CLOSED") return;
         if (p.Status != "PUBLISHED" || DateTimeOffset.UtcNow < p.EndsAt) throw new BusinessException("Kỳ chưa kết thúc hoặc chưa công bố", 409);
         var cfg = Config(p);
-        if (await QualificationCandidates(DateTimeOffset.UtcNow, qualificationId).AnyAsync(c => c.At < p.EndsAt && c.RemainingAmount > 0 && c.RemainingAmount >= cfg.MinOrderAmount, ct)) throw new BusinessException("Đang xử lý lượt đủ điều kiện; hệ thống sẽ tiếp tục chốt ở lần chạy kế tiếp", 409);
+        if (await QualificationCandidates(DateTimeOffset.UtcNow, qualificationId).AnyAsync(c => c.At < p.EndsAt && c.RemainingAmount > 0, ct)) throw new BusinessException("Đang xử lý lượt đủ điều kiện; hệ thống sẽ tiếp tục chốt ở lần chạy kế tiếp", 409);
         var entries = await Entries(p, ct);
         var resultUsers = entries.Select(e => e.UserId).ToArray();
         var accounts = await store.Set<User>().Where(u => resultUsers.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.AccountId, ct);
@@ -152,7 +151,7 @@ public sealed partial class ReferralService
                         if (existing.RewardOwnerUserId != grant.UserId || existing.RewardTemplateId != reward.VoucherId) throw new BusinessException("Voucher đã cấp không khớp chủ sở hữu hoặc mẫu gốc", 409);
                         continue;
                     }
-                    var voucher = new Voucher { Code = "RF" + Guid.NewGuid().ToString("N").ToUpperInvariant(), Description = reward.Name ?? "Voucher", DiscountType = snapshot.DiscountType, DiscountValue = snapshot.DiscountValue, MaxDiscount = snapshot.MaxDiscount, MinOrderAmount = snapshot.MinOrderAmount, MinLevel = snapshot.MinLevel,
+                    var voucher = new Voucher { Code = "RF" + Guid.NewGuid().ToString("N").ToUpperInvariant(), Description = reward.Name ?? "Voucher", DiscountType = snapshot.DiscountType, DiscountValue = snapshot.DiscountValue, MaxDiscount = snapshot.MaxDiscount, MinOrderAmount = grant.Type == "MONTHLY_TOP" ? 0 : snapshot.MinOrderAmount, MinLevel = snapshot.MinLevel,
                         StartsAt = now, ExpiresAt = now.AddDays(reward.ValidDays), Status = "ACTIVE", PerUserLimit = 1, UsageLimit = 1, RewardOwnerUserId = grant.UserId, ReferralRewardGrantId = grant.Id, RewardUnitIndex = index, RewardTemplateId = reward.VoucherId };
                     store.Set<Voucher>().Add(voucher); store.Set<UserVoucher>().Add(new() { UserId = grant.UserId, VoucherId = voucher.Id, Status = "AVAILABLE", ClaimedAt = now });
                     foreach (var target in snapshot.Targets) store.Set<VoucherTarget>().Add(new() { VoucherId = voucher.Id, BrandId = target.BrandId, ProductId = target.ProductId, CategoryId = target.CategoryId });

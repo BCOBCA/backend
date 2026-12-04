@@ -6,6 +6,7 @@ public static class ReferralRewardDefaults
 {
     public const string TemplateStatus = "REFERRAL_TEMPLATE";
     public static readonly decimal[] Denominations = [20000, 30000, 50000, 100000, 150000, 200000, 300000, 500000, 1000000];
+    public static readonly decimal[] MonthlyDenominations = [50000,100000,150000,200000,300000,400000,500000];
     public static string VoucherName(decimal value) => "Voucher mua sắm " + value.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("vi-VN")) + "đ";
     private static ReferralRewardDto Voucher(decimal value, int quantity, int days, int minimum, Func<decimal, Guid>? ids)
         => new(ids?.Invoke(value) ?? Guid.Empty, VoucherName(value), value, quantity, days, minimum, value * 5, "FIXED", value, null, 1);
@@ -26,7 +27,7 @@ public static class ReferralRewardDefaults
 
     public static ReferralConfigurationDto Monthly(Func<decimal, Guid>? ids = null)
     {
-        ReferralTopRewardDto Top(int from, int to, decimal value) => new(Guid.Parse("00000000-0000-0000-0000-" + from.ToString("D12")), from == to ? $"Top {from}" : $"Top {from}–{to}", from, to, 3, Voucher(value, 1, 30, 3, ids));
-        return new(0, 2550000, 0, [], [Top(1,1,300000),Top(2,2,200000),Top(3,3,150000),Top(4,10,100000),Top(11,20,50000),Top(21,30,30000),Top(31,50,20000)]);
+        ReferralTopRewardDto Top(int from, int to, decimal value) => new(Guid.Parse("00000000-0000-0000-0000-" + from.ToString("D12")), from == to ? $"Top {from}" : $"Top {from}–{to}", from, to, 1, Voucher(value, 1, 30, 1, ids) with { MinOrderAmount = 0 });
+        return new(0, 6100000, 0, [], [Top(1,1,500000),Top(2,2,400000),Top(3,3,300000),Top(4,10,200000),Top(11,20,150000),Top(21,30,100000),Top(31,50,50000)]);
     }
 }

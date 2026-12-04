@@ -13,7 +13,14 @@ public sealed partial class ReferralService(ICommerceStore store, IConfiguration
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static string Write<T>(T value) => JsonSerializer.Serialize(value, Json);
     private static T Read<T>(string value) => JsonSerializer.Deserialize<T>(value, Json) ?? throw new BusinessException("Cấu hình giới thiệu không hợp lệ", 409);
-    private static ReferralConfigurationDto Config(ReferralPeriod period) => Read<ReferralConfigurationDto>(period.ConfigurationJson);
+    private static ReferralConfigurationDto Config(ReferralPeriod period)
+    {
+        var config = Read<ReferralConfigurationDto>(period.ConfigurationJson);
+        // Retain historical legacy terms; modern referral eligibility has no spend threshold.
+        if (period.PeriodType == ReferralProgramRules.LegacyMonthly) return config;
+        return config with { MinOrderAmount = 0, TopRewards = period.PeriodType == ReferralProgramRules.MonthlyTop
+            ? config.TopRewards.Select(t => t with { MinSuccessfulReferrals = 1, Reward = t.Reward with { MinSuccessfulReferrals = 1, MinOrderAmount = 0 } }).ToArray() : config.TopRewards };
+    }
     private async Task RequireAdmin(Guid accountId, CancellationToken ct)
     {
         if (!await store.Set<Account>().AnyAsync(a => a.Id == accountId && a.Status == 1 && (a.Role == "Admin" || a.Role == "SuperAdmin"), ct)) throw new BusinessException("Không có quyền quản trị", 403);
