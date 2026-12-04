@@ -9,7 +9,7 @@ public static class ReferralRewardDefaults
     public static readonly decimal[] MonthlyDenominations = [50000,100000,150000,200000,300000,400000,500000];
     public static string VoucherName(decimal value) => "Voucher mua sắm " + value.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("vi-VN")) + "đ";
     private static ReferralRewardDto Voucher(decimal value, int quantity, int days, int minimum, Func<decimal, Guid>? ids)
-        => new(ids?.Invoke(value) ?? Guid.Empty, VoucherName(value), value, quantity, days, minimum, value * 5, "FIXED", value, null, 1);
+        => new(ids?.Invoke(value) ?? Guid.Empty, VoucherName(value), value, quantity, days, minimum, value * 2, "FIXED", value, null, 1);
 
     public static ReferralConfigurationDto Annual(Func<decimal, Guid>? ids = null)
     {

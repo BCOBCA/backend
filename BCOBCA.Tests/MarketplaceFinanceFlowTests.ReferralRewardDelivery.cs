@@ -62,6 +62,7 @@ public sealed partial class MarketplaceFinanceFlowTests
         Assert.Equal(new[] { 4, 4, 6, 9, 14 }, annual.Ranks.Select(r => r.Rewards!.Sum(v => v.Quantity)).ToArray());
         Assert.Equal(new decimal[] { 100000, 300000, 1000000, 3000000, 7000000 }, annual.Ranks.Select(r => r.Rewards!.Sum(v => v.Value * v.Quantity)).ToArray());
         Assert.All(annual.Ranks.SelectMany(r => r.Rewards!), reward => Assert.Equal(180, reward.ValidDays));
+        Assert.All(annual.Ranks.SelectMany(r => r.Rewards!), reward => Assert.Equal(reward.Value * 2, reward.MinOrderAmount));
         Assert.Empty(annual.TopRewards); Assert.Equal(0, annual.MaximumParticipants); Assert.Equal(0, annual.Budget);
         var monthly = ReferralRewardDefaults.Monthly(); Assert.Equal(7, monthly.TopRewards.Count);
         Assert.Equal(new decimal[] { 500000,400000,300000,200000,150000,100000,50000 }, monthly.TopRewards.Select(t => t.Reward.Value));

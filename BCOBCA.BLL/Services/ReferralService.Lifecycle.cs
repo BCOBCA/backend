@@ -151,7 +151,7 @@ public sealed partial class ReferralService
                         if (existing.RewardOwnerUserId != grant.UserId || existing.RewardTemplateId != reward.VoucherId) throw new BusinessException("Voucher đã cấp không khớp chủ sở hữu hoặc mẫu gốc", 409);
                         continue;
                     }
-                    var voucher = new Voucher { Code = "RF" + Guid.NewGuid().ToString("N").ToUpperInvariant(), Description = reward.Name ?? "Voucher", DiscountType = snapshot.DiscountType, DiscountValue = snapshot.DiscountValue, MaxDiscount = snapshot.MaxDiscount, MinOrderAmount = grant.Type == "MONTHLY_TOP" ? 0 : snapshot.MinOrderAmount, MinLevel = snapshot.MinLevel,
+                    var voucher = new Voucher { Code = "RF" + Guid.NewGuid().ToString("N").ToUpperInvariant(), Description = reward.Name ?? "Voucher", DiscountType = snapshot.DiscountType, DiscountValue = snapshot.DiscountValue, MaxDiscount = snapshot.MaxDiscount, MinOrderAmount = grant.Type == "MONTHLY_TOP" ? 0 : grant.Type == "ANNUAL_RANK" ? reward.Value * 2 : snapshot.MinOrderAmount, MinLevel = snapshot.MinLevel,
                         StartsAt = now, ExpiresAt = now.AddDays(reward.ValidDays), Status = "ACTIVE", PerUserLimit = 1, UsageLimit = 1, RewardOwnerUserId = grant.UserId, ReferralRewardGrantId = grant.Id, RewardUnitIndex = index, RewardTemplateId = reward.VoucherId };
                     store.Set<Voucher>().Add(voucher); store.Set<UserVoucher>().Add(new() { UserId = grant.UserId, VoucherId = voucher.Id, Status = "AVAILABLE", ClaimedAt = now });
                     foreach (var target in snapshot.Targets) store.Set<VoucherTarget>().Add(new() { VoucherId = voucher.Id, BrandId = target.BrandId, ProductId = target.ProductId, CategoryId = target.CategoryId });

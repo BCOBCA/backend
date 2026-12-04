@@ -67,7 +67,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             await db.SaveChangesAsync(); db.ChangeTracker.Clear();
             await service.CloseAsync(f.Admin.Id, yearId, default); Assert.True(await service.IssueOneAsync(default)); db.ChangeTracker.Clear();
             var units = await db.Vouchers.Where(v => v.ReferralRewardGrantId != null && v.RewardTemplateId == template.Id).ToArrayAsync();
-            Assert.Equal(2, units.Length); Assert.All(units, unit => { Assert.Equal(20000, unit.DiscountValue); Assert.Equal(100000, unit.MinOrderAmount); Assert.Equal(2, unit.MinLevel); Assert.Equal(owner.User.Id, unit.RewardOwnerUserId); });
+            Assert.Equal(2, units.Length); Assert.All(units, unit => { Assert.Equal(20000, unit.DiscountValue); Assert.Equal(40000, unit.MinOrderAmount); Assert.Equal(2, unit.MinLevel); Assert.Equal(owner.User.Id, unit.RewardOwnerUserId); });
             var ids = units.Select(v => v.Id).ToArray(); var targets = await db.Set<VoucherTarget>().Where(t => ids.Contains(t.VoucherId)).ToArrayAsync();
             Assert.Equal(2, targets.Length); Assert.All(targets, target => { Assert.Equal(f.Product.Id, target.ProductId); Assert.Null(target.CategoryId); });
             Assert.DoesNotContain((await new MemberService(f.Repo).VouchersAsync(f.Buyer.Id,new(),default)).Items, voucher => voucher.Id == template.Id);

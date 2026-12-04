@@ -27,7 +27,13 @@ public sealed partial class ReferralService
             var reward = rank.Reward;
             if (reward is not null) { var hydrated = await HydrateReward(reward, ct); reward = hydrated.Reward; snapshots[reward.VoucherId] = hydrated.Snapshot; }
             var bundle = new List<ReferralRewardDto>();
-            if (rank.Rewards is not null) foreach (var item in rank.Rewards) { var hydrated = await HydrateReward(item, ct); bundle.Add(hydrated.Reward); snapshots[item.VoucherId] = hydrated.Snapshot; }
+            if (rank.Rewards is not null) foreach (var item in rank.Rewards)
+            {
+                var hydrated = await HydrateReward(item, ct);
+                if (periodType == ReferralProgramRules.AnnualRank)
+                    hydrated = (hydrated.Reward with { MinOrderAmount = hydrated.Reward.Value * 2 }, hydrated.Snapshot with { MinOrderAmount = hydrated.Reward.Value * 2 });
+                bundle.Add(hydrated.Reward); snapshots[item.VoucherId] = hydrated.Snapshot;
+            }
             ranks.Add(rank with { Reward = reward, Rewards = rank.Rewards is null ? null : bundle });
         }
         foreach (var top in input.TopRewards.OrderBy(t => t.FromPosition))

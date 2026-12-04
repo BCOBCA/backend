@@ -193,7 +193,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             var vouchers = await db.Vouchers.Where(v => v.ReferralRewardGrantId != null).ToArrayAsync(); Assert.Equal(3, vouchers.Length);
             Assert.All(vouchers, voucher => { Assert.Equal(owner.User.Id, voucher.RewardOwnerUserId); Assert.Equal(1000, voucher.DiscountValue); });
             Assert.All(vouchers.Where(v => v.ExpiresAt - v.StartsAt == TimeSpan.FromDays(30)), voucher => Assert.Equal(0, voucher.MinOrderAmount));
-            Assert.All(vouchers.Where(v => v.ExpiresAt - v.StartsAt == TimeSpan.FromDays(180)), voucher => Assert.Equal(10000, voucher.MinOrderAmount));
+            Assert.All(vouchers.Where(v => v.ExpiresAt - v.StartsAt == TimeSpan.FromDays(180)), voucher => Assert.Equal(2000, voucher.MinOrderAmount));
             var annualResult = await service.MeAsync(owner.User.Id, previousYear, default, "ANNUAL_RANK"); Assert.Equal(2, annualResult.SuccessfulReferrals); Assert.Equal(2000, annualResult.TotalRewardValue);
             var monthResult = await service.MeAsync(owner.User.Id, monthKey, default, "MONTHLY_TOP"); Assert.Equal(1, monthResult.SuccessfulReferrals); Assert.Equal(1000, monthResult.TotalRewardValue); Assert.Null(monthResult.RankReward);
             Assert.Equal(0, (await service.MeAsync(owner.User.Id, null, default, "ANNUAL_RANK")).SuccessfulReferrals);

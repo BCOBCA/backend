@@ -20,12 +20,12 @@ public sealed partial class ReferralService
         var monthly = periodType == ReferralProgramRules.MonthlyTop;
         foreach (var value in monthly ? ReferralRewardDefaults.MonthlyDenominations : ReferralRewardDefaults.Denominations)
         {
-            var code = (monthly ? "REFERRAL-TOP-TEMPLATE-" : "REFERRAL-TEMPLATE-") + value.ToString("0", System.Globalization.CultureInfo.InvariantCulture);
+            var code = (monthly ? "REFERRAL-TOP-TEMPLATE-" : "REFERRAL-RANK2-") + value.ToString("0", System.Globalization.CultureInfo.InvariantCulture);
             var voucher = await store.Set<Voucher>().SingleOrDefaultAsync(v => v.Code == code, ct);
             if (voucher is null)
             {
                 voucher = new Voucher { Code = code, Description = ReferralRewardDefaults.VoucherName(value), DiscountType = "FIXED", DiscountValue = value,
-                    MinOrderAmount = monthly ? 0 : value * 5, PerUserLimit = 1, StartsAt = DateTimeOffset.UtcNow, ExpiresAt = DateTimeOffset.UtcNow.AddYears(10), Status = ReferralRewardDefaults.TemplateStatus };
+                    MinOrderAmount = monthly ? 0 : value * 2, PerUserLimit = 1, StartsAt = DateTimeOffset.UtcNow, ExpiresAt = DateTimeOffset.UtcNow.AddYears(10), Status = ReferralRewardDefaults.TemplateStatus };
                 store.Set<Voucher>().Add(voucher);
             }
             if (voucher.Status != ReferralRewardDefaults.TemplateStatus || voucher.StoreId != null || voucher.RewardOwnerUserId != null) throw new BusinessException("Mã mẫu thưởng mặc định đang bị dùng cho voucher khác; cần đối chiếu cấu hình", 409);

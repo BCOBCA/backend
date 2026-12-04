@@ -18,7 +18,10 @@ public sealed partial class ReferralService(ICommerceStore store, IConfiguration
         var config = Read<ReferralConfigurationDto>(period.ConfigurationJson);
         // Retain historical legacy terms; modern referral eligibility has no spend threshold.
         if (period.PeriodType == ReferralProgramRules.LegacyMonthly) return config;
-        return config with { MinOrderAmount = 0, TopRewards = period.PeriodType == ReferralProgramRules.MonthlyTop
+        return config with { MinOrderAmount = 0,
+            Ranks = period.PeriodType == ReferralProgramRules.AnnualRank ? config.Ranks.Select(r => r with
+            { Rewards = r.Rewards?.Select(reward => reward with { MinOrderAmount = reward.Value * 2 }).ToArray() }).ToArray() : config.Ranks,
+            TopRewards = period.PeriodType == ReferralProgramRules.MonthlyTop
             ? config.TopRewards.Select(t => t with { MinSuccessfulReferrals = 1, Reward = t.Reward with { MinSuccessfulReferrals = 1, MinOrderAmount = 0 } }).ToArray() : config.TopRewards };
     }
     private async Task RequireAdmin(Guid accountId, CancellationToken ct)
