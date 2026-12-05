@@ -3582,31 +3582,6 @@ namespace BCOBCA.DAL.Migrations
                     b.ToTable("PushDeliveries", (string)null);
                 });
 
-            modelBuilder.Entity("BCOBCA.DAL.Entities.ReferralParticipant", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTimeOffset>("JoinedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<Guid>("PeriodId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("uuid");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("UserId");
-
-                    b.HasIndex("PeriodId", "UserId")
-                        .IsUnique();
-
-                    b.ToTable("ReferralParticipants", (string)null);
-                });
-
             modelBuilder.Entity("BCOBCA.DAL.Entities.ReferralPeriod", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3803,6 +3778,12 @@ namespace BCOBCA.DAL.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("ApprovedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ApprovedByAccountId")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("Attempts")
                         .HasColumnType("integer");
 
@@ -3846,10 +3827,12 @@ namespace BCOBCA.DAL.Migrations
                         .IsRequired()
                         .HasColumnType("jsonb");
 
-                    b.Property<Guid>("VoucherTemplateId")
+                    b.Property<Guid?>("VoucherTemplateId")
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ApprovedByAccountId");
 
                     b.HasIndex("ResultId");
 
@@ -3862,7 +3845,10 @@ namespace BCOBCA.DAL.Migrations
                     b.HasIndex("PeriodId", "UserId", "Type")
                         .IsUnique();
 
-                    b.ToTable("ReferralRewardGrants", (string)null);
+                    b.ToTable("ReferralRewardGrants", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ReferralRewardGrants_Approval", "(\"ApprovedByAccountId\" IS NULL) = (\"ApprovedAt\" IS NULL)");
+                        });
                 });
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.RefreshToken", b =>
@@ -6571,21 +6557,6 @@ namespace BCOBCA.DAL.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("BCOBCA.DAL.Entities.ReferralParticipant", b =>
-                {
-                    b.HasOne("BCOBCA.DAL.Entities.ReferralPeriod", null)
-                        .WithMany()
-                        .HasForeignKey("PeriodId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("BCOBCA.DAL.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-                });
-
             modelBuilder.Entity("BCOBCA.DAL.Entities.ReferralPeriod", b =>
                 {
                     b.HasOne("BCOBCA.DAL.Entities.ReferralPeriod", null)
@@ -6616,6 +6587,11 @@ namespace BCOBCA.DAL.Migrations
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.ReferralRewardGrant", b =>
                 {
+                    b.HasOne("BCOBCA.DAL.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("ApprovedByAccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("BCOBCA.DAL.Entities.ReferralPeriod", null)
                         .WithMany()
                         .HasForeignKey("PeriodId")
@@ -6637,8 +6613,7 @@ namespace BCOBCA.DAL.Migrations
                     b.HasOne("BCOBCA.DAL.Entities.Voucher", null)
                         .WithMany()
                         .HasForeignKey("VoucherTemplateId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.RefreshToken", b =>

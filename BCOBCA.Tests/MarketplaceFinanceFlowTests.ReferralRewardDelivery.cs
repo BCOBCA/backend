@@ -50,7 +50,7 @@ public sealed partial class MarketplaceFinanceFlowTests
         db.AddRange(accounts); db.AddRange(users); db.AddRange(referrals); await db.SaveChangesAsync(); db.ChangeTracker.Clear();
         var templateIds = await db.Vouchers.Where(v => v.Status == ReferralRewardDefaults.TemplateStatus).Select(v => v.Id).ToArrayAsync();
         Assert.Equal(monthly ? 16 : 9, templateIds.Length);
-        Assert.False(await db.Set<ReferralParticipant>().AnyAsync(p => p.PeriodId == annualId));
+        Assert.True((await service.MeAsync(fixture.Buyer.Id, priorYear.ToString(), default, "ANNUAL_RANK")).IsParticipating);
         return new(annualId, monthlyId, fixture.Buyer.Id, fixture.BuyerAccount.Id, users[0].Id, templateIds);
     }
 
@@ -78,6 +78,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
             var campaign = await RewardDeliverySetup(db, f, 1, true); var service = RewardDeliveryService(db);
             await service.CloseAsync(f.Admin.Id, campaign.MonthlyId!.Value, default);
+            await ApproveFrozenAwardsForTest(service, f.Admin.Id);
             Assert.True(await service.IssueOneAsync(default)); Assert.False(await service.IssueOneAsync(default));
             var grant = await db.Set<ReferralRewardGrant>().SingleAsync(); Assert.Equal("MONTHLY_TOP", grant.Type);
             var voucher = await db.Vouchers.SingleAsync(v => v.ReferralRewardGrantId == grant.Id);
@@ -102,6 +103,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             await service.CloseAsync(fixture.Admin.Id, campaign.AnnualId, default); db.ChangeTracker.Clear();
             await service.CloseAsync(fixture.Admin.Id, monthId, default); await service.CloseAsync(fixture.Admin.Id, campaign.AnnualId, default); db.ChangeTracker.Clear();
             Assert.Equal(2, await db.Set<ReferralResult>().CountAsync()); Assert.Equal(2, await db.Set<ReferralRewardGrant>().CountAsync());
+            await ApproveFrozenAwardsForTest(service, fixture.Admin.Id);
             Assert.True(await service.IssueOneAsync(default)); db.ChangeTracker.Clear(); Assert.True(await service.IssueOneAsync(default)); db.ChangeTracker.Clear(); Assert.False(await service.IssueOneAsync(default));
             var grants = await db.Set<ReferralRewardGrant>().AsNoTracking().ToArrayAsync(); Assert.All(grants, grant => Assert.Equal("ISSUED", grant.Status));
             var rank = Assert.Single(grants, g => g.Type == "ANNUAL_RANK"); var top = Assert.Single(grants, g => g.Type == "MONTHLY_TOP");
@@ -139,6 +141,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             {
                 var fixture = new Fixture(setup); await fixture.Initialize(); var campaign = await RewardDeliverySetup(setup, fixture, 10, false);
                 var service = RewardDeliveryService(setup); await service.CloseAsync(fixture.Admin.Id, campaign.AnnualId, default); setup.ChangeTracker.Clear();
+                await ApproveFrozenAwardsForTest(service, fixture.Admin.Id); setup.ChangeTracker.Clear();
                 var grant = await setup.Set<ReferralRewardGrant>().SingleAsync(); grantId = grant.Id; ownerId = campaign.OwnerId; accountId = campaign.OwnerAccountId; originalSnapshots = grant.VoucherSnapshotJson;
                 var rewards = JsonSerializer.Deserialize<ReferralRewardDto[]>(grant.RewardJson, new JsonSerializerOptions(JsonSerializerDefaults.Web))!; Assert.Equal(2, rewards.Length);
                 var snapshots = JsonNode.Parse(grant.VoucherSnapshotJson)!.AsObject(); Assert.True(snapshots.Remove(rewards[1].VoucherId.ToString())); grant.VoucherSnapshotJson = snapshots.ToJsonString(); await setup.SaveChangesAsync();

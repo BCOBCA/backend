@@ -7,9 +7,21 @@ namespace BCOBCA.BLL.Services;
 
 public sealed partial class ReferralService
 {
-    private sealed record VoucherRewardSnapshot(string Description, string DiscountType, decimal DiscountValue, decimal? MaxDiscount, decimal MinOrderAmount, int MinLevel, IReadOnlyList<VoucherTarget> Targets);
+    private sealed record VoucherRewardSnapshot(string Description, string DiscountType, decimal DiscountValue, decimal? MaxDiscount, decimal MinOrderAmount, int MinLevel, IReadOnlyList<VoucherTarget> Targets, bool IsInline = false);
+    private static Guid RewardKey(ReferralRewardDto reward) => reward.IsInline ? reward.DefinitionId ?? throw new BusinessException("Thiếu định danh cấu hình thưởng", 409) : reward.VoucherId;
     private async Task<(ReferralRewardDto Reward, VoucherRewardSnapshot Snapshot)> HydrateReward(ReferralRewardDto reward, CancellationToken ct)
     {
+        if (reward.IsInline)
+        {
+            static bool Money(decimal value) => value >= 0 && value <= 999999999999m && decimal.Round(value, 2) == value;
+            if (string.IsNullOrWhiteSpace(reward.Name) || reward.Name.Length > 1000 || reward.DiscountType is not ("FIXED" or "SHIPPING" or "PERCENT")
+                || !Money(reward.DiscountValue) || reward.DiscountValue <= 0 || !Money(reward.MinOrderAmount) || reward.MinLevel is < 1 or > 10
+                || reward.DiscountType == "PERCENT" && (reward.DiscountValue > 100 || reward.MaxDiscount is null or <= 0 || !Money(reward.MaxDiscount.Value)))
+                throw new BusinessException("Thông tin phần thưởng nhập trực tiếp không hợp lệ.");
+            var faceValue = reward.DiscountType == "PERCENT" ? reward.MaxDiscount!.Value : reward.DiscountValue;
+            var definition = reward with { VoucherId = Guid.Empty, DefinitionId = Guid.NewGuid(), Name = reward.Name.Trim(), Value = faceValue };
+            return (definition, new(definition.Name!, definition.DiscountType!, definition.DiscountValue, definition.MaxDiscount, definition.MinOrderAmount, definition.MinLevel, [], true));
+        }
         var voucher = await store.Set<Voucher>().AsNoTracking().SingleOrDefaultAsync(v => v.Id == reward.VoucherId && v.StoreId == null && v.RewardOwnerUserId == null && (v.Status == "ACTIVE" || v.Status == "MEMBER_OFFER" || v.Status == ReferralRewardDefaults.TemplateStatus), ct) ?? throw new BusinessException("Phần thưởng phải là voucher sàn hợp lệ");
         var value = voucher.DiscountType switch { "FIXED" or "SHIPPING" => voucher.DiscountValue, "PERCENT" when voucher.MaxDiscount is > 0 => voucher.MaxDiscount.Value, _ => throw new BusinessException("Voucher thưởng cần giá trị tối đa xác định để bảo đảm ngân sách") };
         if (value <= 0 || value > 999999999999m) throw new BusinessException("Giá trị voucher thưởng không hợp lệ");
@@ -25,28 +37,29 @@ public sealed partial class ReferralService
         foreach (var rank in input.Ranks.OrderBy(r => r.Rank))
         {
             var reward = rank.Reward;
-            if (reward is not null) { var hydrated = await HydrateReward(reward, ct); reward = hydrated.Reward; snapshots[reward.VoucherId] = hydrated.Snapshot; }
+            if (reward is not null) { var hydrated = await HydrateReward(reward, ct); reward = hydrated.Reward; snapshots[RewardKey(reward)] = hydrated.Snapshot; }
             var bundle = new List<ReferralRewardDto>();
             if (rank.Rewards is not null) foreach (var item in rank.Rewards)
             {
                 var hydrated = await HydrateReward(item, ct);
                 if (!preserveTerms && periodType == ReferralProgramRules.AnnualRank)
                     hydrated = (hydrated.Reward with { MinOrderAmount = hydrated.Reward.Value * 2 }, hydrated.Snapshot with { MinOrderAmount = hydrated.Reward.Value * 2 });
-                bundle.Add(hydrated.Reward); snapshots[item.VoucherId] = hydrated.Snapshot;
+                bundle.Add(hydrated.Reward); snapshots[RewardKey(hydrated.Reward)] = hydrated.Snapshot;
             }
             ranks.Add(rank with { Reward = reward, Rewards = rank.Rewards is null ? null : bundle });
         }
         foreach (var top in input.TopRewards.OrderBy(t => t.FromPosition))
         {
-            var hydrated = await HydrateReward(top.Reward, ct);
+            var primary = top.Rewards is { Count: > 0 } ? top.Rewards[0] : top.Reward;
+            var hydrated = await HydrateReward(primary, ct);
             if (!preserveTerms && periodType == ReferralProgramRules.MonthlyTop) hydrated = (hydrated.Reward with { MinOrderAmount = 0 }, hydrated.Snapshot with { MinOrderAmount = 0 });
-            snapshots[hydrated.Reward.VoucherId] = hydrated.Snapshot;
+            snapshots[RewardKey(hydrated.Reward)] = hydrated.Snapshot;
             var bundle = new List<ReferralRewardDto>();
             if (top.Rewards is not null) foreach (var item in top.Rewards)
             {
-                var bundled = await HydrateReward(item, ct); bundle.Add(bundled.Reward); snapshots[item.VoucherId] = bundled.Snapshot;
+                var bundled = await HydrateReward(item, ct); bundle.Add(bundled.Reward); snapshots[RewardKey(bundled.Reward)] = bundled.Snapshot;
             }
-            tops.Add(top with { Id = top.Id == Guid.Empty ? Guid.NewGuid() : top.Id, Reward = hydrated.Reward, Rewards = top.Rewards is null ? null : bundle });
+            tops.Add(top with { Id = top.Id == Guid.Empty ? Guid.NewGuid() : top.Id, Reward = bundle.Count > 0 ? bundle[0] : hydrated.Reward, Rewards = top.Rewards is null ? null : bundle });
         }
         return (input with { Ranks = ranks, TopRewards = tops }, snapshots);
     }
@@ -77,7 +90,7 @@ public sealed partial class ReferralService
         var grants = await store.Set<ReferralRewardGrant>().AsNoTracking().Where(g => g.PeriodId == id).ToArrayAsync(ct);
         var entries = await Entries(p, ct);
         decimal EntryRankValue(ReferralEntryDto entry) => entry.RankRewards is not null ? RewardValue(entry.RankRewards) : entry.RankReward?.Value * entry.RankReward?.Quantity ?? 0;
-        var expected = p.Status == "CLOSED" ? grants.Sum(g => RewardValue(GrantRewards(g))) : entries.Sum(e => EntryRankValue(e) + (e.TopReward?.Value * e.TopReward?.Quantity ?? 0));
+        var expected = p.Status == "CLOSED" ? grants.Sum(g => RewardValue(GrantRewards(g))) : entries.Sum(e => EntryRankValue(e) + (e.TopRewards is { Count: > 0 } items ? RewardValue(items) : e.TopReward?.Value * e.TopReward?.Quantity ?? 0));
         var vouchers = await store.Set<Voucher>().AsNoTracking().Where(v => v.ReferralRewardGrantId != null && store.Set<ReferralRewardGrant>().Any(g => g.Id == v.ReferralRewardGrantId && g.PeriodId == id)).ToArrayAsync(ct);
         var voucherIds = vouchers.Select(v => v.Id).ToArray(); var now = DateTimeOffset.UtcNow;
         var used = await store.Set<VoucherUsage>().Where(u => voucherIds.Contains(u.VoucherId) && u.Status == "APPLIED").SumAsync(u => (decimal?)u.DiscountAmount, ct) ?? 0;
@@ -90,7 +103,7 @@ public sealed partial class ReferralService
         return new { program.Id, program.Month, program.PeriodType, program.LeaderboardLimit, program.ParentAnnualId, program.Status, program.StartsAt, program.EndsAt, program.MinOrderAmount, program.Budget, program.MaximumParticipants, program.ParticipantCount, program.Ranks, program.TopRewards, program.PublishedAt, program.Revision,
             Stats = new { TotalReferrals = totalReferrals, QualifiedReferrals = entries.Sum(e => e.SuccessfulReferrals), PendingReferrals = pendingReferrals, UniqueReferrers = uniqueReferrers, RankCounts = rankCounts,
                 RankBudget = p.PeriodType == ReferralProgramRules.AnnualRank ? entries.Sum(EntryRankValue) : cfg.MaximumParticipants * cfg.Ranks.Select(r => ReferralProgramRules.RewardItems(r).Sum(item => item.Value * item.Quantity)).DefaultIfEmpty().Max(),
-                TopBudget = cfg.TopRewards.Sum(t => (t.ToPosition - t.FromPosition + 1) * t.Reward.Value * t.Reward.Quantity), ExpectedVoucherValue = expected, IssuedValue = vouchers.Sum(Face), UsedValue = used,
+                TopBudget = cfg.TopRewards.Sum(t => (t.ToPosition - t.FromPosition + 1) * RewardValue(ReferralProgramRules.RewardItems(t))), ExpectedVoucherValue = expected, IssuedValue = vouchers.Sum(Face), UsedValue = used,
                 UnusedValue = vouchers.Where(v => v.Status == "ACTIVE" && v.ExpiresAt > now && !usedIds.Contains(v.Id)).Sum(Face), RevokedValue = vouchers.Where(v => v.Status == "REVOKED").Sum(Face),
                 ExpiredValue = vouchers.Where(v => v.ExpiresAt <= now && !usedIds.Contains(v.Id)).Sum(Face) } };
     }
@@ -223,6 +236,7 @@ public sealed partial class ReferralService
         await RequireAdmin(actor, ct); await using var tx = await store.BeginTransactionAsync(ct);
         var grant = await store.Set<ReferralRewardGrant>().SingleOrDefaultAsync(g => g.Id == id, ct) ?? throw new BusinessException("Không tìm thấy nhóm thưởng", 404);
         if (grant.Status == "ISSUED") return;
+        if (grant.ApprovedAt == null || grant.ApprovedByAccountId == null) throw new BusinessException("C?n qu?n tr? vi?n duy?t trao th??ng tr??c khi th? l?i", 409);
         if (grant.Status != "FAILED") throw new BusinessException("Chỉ thử lại nhóm thưởng bị lỗi", 409);
         grant.Status = "PENDING"; grant.Error = null; Audit(actor, "RETRY_REFERRAL_REWARD", id, new { grant.Attempts });
         await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);

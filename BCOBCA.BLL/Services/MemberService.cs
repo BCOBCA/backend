@@ -66,7 +66,7 @@ public sealed class MemberService(ICommerceStore store, IConfiguration? configur
     public async Task<PageResult<VoucherDto>> VouchersAsync(Guid? userId, CatalogQuery query, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
-        return await PageAsync(store.Set<Voucher>().AsNoTracking().Where(x => (x.RewardOwnerUserId == null || x.RewardOwnerUserId == userId) && (x.Status == "ACTIVE" || x.Status == "MEMBER_OFFER" && (x.PointCost > 0 || x.MinLevel > 1 || x.DiscountType == "SHIPPING")) && x.StartsAt <= now && x.ExpiresAt > now
+        return await PageAsync(store.Set<Voucher>().AsNoTracking().Where(x => x.RewardOwnerUserId == null && x.ReferralRewardGrantId == null && (x.Status == "ACTIVE" || x.Status == "MEMBER_OFFER" && (x.PointCost > 0 || x.MinLevel > 1 || x.DiscountType == "SHIPPING")) && x.StartsAt <= now && x.ExpiresAt > now
                 && (x.UsageLimit == null || (x.PointCost > 0 ? store.Set<UserVoucher>().Count(v => v.VoucherId == x.Id) : store.Set<VoucherUsage>().Count(u => u.VoucherId == x.Id && u.Status == "APPLIED")) < x.UsageLimit || store.Set<UserVoucher>().Any(v => v.UserId == userId && v.VoucherId == x.Id))
                 && store.Set<VoucherUsage>().Count(u => u.VoucherId == x.Id && u.UserId == userId && u.Status == "APPLIED") < x.PerUserLimit
                 && (query.Status != "UNCLAIMED" || !store.Set<UserVoucher>().Any(v => v.UserId == userId && v.VoucherId == x.Id))
@@ -84,7 +84,7 @@ public sealed class MemberService(ICommerceStore store, IConfiguration? configur
         var now = DateTimeOffset.UtcNow;
         var source = from claim in store.Set<UserVoucher>().AsNoTracking()
                      join voucher in store.Set<Voucher>().AsNoTracking() on claim.VoucherId equals voucher.Id
-                     where claim.UserId == userId
+                     where claim.UserId == userId && (voucher.RewardOwnerUserId == userId || voucher.RewardOwnerUserId == null && voucher.ReferralRewardGrantId == null)
                      select new { Claim = claim, Voucher = voucher,
                          Status = claim.Status == "USED" ? "USED" : voucher.ExpiresAt <= now ? "EXPIRED"
                              : claim.Status != "AVAILABLE" || voucher.Status != "ACTIVE" && voucher.Status != "MEMBER_OFFER"
@@ -109,7 +109,7 @@ public sealed class MemberService(ICommerceStore store, IConfiguration? configur
     {
         await using var tx = await store.BeginTransactionAsync(ct);
         var now = DateTimeOffset.UtcNow;
-        var voucher = await store.Set<Voucher>().SingleOrDefaultAsync(x => x.Id == voucherId && (x.RewardOwnerUserId == null || x.RewardOwnerUserId == userId) && (x.Status == "ACTIVE" || x.Status == "MEMBER_OFFER" && (x.PointCost > 0 || x.MinLevel > 1 || x.DiscountType == "SHIPPING")) && x.StartsAt <= now && x.ExpiresAt > now, ct) ?? throw new BusinessException("Voucher không khả dụng", 404);
+        var voucher = await store.Set<Voucher>().SingleOrDefaultAsync(x => x.Id == voucherId && x.RewardOwnerUserId == null && x.ReferralRewardGrantId == null && (x.Status == "ACTIVE" || x.Status == "MEMBER_OFFER" && (x.PointCost > 0 || x.MinLevel > 1 || x.DiscountType == "SHIPPING")) && x.StartsAt <= now && x.ExpiresAt > now, ct) ?? throw new BusinessException("Voucher không khả dụng", 404);
         if (voucher.StoreId is { } shop && !await store.Set<Store>().AnyAsync(x => x.Id == shop && x.Status == 1 && x.StoreType == 1 && x.DeletedAt == null, ct)) throw new BusinessException("Cửa hàng không khả dụng", 409);
         if (await store.Set<UserVoucher>().AnyAsync(x => x.UserId == userId && x.VoucherId == voucherId, ct)) return;
         await VoucherEligibility.RequireLevelAsync(store, userId, voucher.MinLevel, ct);

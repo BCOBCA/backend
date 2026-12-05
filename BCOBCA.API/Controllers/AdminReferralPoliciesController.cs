@@ -20,6 +20,8 @@ public sealed class AdminReferralPoliciesController(ReferralService referrals) :
     public async Task<IActionResult> Update(Guid id, ReferralPolicyRequest input, CancellationToken ct) => Ok(ApiResponse<ReferralPolicyDto>.Ok(await referrals.SavePolicyAsync(Actor, id, input, ct)));
     [HttpPost("{id:guid}/publication")]
     public async Task<IActionResult> Publish(Guid id, ReferralPolicyRevisionRequest input, CancellationToken ct) => Ok(ApiResponse<ReferralPolicyDto>.Ok(await referrals.ChangePolicyStatusAsync(Actor, id, input.ExpectedRevision, true, ct)));
+    [HttpPost("{id:guid}/apply-current")]
+    public async Task<IActionResult> ApplyCurrent(Guid id, ReferralPolicyRevisionRequest input, CancellationToken ct) => Ok(ApiResponse<ReferralPolicyDto>.Ok(await referrals.ApplyPolicyToCurrentPeriodAsync(Actor, id, input.ExpectedRevision, ct)));
     [HttpPost("{id:guid}/cancellation")]
     public async Task<IActionResult> Cancel(Guid id, ReferralPolicyRevisionRequest input, CancellationToken ct) => Ok(ApiResponse<ReferralPolicyDto>.Ok(await referrals.ChangePolicyStatusAsync(Actor, id, input.ExpectedRevision, false, ct)));
 }

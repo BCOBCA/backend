@@ -7,7 +7,7 @@
 - Initial policy can start at current boundary; actual PublishedAt prevents retrospective eligibility. Subsequent versions require a future month/year boundary. Published periods cannot be overwritten by policy publication.
 
 ## Runtime
-- Existing 30-second worker runs up to 100 bounded iterations, qualifying, activating policies, creating/publishing periods, closing periods and issuing grants in fresh scopes.
+- Existing 30-second worker runs up to 100 bounded iterations, qualifying, activating policies, creating/publishing periods, closing periods and issuing explicitly approved grants in fresh scopes.
 - Annual and monthly policies version independently. Latest published historical campaign safely bootstraps a current policy; existing campaign periods/results remain unchanged. No artificial historical qualifications, policy versions or evidence are invented.
 - Missing periods catch up from policy effective date. Monthly requires its annual qualification parent; parentless months are skipped so later years continue. Existing CLOSED periods never change.
 - At most 10 distinct closures are attempted per tick; a failed closure is skipped for that tick, so later closures and issuance continue. Qualification drains in batches before serializable closure; permanently subminimum candidates do not block closure.
@@ -24,7 +24,7 @@
 - `20261205025848_VersionReferralPolicies`: additive ReferralPolicies, nullable period PolicyId/PolicyVersion, nullable registration evidence columns; policy version/boundary/active unique indexes and period FK.
 - `20261205030902_CaptureReferralQualificationAmount`: nullable numeric(18,2) qualification evidence; no historical backfill.
 - `20261205033726_CaptureUserRegistrationEvidence`: nullable original registration device/IP/platform/OS for every user, including referrers without their own referral. Existing users remain NULL; no evidence backfill. User entity properties are JsonIgnore; sensitive management reads remain restricted and audited.
-- `20261205034213_IndexUserRegistrationEvidence`: filtered nonnull Users registration device/IP indexes for fraud lookups; additive index-only migration with reversible index drops. Four migrations total.
+- `20261205034213_IndexUserRegistrationEvidence`: filtered nonnull Users registration device/IP indexes for fraud lookups; additive index-only migration with reversible index drops. Four initial policy/evidence migrations; subsequent inline-definition and manual-approval migrations are documented in referral-manual-award-approval.md.
 - Downgrades refuse to discard policy, referral/user registration or qualification evidence. Full chain and subsequent upgrade verified only on isolated PostgreSQL port 55433, database referral_policy_migration_check. No live database migrated.
 
 ## Verification
@@ -38,3 +38,6 @@
 - PostgreSQL serialization/unique conflicts are expected competing-worker outcomes; the worker retries in fresh scopes. Admin conflicting updates require a reload.
 - Initial monthly operation requires an annual qualification policy/period. New installations must configure policies and available voucher templates; no fake policy or statistics are created.
 - Isolated PostgreSQL remains running for root browser QA; root owns stopping it after QA.
+
+## Manual approval override
+Recipient vouchers require explicit Admin/SuperAdmin approval after period closure. New grants are AWAITING_APPROVAL; the worker requires ApprovedAt and ApprovedByAccountId before issuance. See referral-manual-award-approval.md for the API, state transitions, migration and tests. Policy setup stores definitions only.

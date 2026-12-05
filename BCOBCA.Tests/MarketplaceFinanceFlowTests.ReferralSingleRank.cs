@@ -49,6 +49,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             Assert.Equal(owners[0], secondPage.MyEntry!.UserId); Assert.Equal(3, secondPage.TotalPages);
             await service.CloseAsync(f.Admin.Id, yearId, default); await service.CloseAsync(f.Admin.Id, yearId, default);
             Assert.Equal(5, await db.Set<ReferralRewardGrant>().CountAsync());
+            await ApproveFrozenAwardsForTest(service, f.Admin.Id);
             while (await service.IssueOneAsync(default)) { db.ChangeTracker.Clear(); }
             Assert.Equal(10, await db.UserVouchers.CountAsync());
             Assert.False(await db.Set<ReferralRewardGrant>().AnyAsync(g => g.UserId == owners[5]));

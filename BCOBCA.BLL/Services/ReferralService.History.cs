@@ -24,10 +24,10 @@ public sealed partial class ReferralService
         var bundle = grant.RewardJson.TrimStart().StartsWith('[');
         var entry = snapshot is null ? null : Read<ReferralEntryDto>(snapshot.SnapshotJson);
         return new(grant.Id, month, grant.Type, grant.Status, bundle ? "Bộ voucher thưởng hạng" : reward?.Name ?? "Voucher", reward?.Value ?? 0,
-            rewards.Sum(r => r.Quantity), grant.ExpiresAt, reward?.VoucherId ?? grant.VoucherTemplateId,
+            rewards.Sum(r => r.Quantity), grant.ExpiresAt, reward?.VoucherId ?? grant.VoucherTemplateId ?? Guid.Empty,
             grant.UserId, admin ? grant.Error : null, grant.Attempts, displayName, entry?.Rank, snapshot?.Position, snapshot?.SuccessfulReferrals, units,
             periodType ?? (grant.Type switch { "ANNUAL_RANK" => "ANNUAL_RANK", "MONTHLY_TOP" => "MONTHLY_TOP", _ => "LEGACY_MONTHLY" }),
-            rewards, rewards.Sum(r => r.Value * r.Quantity), grant.IssuedAt);
+            rewards, rewards.Sum(r => r.Value * r.Quantity), grant.IssuedAt, ApprovedAt: grant.ApprovedAt, ApprovedByAccountId: admin ? grant.ApprovedByAccountId : null);
     }
 
     private async Task<Dictionary<Guid, IReadOnlyList<ReferralVoucherUnitDto>>> RewardVoucherUnits(IReadOnlyList<ReferralRewardGrant> grants, CancellationToken ct)

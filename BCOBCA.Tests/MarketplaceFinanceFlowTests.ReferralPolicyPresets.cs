@@ -10,12 +10,13 @@ namespace BCOBCA.Tests;
 public sealed partial class MarketplaceFinanceFlowTests
 {
     [Fact]
-    public async Task PolicyPresetsCreatePrivateTemplatesAndReusableDraftsWithoutActivatingRewards()
+    public async Task PolicyPresetsCreateInlineReusableDraftsWithoutCreatingVouchersOrActivatingRewards()
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
             await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
             var service = new ReferralService(f.Repo, ProductProgramConfig());
+            var originalVoucherCount = await db.Vouchers.CountAsync();
             var drafts = await service.CreatePolicyPresetsAsync(f.Admin.Id, default);
             Assert.Equal(2, drafts.Count); Assert.All(drafts, p => Assert.Equal("DRAFT", p.Status));
             var annual = drafts.Single(p => p.PeriodType == ReferralProgramRules.AnnualRank);
@@ -28,7 +29,8 @@ public sealed partial class MarketplaceFinanceFlowTests
             Assert.All(annual.Configuration.Ranks.SelectMany(r => r.Rewards!), r => Assert.Equal(r.Value * 2, r.MinOrderAmount));
             Assert.All(month.Configuration.TopRewards, top => Assert.Equal(0, top.Reward.MinOrderAmount));
             var templates = await db.Set<Voucher>().Where(v => v.Status == ReferralRewardDefaults.TemplateStatus).ToArrayAsync();
-            Assert.Equal(16, templates.Length); Assert.All(templates, v => Assert.Null(v.RewardOwnerUserId));
+            Assert.Empty(templates); Assert.Equal(originalVoucherCount, await db.Vouchers.CountAsync());
+            Assert.All(annual.Configuration.Ranks.SelectMany(r => r.Rewards!), r => { Assert.True(r.IsInline); Assert.NotNull(r.DefinitionId); });
             Assert.Empty(await db.Set<ReferralPeriod>().ToArrayAsync()); Assert.Empty(await db.Set<ReferralRewardGrant>().ToArrayAsync());
             Assert.Empty(await db.Set<Notification>().Where(n => n.TargetType == "ReferralPolicy").ToArrayAsync());
             await service.SavePolicyAsync(f.Admin.Id, month.Id, new(month.PeriodType, month.Name, month.EffectiveFrom, month.Configuration with { MinOrderAmount = 12345 }, "Edited draft", ExpectedRevision: month.Revision), default);
@@ -36,7 +38,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             var repeated = await service.CreatePolicyPresetsAsync(f.Admin.Id, default);
             Assert.Equal(drafts.Select(p => p.Id).Order(), repeated.Select(p => p.Id).Order());
             Assert.Equal(12345, repeated.Single(p => p.Id == month.Id).Configuration.MinOrderAmount);
-            Assert.Equal(16, await db.Set<Voucher>().CountAsync(v => v.Status == ReferralRewardDefaults.TemplateStatus));
+            Assert.Equal(originalVoucherCount, await db.Vouchers.CountAsync());
         });
     }
 

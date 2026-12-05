@@ -49,7 +49,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             var enrolled = await AddProductAffiliate(db, "ANNUAL-LAST-SLOT"); var owner = await AddProductAffiliate(db, "UNLIMITED-MONTHLY");
             await service.ParticipateAsync(enrolled.User.Id, null, default, "ANNUAL_RANK");
             await service.ParticipateAsync(owner.User.Id, null, default, "ANNUAL_RANK");
-            Assert.Equal(0, await db.Set<ReferralParticipant>().CountAsync(p => p.PeriodId == yearId));
+            Assert.True((await service.MeAsync(owner.User.Id, null, default, "ANNUAL_RANK")).IsParticipating);
             await NewReferralTopMonthAsync(service, f, template);
             await service.ParticipateAsync(owner.User.Id, null, default, "MONTHLY_TOP");
             var buyerAccount = new Account { Email = "valid-annual-buyer@example.test", Status = 1 }; var buyer = new User { AccountId = buyerAccount.Id, ReferralCode = "VALID-ANNUAL-BUYER" };
@@ -148,7 +148,7 @@ public sealed partial class MarketplaceFinanceFlowTests
                 var owner = new User { Id = Guid.Parse("10000000-0000-0000-0000-" + i.ToString("D12")), AccountId = account.Id, ReferralCode = "TOP-OWNER-" + i };
                 var buyerAccount = new Account { Email = "top-buyer-" + i + "@example.test", Status = 1 };
                 var buyer = new User { AccountId = buyerAccount.Id, ReferralCode = "TOP-BUYER-" + i };
-                db.AddRange(account, owner, buyerAccount, buyer, new ReferralParticipant { PeriodId = yearId, UserId = owner.Id },
+                db.AddRange(account, owner, buyerAccount, buyer,
                     new AffiliateReferral { ReferrerUserId = owner.Id, ReferredUserId = buyer.Id, ReferralCode = owner.ReferralCode, Status = "QUALIFIED", QualifiedPeriodId = yearId, QualifiedAt = monthly.StartsAt });
                 last = owner.Id;
             }
@@ -187,9 +187,9 @@ public sealed partial class MarketplaceFinanceFlowTests
             Assert.Equal(1, (await service.MeAsync(owner.User.Id, monthKey, default, "MONTHLY_TOP")).SuccessfulReferrals);
             await service.CloseAsync(f.Admin.Id, monthId, default); await service.CloseAsync(f.Admin.Id, monthId, default);
             Assert.Equal("MONTHLY_TOP", Assert.Single(await db.Set<ReferralRewardGrant>().ToArrayAsync()).Type);
-            Assert.True(await service.IssueOneAsync(default)); Assert.False(await service.IssueOneAsync(default));
+            await ApproveFrozenAwardsForTest(service, f.Admin.Id); Assert.True(await service.IssueOneAsync(default)); Assert.False(await service.IssueOneAsync(default));
             await service.CloseAsync(f.Admin.Id, yearId, default); await service.CloseAsync(f.Admin.Id, yearId, default);
-            Assert.Equal(2, await db.Set<ReferralRewardGrant>().CountAsync()); Assert.True(await service.IssueOneAsync(default)); Assert.False(await service.IssueOneAsync(default));
+            Assert.Equal(2, await db.Set<ReferralRewardGrant>().CountAsync()); await ApproveFrozenAwardsForTest(service, f.Admin.Id); Assert.True(await service.IssueOneAsync(default)); Assert.False(await service.IssueOneAsync(default));
             var vouchers = await db.Vouchers.Where(v => v.ReferralRewardGrantId != null).ToArrayAsync(); Assert.Equal(3, vouchers.Length);
             Assert.All(vouchers, voucher => { Assert.Equal(owner.User.Id, voucher.RewardOwnerUserId); Assert.Equal(1000, voucher.DiscountValue); });
             Assert.All(vouchers.Where(v => v.ExpiresAt - v.StartsAt == TimeSpan.FromDays(30)), voucher => Assert.Equal(0, voucher.MinOrderAmount));

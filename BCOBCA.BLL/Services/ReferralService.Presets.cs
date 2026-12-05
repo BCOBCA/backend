@@ -18,8 +18,13 @@ public sealed partial class ReferralService
             var name = type == ReferralProgramRules.AnnualRank ? "Chính sách Rank cuối năm" : "Chính sách Top 50 hàng tháng";
             var draft = await store.Set<ReferralPolicy>().Where(p => p.PeriodType == type && p.Name == name && p.Status == "DRAFT").OrderByDescending(p => p.Version).FirstOrDefaultAsync(ct);
             if (draft is not null) { result.Add(PolicyDto(draft)); continue; }
-            var config = await NewDefaults(type, ct);
-            await store.SaveChangesAsync(ct);
+            static ReferralRewardDto Inline(ReferralRewardDto reward) => reward with { IsInline = true, VoucherId = Guid.Empty, DefinitionId = null };
+            var defaults = type == ReferralProgramRules.AnnualRank ? ReferralRewardDefaults.Annual() : ReferralRewardDefaults.Monthly();
+            var config = defaults with
+            {
+                Ranks = defaults.Ranks.Select(rank => rank with { Reward = rank.Reward is { } reward ? Inline(reward) : null, Rewards = rank.Rewards?.Select(Inline).ToArray() }).ToArray(),
+                TopRewards = defaults.TopRewards.Select(top => top with { Reward = Inline(top.Reward), Rewards = top.Rewards?.Select(Inline).ToArray() }).ToArray()
+            };
             var hydrated = await Hydrate(config, ct, type, true);
             var key = type == ReferralProgramRules.AnnualRank ? ReferralProgramRules.Year(now) : ReferralProgramRules.Month(now);
             var range = ReferralProgramRules.Range(key, type);

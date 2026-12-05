@@ -65,7 +65,7 @@ public sealed partial class MarketplaceFinanceFlowTests
                 db.AddRange(account,user,new AffiliateReferral { ReferrerUserId = owner.User.Id, ReferredUserId = user.Id, ReferralCode = owner.User.ReferralCode, Status = "QUALIFIED", QualifiedPeriodId = yearId, QualifiedAt = range.Start.AddDays(20) });
             }
             await db.SaveChangesAsync(); db.ChangeTracker.Clear();
-            await service.CloseAsync(f.Admin.Id, yearId, default); Assert.True(await service.IssueOneAsync(default)); db.ChangeTracker.Clear();
+            await service.CloseAsync(f.Admin.Id, yearId, default); await ApproveFrozenAwardsForTest(service, f.Admin.Id); Assert.True(await service.IssueOneAsync(default)); db.ChangeTracker.Clear();
             var units = await db.Vouchers.Where(v => v.ReferralRewardGrantId != null && v.RewardTemplateId == template.Id).ToArrayAsync();
             Assert.Equal(2, units.Length); Assert.All(units, unit => { Assert.Equal(20000, unit.DiscountValue); Assert.Equal(40000, unit.MinOrderAmount); Assert.Equal(2, unit.MinLevel); Assert.Equal(owner.User.Id, unit.RewardOwnerUserId); });
             var ids = units.Select(v => v.Id).ToArray(); var targets = await db.Set<VoucherTarget>().Where(t => ids.Contains(t.VoucherId)).ToArrayAsync();

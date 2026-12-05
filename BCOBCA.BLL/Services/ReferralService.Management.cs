@@ -50,7 +50,7 @@ public sealed partial class ReferralService
         var other = from u in store.Set<User>().AsNoTracking()
                     join a in store.Set<Account>() on u.AccountId equals a.Id
                     where !u.IsDeleted && !a.IsDeleted && a.Status == 1 && registered.Any(r => r.ReferrerUserId == u.Id) && !qualified.Any(s => s.UserId == u.Id)
-                    select new Standing { UserId = u.Id, Nickname = u.Nickname, Code = u.ReferralCode, AvatarUrl = u.AvatarUrl, Count = 0, At = period.EndsAt, IsParticipating = false };
+                    select new Standing { UserId = u.Id, Nickname = u.Nickname, Code = u.ReferralCode, AvatarUrl = u.AvatarUrl, Count = 0, At = period.EndsAt };
         return qualified.Concat(other);
     }
     public async Task<PageResult<ReferralManagementEntryDto>> ManagementLeaderboardAsync(Guid actor, ReferralManagementQuery q, CancellationToken ct)

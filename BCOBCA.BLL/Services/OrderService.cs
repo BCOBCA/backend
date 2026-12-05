@@ -206,7 +206,7 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
         var collected = voucherCodes is not null || autoSelect;
         var now = DateTimeOffset.UtcNow;
         var owned = await store.Set<UserVoucher>().AsNoTracking().Where(x => x.UserId == order.UserId && x.Status == "AVAILABLE").Select(x => x.VoucherId).ToListAsync(ct);
-        var vouchers = await store.Set<Voucher>().AsNoTracking().Where(x => (x.RewardOwnerUserId == null || x.RewardOwnerUserId == order.UserId) && (owned.Contains(x.Id) || !collected && codes.Contains(x.Code))).OrderBy(x => x.ExpiresAt).ThenBy(x => x.Code).ToListAsync(ct);
+        var vouchers = await store.Set<Voucher>().AsNoTracking().Where(x => (x.RewardOwnerUserId == order.UserId || x.RewardOwnerUserId == null && x.ReferralRewardGrantId == null) && (owned.Contains(x.Id) || !collected && codes.Contains(x.Code))).OrderBy(x => x.ExpiresAt).ThenBy(x => x.Code).ToListAsync(ct);
         var ids = vouchers.Select(x => x.Id).ToArray();
         var targets = await store.Set<VoucherTarget>().AsNoTracking().Where(x => ids.Contains(x.VoucherId)).ToListAsync(ct);
         var usages = store.Set<VoucherUsage>().AsNoTracking().Where(x => ids.Contains(x.VoucherId) && x.Status == "APPLIED");

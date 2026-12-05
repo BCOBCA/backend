@@ -19,16 +19,6 @@ public sealed class ReferralPeriodConfiguration : IEntityTypeConfiguration<Refer
         b.ToTable(t => t.HasCheckConstraint("CK_ReferralPeriods_Range", "\"StartsAt\" < \"EndsAt\""));
     }
 }
-public sealed class ReferralParticipantConfiguration : IEntityTypeConfiguration<ReferralParticipant>
-{
-    public void Configure(EntityTypeBuilder<ReferralParticipant> b)
-    {
-        b.ToTable("ReferralParticipants"); b.HasKey(x => x.Id);
-        b.HasIndex(x => new { x.PeriodId, x.UserId }).IsUnique();
-        b.HasOne<ReferralPeriod>().WithMany().HasForeignKey(x => x.PeriodId).OnDelete(DeleteBehavior.Restrict);
-        b.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
-    }
-}
 public sealed class ReferralResultConfiguration : IEntityTypeConfiguration<ReferralResult>
 {
     public void Configure(EntityTypeBuilder<ReferralResult> b)
@@ -50,6 +40,8 @@ public sealed class ReferralRewardGrantConfiguration : IEntityTypeConfiguration<
         b.HasOne<ReferralPeriod>().WithMany().HasForeignKey(x => x.PeriodId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<ReferralResult>().WithMany().HasForeignKey(x => x.ResultId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne<Account>().WithMany().HasForeignKey(x => x.ApprovedByAccountId).OnDelete(DeleteBehavior.Restrict);
+        b.ToTable(t => t.HasCheckConstraint("CK_ReferralRewardGrants_Approval", "(\"ApprovedByAccountId\" IS NULL) = (\"ApprovedAt\" IS NULL)"));
         b.HasOne<Voucher>().WithMany().HasForeignKey(x => x.VoucherTemplateId).OnDelete(DeleteBehavior.Restrict);
     }
 }

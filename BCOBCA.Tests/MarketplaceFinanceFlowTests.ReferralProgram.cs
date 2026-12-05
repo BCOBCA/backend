@@ -62,13 +62,13 @@ public sealed partial class MarketplaceFinanceFlowTests
             var current = ReferralProgramRules.Range(ReferralProgramRules.Month(DateTimeOffset.UtcNow));
             var previousMonth = ReferralProgramRules.Month(current.Start.AddDays(-1)); var range = ReferralProgramRules.Range(previousMonth);
             var p = await db.Set<ReferralPeriod>().SingleAsync(); p.Month = previousMonth; p.StartsAt = range.Start; p.EndsAt = range.End; p.PublishedAt = range.Start;
-            db.AddRange(new ReferralParticipant { PeriodId = periodId, UserId = owner.Id, JoinedAt = range.Start }, new AffiliateReferral { ReferrerUserId = owner.Id, ReferredUserId = f.Buyer.Id, ReferralCode = owner.ReferralCode, Status = "QUALIFIED", CreatedAt = range.Start.AddDays(-3), QualifiedAt = range.Start.AddDays(1), QualifiedPeriodId = periodId });
+            db.Add(new AffiliateReferral { ReferrerUserId = owner.Id, ReferredUserId = f.Buyer.Id, ReferralCode = owner.ReferralCode, Status = "QUALIFIED", CreatedAt = range.Start.AddDays(-3), QualifiedAt = range.Start.AddDays(1), QualifiedPeriodId = periodId });
             await db.SaveChangesAsync(); db.ChangeTracker.Clear();
             // Mutating a template after publication must not mutate promised voucher terms.
             (await db.Vouchers.SingleAsync(v => v.Id == template.Id)).DiscountValue = 9999; await db.SaveChangesAsync(); db.ChangeTracker.Clear();
             await service.CloseAsync(f.Admin.Id, periodId, default); await service.CloseAsync(f.Admin.Id, periodId, default);
             Assert.Equal(2, await db.Set<ReferralRewardGrant>().CountAsync()); Assert.Single(await db.Set<ReferralResult>().ToArrayAsync());
-            Assert.True(await service.IssueOneAsync(default)); Assert.True(await service.IssueOneAsync(default)); Assert.False(await service.IssueOneAsync(default));
+            await ApproveFrozenAwardsForTest(service, f.Admin.Id); Assert.True(await service.IssueOneAsync(default)); await ApproveFrozenAwardsForTest(service, f.Admin.Id); Assert.True(await service.IssueOneAsync(default)); Assert.False(await service.IssueOneAsync(default));
             var vouchers = await db.Vouchers.Where(v => v.ReferralRewardGrantId != null).ToArrayAsync(); Assert.Equal(4, vouchers.Length); Assert.All(vouchers, v => { Assert.Equal(1000, v.DiscountValue); Assert.Equal(owner.Id, v.RewardOwnerUserId); });
             Assert.Equal(4, await db.UserVouchers.CountAsync());
             var members = new MemberService(f.Repo);
@@ -120,7 +120,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             var third = (await AddProductAffiliate(db, "REFERRAL-THIRD")).User;
             var children = new[] { (await AddProductAffiliate(db, "REFERRAL-CHILD-A")).User, (await AddProductAffiliate(db, "REFERRAL-CHILD-B")).User, (await AddProductAffiliate(db, "REFERRAL-CHILD-C")).User };
             var owners = new[] { owner, second, third }; var achieved = DateTimeOffset.UtcNow.AddMinutes(-10);
-            for (var i = 0; i < owners.Length; i++) db.AddRange(new ReferralParticipant { PeriodId = periodId, UserId = owners[i].Id }, new AffiliateReferral { ReferrerUserId = owners[i].Id, ReferredUserId = children[i].Id, ReferralCode = owners[i].ReferralCode, Status = "QUALIFIED", CreatedAt = achieved.AddDays(-1), QualifiedAt = i == 0 ? achieved.AddMinutes(-1) : achieved, QualifiedPeriodId = periodId });
+            for (var i = 0; i < owners.Length; i++) db.Add(new AffiliateReferral { ReferrerUserId = owners[i].Id, ReferredUserId = children[i].Id, ReferralCode = owners[i].ReferralCode, Status = "QUALIFIED", CreatedAt = achieved.AddDays(-1), QualifiedAt = i == 0 ? achieved.AddMinutes(-1) : achieved, QualifiedPeriodId = periodId });
             await db.SaveChangesAsync(); db.ChangeTracker.Clear();
             var expected = new[] { owner.Id }.Concat(new[] { second.Id, third.Id }.OrderBy(id => id)).ToArray();
             var all = await service.LeaderboardAsync(third.Id, null, new(), default);
@@ -133,7 +133,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     }
 
     [Fact]
-    public async Task PublishedBudgetIsValidatedAndParticipationCannotExceedGuaranteedCapacity()
+    public async Task PublishedBudgetIsValidatedAndParticipationRequiresNoEnrollment()
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
@@ -146,9 +146,11 @@ public sealed partial class MarketplaceFinanceFlowTests
             await service.ConfigureAsync(f.Admin.Id, id, new(3, 0, 1000, 1, ranks, []), default);
             await service.PublishAsync(f.Admin.Id, id, default);
             await service.ParticipateAsync(owner.Id, null, default); await service.ParticipateAsync(owner.Id, null, default);
-            await Assert.ThrowsAsync<BusinessException>(() => service.ParticipateAsync(f.Buyer.Id, null, default));
+            await service.ParticipateAsync(f.Buyer.Id, null, default);
+            Assert.True((await service.MeAsync(owner.Id, null, default)).IsParticipating);
+            Assert.True((await service.MeAsync(f.Buyer.Id, null, default)).IsParticipating);
             await Assert.ThrowsAsync<BusinessException>(() => service.CloseAsync(f.Admin.Id, id, default));
-            Assert.Single(await db.Set<ReferralParticipant>().ToArrayAsync());
+            Assert.Equal(0, (await service.ProgramAsync(null, default)).ParticipantCount);
         });
     }
 }

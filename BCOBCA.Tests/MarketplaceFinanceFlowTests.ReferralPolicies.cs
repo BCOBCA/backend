@@ -95,7 +95,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             for (var i = 0; i < 16 && await service.EnsurePolicyRuntimeAsync(default); i++) db.ChangeTracker.Clear();
             var period = await db.Set<ReferralPeriod>().SingleAsync(p => p.PeriodType == ReferralProgramRules.MonthlyTop && p.Month == ReferralProgramRules.Month(current.Start.AddDays(-2)));
             await service.CloseAsync(null, period.Id, default); db.ChangeTracker.Clear();
-            Assert.True(await service.IssueOneAsync(default)); db.ChangeTracker.Clear();
+            await ApproveFrozenAwardsForTest(service, f.Admin.Id); Assert.True(await service.IssueOneAsync(default)); db.ChangeTracker.Clear();
             Assert.False(await service.IssueOneAsync(default));
             var units = await db.Vouchers.Where(v => v.ReferralRewardGrantId != null).ToArrayAsync();
             Assert.Equal(3, units.Length); Assert.Equal(4000, units.Sum(v => v.DiscountValue));

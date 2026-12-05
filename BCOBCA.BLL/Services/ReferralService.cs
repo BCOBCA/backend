@@ -47,8 +47,7 @@ public sealed partial class ReferralService(ICommerceStore store, IConfiguration
     private async Task<ReferralProgramDto> Program(ReferralPeriod p, CancellationToken ct)
     {
         var cfg = Config(p);
-        var participationId = p.PeriodType == ReferralProgramRules.MonthlyTop ? p.ParentAnnualId : p.Id;
-        var participantCount = p.PeriodType != ReferralProgramRules.LegacyMonthly ? await Standings(p).CountAsync(ct) : await store.Set<ReferralParticipant>().CountAsync(x => x.PeriodId == participationId, ct);
+        var participantCount = await Standings(p).CountAsync(ct);
         return new(p.Id, p.Month, p.Status, p.StartsAt, p.EndsAt, cfg.MinOrderAmount, cfg.Budget, cfg.MaximumParticipants, participantCount, cfg.Ranks, cfg.TopRewards, p.PublishedAt, p.Revision, p.PeriodType, p.PeriodType == ReferralProgramRules.MonthlyTop ? ReferralProgramRules.TopLimit : null, p.ParentAnnualId);
     }
     public async Task<ReferralProgramDto> ProgramAsync(string? month, CancellationToken ct, string periodType = ReferralProgramRules.LegacyMonthly)
@@ -77,7 +76,6 @@ public sealed partial class ReferralService(ICommerceStore store, IConfiguration
         public string AvatarUrl { get; init; } = "";
         public int Count { get; init; }
         public DateTimeOffset At { get; init; }
-        public bool IsParticipating { get; init; }
     }
     private IQueryable<AffiliateReferral> QualifiedReferrals(ReferralPeriod period)
     {
@@ -97,13 +95,10 @@ public sealed partial class ReferralService(ICommerceStore store, IConfiguration
     }
     private IQueryable<Standing> Standings(ReferralPeriod period)
     {
-        var periodId = period.PeriodType == ReferralProgramRules.MonthlyTop ? period.ParentAnnualId : period.Id;
-        var counts = QualifiedReferrals(period).Where(r => period.PeriodType != ReferralProgramRules.LegacyMonthly ||
-            store.Set<ReferralParticipant>().Any(p => p.PeriodId == periodId && p.UserId == r.ReferrerUserId))
-            .GroupBy(r => r.ReferrerUserId).Select(g => new { UserId = g.Key, Count = g.Count(), At = g.Max(r => r.QualifiedAt)!.Value });
+        var counts = QualifiedReferrals(period).GroupBy(r => r.ReferrerUserId).Select(g => new { UserId = g.Key, Count = g.Count(), At = g.Max(r => r.QualifiedAt)!.Value });
         return from count in counts join user in store.Set<User>() on count.UserId equals user.Id join account in store.Set<Account>() on user.AccountId equals account.Id
             where !user.IsDeleted && !account.IsDeleted && account.Status == 1
-            select new Standing { UserId = user.Id, Nickname = user.Nickname, Code = user.ReferralCode, AvatarUrl = user.AvatarUrl, Count = count.Count, At = count.At, IsParticipating = store.Set<ReferralParticipant>().Any(p => p.PeriodId == periodId && p.UserId == user.Id) };
+            select new Standing { UserId = user.Id, Nickname = user.Nickname, Code = user.ReferralCode, AvatarUrl = user.AvatarUrl, Count = count.Count, At = count.At };
     }
     private static ReferralEntryDto Entry(Standing standing, ReferralConfigurationDto cfg, int position, string periodType = ReferralProgramRules.LegacyMonthly, ReferralRankDto? assignedRank = null)
     {
@@ -166,9 +161,7 @@ public sealed partial class ReferralService(ICommerceStore store, IConfiguration
         var next = cfg.Ranks.OrderBy(r => r.Rank).FirstOrDefault(r => r.Rank > rank.Rank);
         var rewards = ReferralProgramRules.Rewards(cfg, count, mine?.Position);
         var pending = await store.Set<AffiliateReferral>().CountAsync(r => r.ReferrerUserId == userId && r.Status == "PENDING", ct);
-        var participationId = p?.PeriodType == ReferralProgramRules.MonthlyTop ? p.ParentAnnualId : p?.Id;
-        var participating = participationId != null && await store.Set<ReferralParticipant>().AnyAsync(x => x.PeriodId == participationId && x.UserId == userId, ct);
-        if (periodType != ReferralProgramRules.LegacyMonthly) participating = p is not null;
+        var participating = p is not null;
         var rankRewards = periodType == ReferralProgramRules.AnnualRank ? mine?.RankRewards ?? [] : null;
         return new(program.Month, program.Status, count, pending, mine?.Position, rank.Rank, rank.Name, rank.Icon, rank.Color, p?.Status == "CLOSED" ? null : next?.Name,
             p?.Status == "CLOSED" ? null : next?.MinSuccessfulReferrals, p?.Status == "CLOSED" ? 0 : Math.Max(0, (next?.MinSuccessfulReferrals ?? count) - count),
@@ -177,13 +170,9 @@ public sealed partial class ReferralService(ICommerceStore store, IConfiguration
     public async Task ParticipateAsync(Guid userId, string? month, CancellationToken ct, string periodType = ReferralProgramRules.LegacyMonthly)
     {
         var selected = SelectMonth(month, periodType); var now = DateTimeOffset.UtcNow;
-        await using var tx = await store.BeginTransactionAsync(ct);
-        var p = await store.Set<ReferralPeriod>().SingleOrDefaultAsync(p => p.Month == selected && p.PeriodType == periodType && p.Status == "PUBLISHED" && p.StartsAt <= now && p.EndsAt > now, ct) ?? throw new BusinessException("Chương trình chưa mở tham gia", 409);
-        if (p.PeriodType != ReferralProgramRules.LegacyMonthly) { await tx.CommitAsync(ct); return; }
-        if (await store.Set<ReferralParticipant>().AnyAsync(x => x.PeriodId == p.Id && x.UserId == userId, ct)) return;
-        if (await store.Set<ReferralParticipant>().CountAsync(x => x.PeriodId == p.Id, ct) >= Config(p).MaximumParticipants) throw new BusinessException("Chương trình đã đủ số lượng người tham gia", 409);
-        store.Set<ReferralParticipant>().Add(new() { PeriodId = p.Id, UserId = userId });
-        await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        // Compatibility endpoint: published referral periods include eligible users automatically.
+        if (!await store.Set<ReferralPeriod>().AsNoTracking().AnyAsync(p => p.Month == selected && p.PeriodType == periodType && p.Status == "PUBLISHED" && p.StartsAt <= now && p.EndsAt > now, ct))
+            throw new BusinessException("Chương trình chưa mở tham gia", 409);
     }
     public async Task<AffiliateInvitationDto> InvitationAsync(Guid userId, CancellationToken ct)
     {

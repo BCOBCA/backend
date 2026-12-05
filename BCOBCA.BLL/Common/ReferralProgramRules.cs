@@ -52,7 +52,7 @@ public static class ReferralProgramRules
             if (annualRank)
             {
                 var items = RewardItems(rank);
-                if (rank.Reward is not null || items.Count is < 1 or > 20 || items.Sum(r => r.Quantity) > 1000 || items.Select(r => r.VoucherId).Distinct().Count() != items.Count) throw new BusinessException("Mỗi hạng năm cần một bộ voucher gồm các mẫu khác nhau");
+                if (rank.Reward is not null || items.Count is < 1 or > 20 || items.Sum(r => r.Quantity) > 1000 || items.Where(r => !r.IsInline).Select(r => r.VoucherId).Distinct().Count() != items.Count(r => !r.IsInline)) throw new BusinessException("Mỗi hạng năm cần một bộ voucher gồm các mẫu khác nhau");
                 foreach (var item in items) { ValidateReward(item); if (item.MinSuccessfulReferrals != rank.MinSuccessfulReferrals) throw new BusinessException("Điều kiện của từng voucher trong bộ phải trùng mốc hạng"); }
             }
         }
@@ -65,7 +65,7 @@ public static class ReferralProgramRules
                 || i > 0 && ranges[i - 1].ToPosition >= top.FromPosition)
                 throw new BusinessException("Khoảng thưởng Top không hợp lệ hoặc chồng lấn");
             var items = RewardItems(top);
-            if (items.Count is < 1 or > 20 || items.Select(r => r.VoucherId).Distinct().Count() != items.Count || items.Sum(r => r.Quantity) > 1000) throw new BusinessException("Invalid Top voucher bundle");
+            if (items.Count is < 1 or > 20 || items.Where(r => !r.IsInline).Select(r => r.VoucherId).Distinct().Count() != items.Count(r => !r.IsInline) || items.Sum(r => r.Quantity) > 1000) throw new BusinessException("Invalid Top voucher bundle");
             foreach (var item in items) ValidateReward(item);
             if (monthlyTop && items.Any(r => r.MinSuccessfulReferrals != top.MinSuccessfulReferrals)) throw new BusinessException("Voucher eligibility must match Top group");
         }
@@ -74,7 +74,7 @@ public static class ReferralProgramRules
 
     private static void ValidateReward(ReferralRewardDto reward)
     {
-        if (reward is null || reward.VoucherId == Guid.Empty || reward.Quantity is < 1 or > 100 || reward.ValidDays is < 1 or > 365 || reward.MinSuccessfulReferrals < 1 || reward.Value < 0)
+        if (reward is null || !reward.IsInline && reward.VoucherId == Guid.Empty || reward.Quantity is < 1 or > 100 || reward.ValidDays is < 1 or > 365 || reward.MinSuccessfulReferrals < 1 || reward.Value < 0)
             throw new BusinessException("Voucher, số lượng, thời hạn hoặc điều kiện nhận thưởng không hợp lệ");
     }
 

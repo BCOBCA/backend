@@ -19,14 +19,6 @@ public sealed class ReferralPeriod
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
-public sealed class ReferralParticipant
-{
-    public Guid Id { get; set; } = Guid.NewGuid();
-    public Guid PeriodId { get; set; }
-    public Guid UserId { get; set; }
-    public DateTimeOffset JoinedAt { get; set; } = DateTimeOffset.UtcNow;
-}
-
 public sealed class ReferralResult
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -45,11 +37,13 @@ public sealed class ReferralRewardGrant
     public Guid PeriodId { get; set; }
     public Guid UserId { get; set; }
     public Guid ResultId { get; set; }
-    public Guid VoucherTemplateId { get; set; }
+    public Guid? VoucherTemplateId { get; set; }
     public string Type { get; set; } = "";
     public string RewardJson { get; set; } = "{}";
     public string VoucherSnapshotJson { get; set; } = "{}";
-    public string Status { get; set; } = "PENDING";
+    public string Status { get; set; } = "AWAITING_APPROVAL";
+    public Guid? ApprovedByAccountId { get; set; }
+    public DateTimeOffset? ApprovedAt { get; set; }
     public int Attempts { get; set; }
     public string? Error { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;

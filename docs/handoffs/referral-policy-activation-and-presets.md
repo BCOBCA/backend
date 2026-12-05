@@ -1,5 +1,7 @@
 # Referral activation and standard reward presets
 
+Superseded for reward creation/issuance by `referral-manual-award-approval.md` and `admin/docs/handoffs/referral-reward-json-and-approval.md`: presets now store inline JSON definitions, create no catalog vouchers, and require explicit award approval. The obsolete enrollment table is also removed by the latest migration. The implementation/results below document the earlier iteration.
+
 ## Diagnosis
 - User configured monthly Top only and received publication/activation notices dated 01/12. Fresh public hosted API reads returned UNPUBLISHED for both MONTHLY_TOP 2026-12 and ANNUAL_RANK 2026.
 - Reproduced on isolated PostgreSQL: monthly-only policies can activate and notify without a monthly period, because period creation requires an annual qualification parent. Three regression cases failed before the fix.

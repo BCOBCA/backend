@@ -127,7 +127,7 @@ public sealed partial class ReferralService
         var statusCounts = await source.GroupBy(x => x.Grant.Status).Select(g => new { Status = g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Status, x => x.Count, ct);
         // Sum immutable grant bundles in bounded batches, never load an unbounded reward history.
         decimal value = 0; var count = await source.CountAsync(ct); var issued = source.Where(x => x.Grant.Status == "ISSUED"); var issuedCount = await issued.CountAsync(ct); for (var offset = 0; offset < issuedCount; offset += 500) { var batch = await issued.Skip(offset).Take(500).Select(x => x.Grant).ToArrayAsync(ct); value += batch.Sum(g => GrantRewards(g).Sum(r => r.Value * r.Quantity)); }
-        var summary = new ReferralGrantSummaryDto(count, statusCounts.GetValueOrDefault("ISSUED"), statusCounts.GetValueOrDefault("PENDING"), statusCounts.GetValueOrDefault("FAILED"), value);
+        var summary = new ReferralGrantSummaryDto(count, statusCounts.GetValueOrDefault("ISSUED"), statusCounts.GetValueOrDefault("PENDING") + statusCounts.GetValueOrDefault("AWAITING_APPROVAL"), statusCounts.GetValueOrDefault("FAILED"), value);
         return new(page.Items.Select(x => GrantDto(x.Grant, x.Period.Month, DisplayName(x.User), true, snapshots.GetValueOrDefault(x.Grant.ResultId), units.GetValueOrDefault(x.Grant.Id) ?? [], x.Period.PeriodType) with { PolicyVersion = x.Period.PolicyVersion }).ToArray(), page.Page, page.PageSize, page.TotalItems, summary);
     }
 }

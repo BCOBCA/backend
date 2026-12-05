@@ -47,7 +47,7 @@ public sealed class VoucherManagementService(ICommerceStore store) : IVoucherMan
         var now = DateTimeOffset.UtcNow;
         return rows.Select(x => {
             var v = x.Voucher;
-            var status = VoucherLifecycle.Status(v.Status, v.StartsAt, v.ExpiresAt, v.UsageLimit, x.Used, now);
+            var status = v.Status == ReferralRewardDefaults.TemplateStatus ? ReferralRewardDefaults.TemplateStatus : VoucherLifecycle.Status(v.Status, v.StartsAt, v.ExpiresAt, v.UsageLimit, x.Used, now);
             return new ManagedVoucherDto(v.Id, v.StoreId, x.StoreName, v.Code, v.Code, v.Description, v.DiscountType, v.DiscountValue, v.MaxDiscount,
                 v.MinOrderAmount, v.UsageLimit, v.PerUserLimit, x.Used, x.Claimed, v.StartsAt, v.ExpiresAt, status,
                 targets.Where(t => t.VoucherId == v.Id).Select(t => t.ProductId!.Value).ToArray(),
@@ -57,7 +57,7 @@ public sealed class VoucherManagementService(ICommerceStore store) : IVoucherMan
 
     public async Task<VoucherManagementPageDto> ListAsync(Guid accountId, Guid? storeId, VoucherManagementQuery query, bool admin, CancellationToken ct)
     {
-        if (query.Status is not (null or "ALL" or "ACTIVE" or "UPCOMING" or "ENDED" or "EXPIRED" or "EXHAUSTED" or "DISABLED")) throw new BusinessException("Bộ lọc voucher không hợp lệ");
+        if (query.Status is not (null or "ALL" or "ACTIVE" or "UPCOMING" or "ENDED" or "EXPIRED" or "EXHAUSTED" or "DISABLED" or "REFERRAL_TEMPLATE")) throw new BusinessException("Bộ lọc voucher không hợp lệ");
         if (query.Search?.Length > 200 || query.From > query.To) throw new BusinessException("Bộ lọc tìm kiếm không hợp lệ");
         if (query.Scope is not ("ALL" or "PLATFORM" or "SHOP") || !admin && query.Scope != "ALL") throw new BusinessException("Phạm vi voucher không hợp lệ");
         var scoped = await Scope(accountId, storeId, admin, ct);
@@ -73,7 +73,8 @@ public sealed class VoucherManagementService(ICommerceStore store) : IVoucherMan
         source = query.Status switch {
             "ACTIVE" => source.Where(x => (x.Voucher.Status == "ACTIVE" || x.Voucher.Status == "MEMBER_OFFER") && x.Voucher.StartsAt <= now && x.Voucher.ExpiresAt > now && (x.Voucher.UsageLimit == null || x.Used < x.Voucher.UsageLimit)),
             "UPCOMING" => source.Where(x => (x.Voucher.Status == "ACTIVE" || x.Voucher.Status == "MEMBER_OFFER") && x.Voucher.StartsAt > now && (x.Voucher.UsageLimit == null || x.Used < x.Voucher.UsageLimit)),
-            "DISABLED" => source.Where(x => x.Voucher.Status != "ACTIVE" && x.Voucher.Status != "MEMBER_OFFER"),
+            "DISABLED" => source.Where(x => x.Voucher.Status != "ACTIVE" && x.Voucher.Status != "MEMBER_OFFER" && x.Voucher.Status != ReferralRewardDefaults.TemplateStatus),
+            "REFERRAL_TEMPLATE" => source.Where(x => x.Voucher.Status == ReferralRewardDefaults.TemplateStatus),
             "EXPIRED" => source.Where(x => (x.Voucher.Status == "ACTIVE" || x.Voucher.Status == "MEMBER_OFFER") && x.Voucher.ExpiresAt <= now),
             "EXHAUSTED" => source.Where(x => (x.Voucher.Status == "ACTIVE" || x.Voucher.Status == "MEMBER_OFFER") && x.Voucher.ExpiresAt > now && x.Voucher.UsageLimit != null && x.Used >= x.Voucher.UsageLimit),
             "ENDED" => source.Where(x => x.Voucher.Status != "ACTIVE" && x.Voucher.Status != "MEMBER_OFFER" || x.Voucher.ExpiresAt <= now || x.Voucher.UsageLimit != null && x.Used >= x.Voucher.UsageLimit),

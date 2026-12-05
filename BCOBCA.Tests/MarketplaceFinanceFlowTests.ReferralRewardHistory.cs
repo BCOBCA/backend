@@ -19,10 +19,10 @@ public sealed partial class MarketplaceFinanceFlowTests
             var month = ReferralProgramRules.Month(ReferralProgramRules.Range(ReferralProgramRules.Month(DateTimeOffset.UtcNow)).Start.AddDays(-1));
             var range = ReferralProgramRules.Range(month);
             var period = await db.Set<ReferralPeriod>().SingleAsync(); period.Month = month; period.StartsAt = range.Start; period.EndsAt = range.End; period.PublishedAt = range.Start;
-            db.AddRange(new ReferralParticipant { PeriodId = periodId, UserId = owner.Id, JoinedAt = range.Start }, new AffiliateReferral { ReferrerUserId = owner.Id, ReferredUserId = f.Buyer.Id, ReferralCode = owner.ReferralCode, Status = "QUALIFIED", QualifiedAt = range.Start.AddDays(1), QualifiedPeriodId = periodId });
+            db.Add(new AffiliateReferral { ReferrerUserId = owner.Id, ReferredUserId = f.Buyer.Id, ReferralCode = owner.ReferralCode, Status = "QUALIFIED", QualifiedAt = range.Start.AddDays(1), QualifiedPeriodId = periodId });
             await db.SaveChangesAsync(); db.ChangeTracker.Clear();
             await service.CloseAsync(f.Admin.Id, periodId, default);
-            Assert.True(await service.IssueOneAsync(default)); Assert.True(await service.IssueOneAsync(default));
+            await ApproveFrozenAwardsForTest(service, f.Admin.Id); Assert.True(await service.IssueOneAsync(default)); await ApproveFrozenAwardsForTest(service, f.Admin.Id); Assert.True(await service.IssueOneAsync(default));
             var initial = await service.RewardHistoryAsync(owner.Id, new(), default);
             var result = Assert.Single(initial.Items); Assert.Equal(month, result.Month); Assert.Equal(2, result.Rank); Assert.Equal(1, result.Position); Assert.Equal(1, result.SuccessfulReferrals); Assert.Equal(2, result.Grants.Count); Assert.Equal(4000, result.TotalValue);
             Assert.All(result.Grants, grant => { Assert.Equal(2, grant.Vouchers!.Count); Assert.All(grant.Vouchers, unit => Assert.Equal("AVAILABLE", unit.Status)); });

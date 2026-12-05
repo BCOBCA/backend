@@ -37,6 +37,9 @@ public sealed class AdminReferralsController(ReferralService referrals) : Contro
     private Guid Actor => Guid.Parse(User.FindFirst("sub")!.Value);
     [HttpGet("referral-reward-templates")]
     public async Task<IActionResult> RewardTemplates(CancellationToken ct) => Ok(ApiResponse<IReadOnlyList<ReferralRewardTemplateDto>>.Ok(await referrals.RewardTemplatesAsync(Actor, ct)));
+    [HttpGet("referral-reward-templates/search")]
+    public async Task<IActionResult> SearchRewardTemplates([FromQuery] CatalogQuery query, CancellationToken ct, [FromQuery] bool privateOnly = true)
+        => Ok(ApiResponse<PageResult<ReferralRewardTemplateDto>>.Ok(await referrals.SearchRewardTemplatesAsync(Actor, query, privateOnly, ct)));
     [HttpPost("referral-reward-templates")]
     public async Task<IActionResult> CreateRewardTemplate(ReferralRewardTemplateRequest input, CancellationToken ct) => StatusCode(201, ApiResponse<ReferralRewardTemplateDto>.Ok(await referrals.SaveRewardTemplateAsync(Actor, null, input, ct)));
     [HttpPut("referral-reward-templates/{id:guid}")]

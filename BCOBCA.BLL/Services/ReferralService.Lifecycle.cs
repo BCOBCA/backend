@@ -101,8 +101,8 @@ public sealed partial class ReferralService
             {
                 if (rewards.Count == 0) return;
                 promised += RewardValue(rewards);
-                store.Set<ReferralRewardGrant>().Add(new() { PeriodId = p.Id, UserId = entry.UserId, ResultId = result.Id, VoucherTemplateId = rewards[0].VoucherId, Type = type,
-                    RewardJson = bundle ? Write(rewards) : Write(rewards[0]), VoucherSnapshotJson = bundle ? Write(rewards.ToDictionary(r => r.VoucherId, r => templates[r.VoucherId])) : Write(templates[rewards[0].VoucherId]) });
+                store.Set<ReferralRewardGrant>().Add(new() { PeriodId = p.Id, UserId = entry.UserId, ResultId = result.Id, VoucherTemplateId = rewards[0].IsInline ? null : rewards[0].VoucherId, Type = type,
+                    RewardJson = bundle ? Write(rewards) : Write(rewards[0]), VoucherSnapshotJson = bundle ? Write(rewards.ToDictionary(RewardKey, r => templates[RewardKey(r)])) : Write(templates[RewardKey(rewards[0])]) });
             }
             if (p.PeriodType == ReferralProgramRules.AnnualRank) AddGrant("ANNUAL_RANK", entry.RankRewards ?? [], true);
             else if (entry.RankReward is { } rankReward) AddGrant("RANK", [rankReward], false);
@@ -132,7 +132,7 @@ public sealed partial class ReferralService
         try
         {
             await using var tx = await store.BeginTransactionAsync(ct);
-            var grant = await store.Set<ReferralRewardGrant>().Where(g => g.Status == "PENDING").OrderBy(g => g.CreatedAt).ThenBy(g => g.Id).FirstOrDefaultAsync(ct);
+            var grant = await store.Set<ReferralRewardGrant>().Where(g => g.Status == "PENDING" && g.ApprovedAt != null && g.ApprovedByAccountId != null).OrderBy(g => g.CreatedAt).ThenBy(g => g.Id).FirstOrDefaultAsync(ct);
             if (grant is null) return false;
             candidateId = grant.Id;
             var rewards = GrantRewards(grant);
@@ -143,18 +143,18 @@ public sealed partial class ReferralService
             var unitIndex = 0;
             foreach (var reward in rewards)
             {
-                var snapshot = bundled ? snapshots![reward.VoucherId] : Read<VoucherRewardSnapshot>(grant.VoucherSnapshotJson);
+                var snapshot = bundled ? snapshots![RewardKey(reward)] : Read<VoucherRewardSnapshot>(grant.VoucherSnapshotJson);
                 for (var itemIndex = 0; itemIndex < reward.Quantity; itemIndex++, unitIndex++)
                 {
                     var index = unitIndex;
                     var existing = await store.Set<Voucher>().SingleOrDefaultAsync(v => v.ReferralRewardGrantId == grant.Id && v.RewardUnitIndex == index, ct);
                     if (existing is not null)
                     {
-                        if (existing.RewardOwnerUserId != grant.UserId || existing.RewardTemplateId != reward.VoucherId) throw new BusinessException("Voucher đã cấp không khớp chủ sở hữu hoặc mẫu gốc", 409);
+                        if (existing.RewardOwnerUserId != grant.UserId || existing.RewardTemplateId != (snapshot.IsInline ? (Guid?)null : reward.VoucherId)) throw new BusinessException("Voucher đã cấp không khớp chủ sở hữu hoặc mẫu gốc", 409);
                         continue;
                     }
                     var voucher = new Voucher { Code = "RF" + Guid.NewGuid().ToString("N").ToUpperInvariant(), Description = reward.Name ?? "Voucher", DiscountType = snapshot.DiscountType, DiscountValue = snapshot.DiscountValue, MaxDiscount = snapshot.MaxDiscount, MinOrderAmount = snapshot.MinOrderAmount, MinLevel = snapshot.MinLevel,
-                        StartsAt = now, ExpiresAt = now.AddDays(reward.ValidDays), Status = "ACTIVE", PerUserLimit = 1, UsageLimit = 1, RewardOwnerUserId = grant.UserId, ReferralRewardGrantId = grant.Id, RewardUnitIndex = index, RewardTemplateId = reward.VoucherId };
+                        StartsAt = now, ExpiresAt = now.AddDays(reward.ValidDays), Status = "ACTIVE", PerUserLimit = 1, UsageLimit = 1, RewardOwnerUserId = grant.UserId, ReferralRewardGrantId = grant.Id, RewardUnitIndex = index, RewardTemplateId = snapshot.IsInline ? null : reward.VoucherId };
                     store.Set<Voucher>().Add(voucher); store.Set<UserVoucher>().Add(new() { UserId = grant.UserId, VoucherId = voucher.Id, Status = "AVAILABLE", ClaimedAt = now });
                     foreach (var target in snapshot.Targets) store.Set<VoucherTarget>().Add(new() { VoucherId = voucher.Id, BrandId = target.BrandId, ProductId = target.ProductId, CategoryId = target.CategoryId });
                 }
