@@ -14,6 +14,7 @@ public sealed class ReferralPeriodConfiguration : IEntityTypeConfiguration<Refer
         b.HasOne<ReferralPeriod>().WithMany().HasForeignKey(x => x.ParentAnnualId).OnDelete(DeleteBehavior.Restrict);
         b.Property(x => x.Status).HasMaxLength(20); b.Property(x => x.ConfigurationJson).HasColumnType("jsonb");
         b.Property(x => x.VoucherSnapshotsJson).HasColumnType("jsonb");
+        b.HasOne<ReferralPolicy>().WithMany().HasForeignKey(x => x.PolicyId).OnDelete(DeleteBehavior.Restrict);
         b.Property(x => x.Revision).IsConcurrencyToken();
         b.ToTable(t => t.HasCheckConstraint("CK_ReferralPeriods_Range", "\"StartsAt\" < \"EndsAt\""));
     }
@@ -50,5 +51,24 @@ public sealed class ReferralRewardGrantConfiguration : IEntityTypeConfiguration<
         b.HasOne<ReferralResult>().WithMany().HasForeignKey(x => x.ResultId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<Voucher>().WithMany().HasForeignKey(x => x.VoucherTemplateId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
+public sealed class ReferralPolicyConfiguration : IEntityTypeConfiguration<ReferralPolicy>
+{
+    public void Configure(EntityTypeBuilder<ReferralPolicy> b)
+    {
+        b.ToTable("ReferralPolicies"); b.HasKey(x => x.Id);
+        b.Property(x => x.Name).HasMaxLength(200);
+        b.Property(x => x.PeriodType).HasMaxLength(20);
+        b.Property(x => x.Status).HasMaxLength(20);
+        b.Property(x => x.Announcement).HasMaxLength(4000);
+        b.Property(x => x.ConfigurationJson).HasColumnType("jsonb");
+        b.Property(x => x.VoucherSnapshotsJson).HasColumnType("jsonb");
+        b.Property(x => x.Revision).IsConcurrencyToken();
+        b.HasIndex(x => new { x.PeriodType, x.Version }).IsUnique();
+        b.HasIndex(x => new { x.PeriodType, x.EffectiveFrom }).IsUnique().HasFilter("\"Status\" IN ('SCHEDULED', 'ACTIVE', 'REPLACED')");
+        b.HasIndex(x => x.PeriodType).IsUnique().HasFilter("\"Status\" = 'ACTIVE'");
+        b.ToTable(t => t.HasCheckConstraint("CK_ReferralPolicies_Type", "\"PeriodType\" IN ('MONTHLY_TOP', 'ANNUAL_RANK')"));
     }
 }

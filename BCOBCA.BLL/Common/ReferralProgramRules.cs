@@ -64,8 +64,10 @@ public static class ReferralProgramRules
             if (string.IsNullOrWhiteSpace(top.Name) || top.Name.Length > 100 || top.FromPosition < 1 || top.ToPosition < top.FromPosition || top.ToPosition > (monthlyTop ? TopLimit : input.MaximumParticipants) || top.MinSuccessfulReferrals < 1
                 || i > 0 && ranges[i - 1].ToPosition >= top.FromPosition)
                 throw new BusinessException("Khoảng thưởng Top không hợp lệ hoặc chồng lấn");
-            ValidateReward(top.Reward);
-            if (monthlyTop && (top.Reward.Quantity != 1 || top.Reward.MinSuccessfulReferrals != top.MinSuccessfulReferrals)) throw new BusinessException("Mỗi người nhận đúng một voucher Top và điều kiện trùng nhóm vị trí");
+            var items = RewardItems(top);
+            if (items.Count is < 1 or > 20 || items.Select(r => r.VoucherId).Distinct().Count() != items.Count || items.Sum(r => r.Quantity) > 1000) throw new BusinessException("Invalid Top voucher bundle");
+            foreach (var item in items) ValidateReward(item);
+            if (monthlyTop && items.Any(r => r.MinSuccessfulReferrals != top.MinSuccessfulReferrals)) throw new BusinessException("Voucher eligibility must match Top group");
         }
         if (monthlyTop && publication && (ranges.Length == 0 || ranges[0].FromPosition != 1 || ranges[^1].ToPosition != TopLimit || ranges.Sum(t => t.ToPosition - t.FromPosition + 1) != TopLimit)) throw new BusinessException("Cần cấu hình đầy đủ các nhóm thưởng Top 1 đến Top 50 trước khi công bố");
     }
@@ -76,6 +78,7 @@ public static class ReferralProgramRules
             throw new BusinessException("Voucher, số lượng, thời hạn hoặc điều kiện nhận thưởng không hợp lệ");
     }
 
+    public static IReadOnlyList<ReferralRewardDto> RewardItems(ReferralTopRewardDto top) => top.Rewards ?? [top.Reward];
     public static IReadOnlyList<ReferralRewardDto> RewardItems(ReferralRankDto rank) => rank.Rewards ?? (rank.Reward is { } reward ? [reward] : []);
     // Counts must follow standing order: count descending, achieved-at then stable ID.
     public static IReadOnlyList<ReferralRankDto> AnnualPlacements(ReferralConfigurationDto config, IReadOnlyList<int> counts)
@@ -102,5 +105,5 @@ public static class ReferralProgramRules
 
     public static decimal MaximumLiability(ReferralConfigurationDto config)
         => config.MaximumParticipants * config.Ranks.Select(r => RewardItems(r).Sum(item => item.Value * item.Quantity)).DefaultIfEmpty().Max()
-            + config.TopRewards.Sum(t => (t.ToPosition - t.FromPosition + 1) * t.Reward.Value * t.Reward.Quantity);
+            + config.TopRewards.Sum(t => (t.ToPosition - t.FromPosition + 1) * RewardItems(t).Sum(r => r.Value * r.Quantity));
 }

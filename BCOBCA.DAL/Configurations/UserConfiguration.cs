@@ -22,6 +22,12 @@ public sealed class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Property(x => x.ReferralCode).HasColumnType("varchar(30)").IsRequired();
         builder.HasIndex(x => x.ReferralCode).IsUnique();
         builder.Property(x => x.ReferredByUserId).HasColumnType("uuid");
+        builder.Property(x => x.RegistrationDeviceId).HasMaxLength(128);
+        builder.Property(x => x.RegistrationIpAddress).HasMaxLength(45);
+        builder.Property(x => x.RegistrationPlatform).HasMaxLength(40);
+        builder.Property(x => x.RegistrationOs).HasMaxLength(100);
+        builder.HasIndex(x => x.RegistrationDeviceId).HasFilter("\"RegistrationDeviceId\" IS NOT NULL");
+        builder.HasIndex(x => x.RegistrationIpAddress).HasFilter("\"RegistrationIpAddress\" IS NOT NULL");
         builder.HasOne<User>().WithMany().HasForeignKey(x => x.ReferredByUserId).OnDelete(DeleteBehavior.Restrict);
         builder.Property(x => x.CreatedAt).HasColumnType("timestamptz").IsRequired();
         builder.Property(x => x.UpdatedAt).HasColumnType("timestamptz").IsRequired();

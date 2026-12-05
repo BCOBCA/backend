@@ -485,6 +485,10 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<DateTimeOffset?>("QualifiedAt")
                         .HasColumnType("timestamptz");
 
+                    b.Property<decimal?>("QualifiedOrderAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
                     b.Property<Guid?>("QualifiedOrderId")
                         .HasColumnType("uuid");
 
@@ -500,6 +504,22 @@ namespace BCOBCA.DAL.Migrations
 
                     b.Property<Guid>("ReferrerUserId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("RegistrationDeviceId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("RegistrationIpAddress")
+                        .HasMaxLength(45)
+                        .HasColumnType("character varying(45)");
+
+                    b.Property<string>("RegistrationOs")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("RegistrationPlatform")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
 
                     b.Property<string>("ReviewReason")
                         .IsRequired()
@@ -3621,6 +3641,12 @@ namespace BCOBCA.DAL.Migrations
                         .HasColumnType("character varying(20)")
                         .HasDefaultValue("LEGACY_MONTHLY");
 
+                    b.Property<Guid?>("PolicyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int?>("PolicyVersion")
+                        .HasColumnType("integer");
+
                     b.Property<DateTimeOffset?>("PublishedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -3644,12 +3670,89 @@ namespace BCOBCA.DAL.Migrations
 
                     b.HasIndex("ParentAnnualId");
 
+                    b.HasIndex("PolicyId");
+
                     b.HasIndex("PeriodType", "Month")
                         .IsUnique();
 
                     b.ToTable("ReferralPeriods", null, t =>
                         {
                             t.HasCheckConstraint("CK_ReferralPeriods_Range", "\"StartsAt\" < \"EndsAt\"");
+                        });
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ReferralPolicy", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ActivatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Announcement")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<string>("ConfigurationJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("EffectiveFrom")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("PeriodType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTimeOffset?>("PublishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("VoucherSnapshotsJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PeriodType")
+                        .IsUnique()
+                        .HasFilter("\"Status\" = 'ACTIVE'");
+
+                    b.HasIndex("PeriodType", "EffectiveFrom")
+                        .IsUnique()
+                        .HasFilter("\"Status\" IN ('SCHEDULED', 'ACTIVE', 'REPLACED')");
+
+                    b.HasIndex("PeriodType", "Version")
+                        .IsUnique();
+
+                    b.ToTable("ReferralPolicies", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ReferralPolicies_Type", "\"PeriodType\" IN ('MONTHLY_TOP', 'ANNUAL_RANK')");
                         });
                 });
 
@@ -5177,6 +5280,22 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<Guid?>("ReferredByUserId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("RegistrationDeviceId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("RegistrationIpAddress")
+                        .HasMaxLength(45)
+                        .HasColumnType("character varying(45)");
+
+                    b.Property<string>("RegistrationOs")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("RegistrationPlatform")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamptz");
 
@@ -5189,6 +5308,12 @@ namespace BCOBCA.DAL.Migrations
                         .IsUnique();
 
                     b.HasIndex("ReferredByUserId");
+
+                    b.HasIndex("RegistrationDeviceId")
+                        .HasFilter("\"RegistrationDeviceId\" IS NOT NULL");
+
+                    b.HasIndex("RegistrationIpAddress")
+                        .HasFilter("\"RegistrationIpAddress\" IS NOT NULL");
 
                     b.ToTable("Users", (string)null);
                 });
@@ -6466,6 +6591,11 @@ namespace BCOBCA.DAL.Migrations
                     b.HasOne("BCOBCA.DAL.Entities.ReferralPeriod", null)
                         .WithMany()
                         .HasForeignKey("ParentAnnualId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.ReferralPolicy", null)
+                        .WithMany()
+                        .HasForeignKey("PolicyId")
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 

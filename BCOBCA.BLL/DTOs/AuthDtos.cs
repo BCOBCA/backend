@@ -1,6 +1,10 @@
 namespace BCOBCA.BLL.DTOs;
 
-public sealed record RegisterRequest(string Email, string Password, string FullName, string Phone = "", string? ReferralCode = null);
+public sealed record RegisterRequest(string Email, string Password, string FullName, string Phone = "", string? ReferralCode = null, string? RegistrationDeviceId = null, string? RegistrationPlatform = null, string? RegistrationOs = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? RegistrationIpAddress { get; init; }
+}
 public sealed record LoginRequest(string Identifier, string Password, string DeviceName = "BCOBCA");
 public sealed record RefreshRequest(string? RefreshToken);
 public sealed record AuthResult(string AccessToken, string RefreshToken, DateTimeOffset ExpiresAt, ProfileDto User);

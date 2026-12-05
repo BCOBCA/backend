@@ -74,13 +74,13 @@ public sealed partial class ReferralService
         var rows = page.Items.Select(row =>
         {
             var entry = Read<ReferralEntryDto>(row.Result.SnapshotJson);
-            var group = grants.Where(g => g.PeriodId == row.Period.Id).Select(g => GrantDto(g, row.Period.Month, entry.DisplayName, false, row.Result, units.GetValueOrDefault(g.Id) ?? [], row.Period.PeriodType)).ToArray();
+            var group = grants.Where(g => g.PeriodId == row.Period.Id).Select(g => GrantDto(g, row.Period.Month, entry.DisplayName, false, row.Result, units.GetValueOrDefault(g.Id) ?? [], row.Period.PeriodType) with { PolicyVersion = row.Period.PolicyVersion }).ToArray();
             IReadOnlyList<ReferralRewardDto> rankRewards = row.Period.PeriodType == "MONTHLY_TOP" ? [] : entry.RankRewards ?? (entry.RankReward is { } original ? [original]
                 : grants.Where(g => g.PeriodId == row.Period.Id && g.Type == "ANNUAL_RANK").SelectMany(GrantRewards).ToArray());
             var rankReward = row.Period.PeriodType is "MONTHLY_TOP" or "ANNUAL_RANK" ? null : entry.RankReward;
             var topReward = row.Period.PeriodType == "ANNUAL_RANK" ? null : entry.TopReward;
             return new ReferralRewardMonthDto(row.Period.Month, row.Period.Status, entry.Rank, entry.RankName, entry.RankIcon, entry.RankColor, row.Result.Position,
-                row.Result.SuccessfulReferrals, rankReward, topReward, rankRewards.Sum(r => r.Value * r.Quantity) + (topReward?.Value * topReward?.Quantity ?? 0), group, row.Period.PeriodType, rankRewards);
+                row.Result.SuccessfulReferrals, rankReward, topReward, rankRewards.Sum(r => r.Value * r.Quantity) + (entry.TopRewards is { } bundle ? RewardValue(bundle) : topReward?.Value * topReward?.Quantity ?? 0), group, row.Period.PeriodType, rankRewards, entry.TopRewards);
         }).ToArray();
         return new(rows, page.Page, page.PageSize, page.TotalItems);
     }

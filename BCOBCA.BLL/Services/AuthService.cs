@@ -32,6 +32,9 @@ public sealed class AuthService(ICommerceStore store, IConfiguration config, IVa
     {
         input = input with { Email = (input.Email ?? "").Trim().ToLowerInvariant(), Phone = (input.Phone ?? "").Trim() };
         await registerValidator.ValidateAndThrowAsync(input, ct);
+        var deviceId = ReferralManagementRules.Metadata(input.RegistrationDeviceId, 128);
+        var platform = ReferralManagementRules.Metadata(input.RegistrationPlatform, 40);
+        var os = ReferralManagementRules.Metadata(input.RegistrationOs, 100);
         var email = input.Email;
         if (await store.Set<Account>().IgnoreQueryFilters().AnyAsync(x => email != "" && x.Email == email || input.Phone != "" && x.Phone == input.Phone, ct))
             throw new BusinessException("Email hoặc số điện thoại đã được sử dụng", 409);
@@ -39,7 +42,8 @@ public sealed class AuthService(ICommerceStore store, IConfiguration config, IVa
         var now = DateTimeOffset.UtcNow;
         var account = new Account { Email = email, Phone = input.Phone, Role = "Customer", Status = 1, CreatedAt = now, UpdatedAt = now };
         account.PasswordHash = hasher.HashPassword(account, input.Password);
-        var user = new User { AccountId = account.Id, FullName = input.FullName.Trim(), ReferralCode = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)), CreatedAt = now, UpdatedAt = now };
+        var user = new User { AccountId = account.Id, FullName = input.FullName.Trim(), ReferralCode = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)), CreatedAt = now, UpdatedAt = now,
+            RegistrationDeviceId = deviceId, RegistrationIpAddress = input.RegistrationIpAddress, RegistrationPlatform = platform, RegistrationOs = os };
         if (!string.IsNullOrWhiteSpace(input.ReferralCode))
         {
             var code = input.ReferralCode.Trim().ToUpperInvariant();
@@ -47,7 +51,7 @@ public sealed class AuthService(ICommerceStore store, IConfiguration config, IVa
                 where candidate.ReferralCode == code && profile.Status == "ACTIVE" && owner.Status == 1 && (email == "" || owner.Email != email) && (input.Phone == "" || owner.Phone != input.Phone) select candidate).SingleOrDefaultAsync(ct)
                 ?? throw new BusinessException("Mã giới thiệu không hợp lệ");
             user.ReferredByUserId = referrer.Id;
-            store.Set<AffiliateReferral>().Add(new AffiliateReferral { ReferrerUserId = referrer.Id, ReferredUserId = user.Id, ReferralCode = code, Status = "PENDING", CreatedAt = now });
+            store.Set<AffiliateReferral>().Add(new AffiliateReferral { ReferrerUserId = referrer.Id, ReferredUserId = user.Id, ReferralCode = code, Status = "PENDING", CreatedAt = now, RegistrationDeviceId = deviceId, RegistrationIpAddress = input.RegistrationIpAddress, RegistrationPlatform = platform, RegistrationOs = os });
             var referringProfile = await store.Set<AffiliateProfile>().SingleOrDefaultAsync(x => x.UserId == referrer.Id, ct);
             if (referringProfile is not null) referringProfile.TotalReferrals++;
         }

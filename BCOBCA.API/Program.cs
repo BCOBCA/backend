@@ -139,6 +139,8 @@ builder.Services.AddRateLimiter(options =>
     options.OnRejected = async (context, ct) => await context.HttpContext.Response.WriteAsJsonAsync(new ApiResponse<object>(false, "Quá nhiều yêu cầu. Vui lòng thử lại sau", null), ct);
 });
 var app = builder.Build();
+var trustedForwarding = TrustedProxyForwarding.Options(builder.Configuration);
+if (trustedForwarding is not null) app.UseForwardedHeaders(trustedForwarding);
 if (args.Contains("--provision-superadmin", StringComparer.Ordinal))
 {
     await app.ProvisionFirstSuperAdminAsync(CancellationToken.None);

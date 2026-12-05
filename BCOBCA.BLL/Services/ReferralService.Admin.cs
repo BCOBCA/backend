@@ -16,9 +16,9 @@ public sealed partial class ReferralService
         return (reward with { Name = voucher.Description == "" ? voucher.Code : voucher.Description, Value = value, MinOrderAmount = voucher.MinOrderAmount, DiscountType = voucher.DiscountType, DiscountValue = voucher.DiscountValue, MaxDiscount = voucher.MaxDiscount, MinLevel = voucher.MinLevel }, new(voucher.Description, voucher.DiscountType, voucher.DiscountValue, voucher.MaxDiscount, voucher.MinOrderAmount, voucher.MinLevel,
             await store.Set<VoucherTarget>().AsNoTracking().Where(t => t.VoucherId == voucher.Id).ToArrayAsync(ct)));
     }
-    private async Task<(ReferralConfigurationDto Config, Dictionary<Guid, VoucherRewardSnapshot> Snapshots)> Hydrate(ReferralConfigurationDto input, CancellationToken ct, string periodType = ReferralProgramRules.LegacyMonthly)
+    private async Task<(ReferralConfigurationDto Config, Dictionary<Guid, VoucherRewardSnapshot> Snapshots)> Hydrate(ReferralConfigurationDto input, CancellationToken ct, string periodType = ReferralProgramRules.LegacyMonthly, bool preserveTerms = false)
     {
-        if (periodType == ReferralProgramRules.MonthlyTop)
+        if (!preserveTerms && periodType == ReferralProgramRules.MonthlyTop)
             input = input with { TopRewards = input.TopRewards.Select(t => t with { MinSuccessfulReferrals = 1, Reward = t.Reward with { MinSuccessfulReferrals = 1 } }).ToArray() };
         ReferralProgramRules.Validate(input, periodType);
         var snapshots = new Dictionary<Guid, VoucherRewardSnapshot>(); var ranks = new List<ReferralRankDto>(); var tops = new List<ReferralTopRewardDto>();
@@ -30,7 +30,7 @@ public sealed partial class ReferralService
             if (rank.Rewards is not null) foreach (var item in rank.Rewards)
             {
                 var hydrated = await HydrateReward(item, ct);
-                if (periodType == ReferralProgramRules.AnnualRank)
+                if (!preserveTerms && periodType == ReferralProgramRules.AnnualRank)
                     hydrated = (hydrated.Reward with { MinOrderAmount = hydrated.Reward.Value * 2 }, hydrated.Snapshot with { MinOrderAmount = hydrated.Reward.Value * 2 });
                 bundle.Add(hydrated.Reward); snapshots[item.VoucherId] = hydrated.Snapshot;
             }
@@ -39,9 +39,14 @@ public sealed partial class ReferralService
         foreach (var top in input.TopRewards.OrderBy(t => t.FromPosition))
         {
             var hydrated = await HydrateReward(top.Reward, ct);
-            if (periodType == ReferralProgramRules.MonthlyTop) hydrated = (hydrated.Reward with { MinOrderAmount = 0 }, hydrated.Snapshot with { MinOrderAmount = 0 });
+            if (!preserveTerms && periodType == ReferralProgramRules.MonthlyTop) hydrated = (hydrated.Reward with { MinOrderAmount = 0 }, hydrated.Snapshot with { MinOrderAmount = 0 });
             snapshots[hydrated.Reward.VoucherId] = hydrated.Snapshot;
-            tops.Add(top with { Id = top.Id == Guid.Empty ? Guid.NewGuid() : top.Id, Reward = hydrated.Reward });
+            var bundle = new List<ReferralRewardDto>();
+            if (top.Rewards is not null) foreach (var item in top.Rewards)
+            {
+                var bundled = await HydrateReward(item, ct); bundle.Add(bundled.Reward); snapshots[item.VoucherId] = bundled.Snapshot;
+            }
+            tops.Add(top with { Id = top.Id == Guid.Empty ? Guid.NewGuid() : top.Id, Reward = hydrated.Reward, Rewards = top.Rewards is null ? null : bundle });
         }
         return (input with { Ranks = ranks, TopRewards = tops }, snapshots);
     }

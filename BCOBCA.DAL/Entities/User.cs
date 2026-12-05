@@ -12,6 +12,14 @@ public sealed class User
     public DateOnly DateOfBirth { get; set; }
     public string ReferralCode { get; set; } = "";
     public Guid? ReferredByUserId { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? RegistrationDeviceId { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? RegistrationIpAddress { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? RegistrationPlatform { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? RegistrationOs { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public bool IsDeleted { get; set; }

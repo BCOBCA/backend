@@ -19,14 +19,14 @@ public sealed class AuthController(IAuthService auth, IWebHostEnvironment enviro
     [HttpPost("register"), EnableRateLimiting("auth")]
     public async Task<IActionResult> Register(RegisterRequest input, CancellationToken ct)
     {
-        await auth.RegisterAsync(input, ct);
+        await auth.RegisterAsync(input with { RegistrationIpAddress = HttpContext.Connection.RemoteIpAddress?.ToString() }, ct);
         return StatusCode(201, ApiResponse<RegistrationConfirmationDto>.Ok(new()));
     }
 
     [HttpPost("register-seller"), EnableRateLimiting("auth")]
     public async Task<IActionResult> RegisterSeller(RegisterRequest input, CancellationToken ct)
     {
-        await auth.RegisterSellerAsync(input, ct);
+        await auth.RegisterSellerAsync(input with { RegistrationIpAddress = HttpContext.Connection.RemoteIpAddress?.ToString() }, ct);
         return StatusCode(201, ApiResponse<RegistrationConfirmationDto>.Ok(new()));
     }
 

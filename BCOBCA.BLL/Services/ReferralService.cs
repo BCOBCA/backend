@@ -17,7 +17,7 @@ public sealed partial class ReferralService(ICommerceStore store, IConfiguration
     {
         var config = Read<ReferralConfigurationDto>(period.ConfigurationJson);
         // Retain historical legacy terms; modern referral eligibility has no spend threshold.
-        if (period.PeriodType == ReferralProgramRules.LegacyMonthly) return config;
+        if (period.PeriodType == ReferralProgramRules.LegacyMonthly || period.PolicyId != null) return config;
         return config with { MinOrderAmount = 0,
             Ranks = period.PeriodType == ReferralProgramRules.AnnualRank ? config.Ranks.Select(r => r with
             { Rewards = r.Rewards?.Select(reward => reward with { MinOrderAmount = reward.Value * 2 }).ToArray() }).ToArray() : config.Ranks,
@@ -26,7 +26,7 @@ public sealed partial class ReferralService(ICommerceStore store, IConfiguration
     }
     private async Task RequireAdmin(Guid accountId, CancellationToken ct)
     {
-        if (!await store.Set<Account>().AnyAsync(a => a.Id == accountId && a.Status == 1 && (a.Role == "Admin" || a.Role == "SuperAdmin"), ct)) throw new BusinessException("Không có quyền quản trị", 403);
+        if (!await store.Set<Account>().AnyAsync(a => a.Id == accountId && !a.IsDeleted && a.Status == 1 && (a.Role == "Admin" || a.Role == "SuperAdmin"), ct)) throw new BusinessException("Không có quyền quản trị", 403);
     }
     private void Audit(Guid? accountId, string action, Guid id, object details) => store.Set<AuditLog>().Add(new() { AccountId = accountId, Action = action, EntityType = "ReferralProgram", EntityId = id, Details = Write(details), CreatedAt = DateTimeOffset.UtcNow });
     private static string SelectMonth(string? month, string periodType = ReferralProgramRules.LegacyMonthly)
@@ -84,9 +84,10 @@ public sealed partial class ReferralService(ICommerceStore store, IConfiguration
         var source = store.Set<AffiliateReferral>().AsNoTracking().Where(r => r.Status == "QUALIFIED" && r.QualifiedAt != null);
         if (period.PeriodType == ReferralProgramRules.LegacyMonthly) return source.Where(r => r.QualifiedPeriodId == period.Id);
         var qualificationId = period.PeriodType == ReferralProgramRules.MonthlyTop ? period.ParentAnnualId : period.Id;
+        var monthlyMinimum = period.PolicyId != null && period.PeriodType == ReferralProgramRules.MonthlyTop ? Config(period).MinOrderAmount : 0;
         // A qualified legacy row may have used different minima or lack original evidence.
         // Do not turn it into a new annual entitlement merely because its date is in range.
-        return qualificationId is null ? source.Where(r => false) : source.Where(r => r.QualifiedPeriodId == qualificationId && r.QualifiedAt >= period.StartsAt && r.QualifiedAt < period.EndsAt);
+        return qualificationId is null ? source.Where(r => false) : source.Where(r => r.QualifiedPeriodId == qualificationId && r.QualifiedAt >= period.StartsAt && r.QualifiedAt < period.EndsAt && (period.PolicyId == null || period.PublishedAt <= r.QualifiedAt) && (monthlyMinimum == 0 || r.QualifiedOrderAmount >= monthlyMinimum));
     }
     private async Task<ReferralPeriod> AnnualParent(ReferralPeriod monthly, bool published, CancellationToken ct)
     {
@@ -107,7 +108,7 @@ public sealed partial class ReferralService(ICommerceStore store, IConfiguration
     private static ReferralEntryDto Entry(Standing standing, ReferralConfigurationDto cfg, int position, string periodType = ReferralProgramRules.LegacyMonthly, ReferralRankDto? assignedRank = null)
     {
         var rank = assignedRank ?? ReferralProgramRules.Rank(cfg, standing.Count); var reward = ReferralProgramRules.Rewards(cfg, standing.Count, position);
-        return new(standing.UserId, string.IsNullOrWhiteSpace(standing.Nickname) ? "Thành viên " + standing.Code[..Math.Min(standing.Code.Length, 6)] : standing.Nickname, standing.AvatarUrl, position, standing.Count, rank.Rank, rank.Name, rank.Icon, rank.Color, reward.Top, periodType == ReferralProgramRules.AnnualRank ? null : reward.Rank, periodType == ReferralProgramRules.AnnualRank ? ReferralProgramRules.RewardItems(rank) : null);
+        return new(standing.UserId, string.IsNullOrWhiteSpace(standing.Nickname) ? "Thành viên " + standing.Code[..Math.Min(standing.Code.Length, 6)] : standing.Nickname, standing.AvatarUrl, position, standing.Count, rank.Rank, rank.Name, rank.Icon, rank.Color, reward.Top, periodType == ReferralProgramRules.AnnualRank ? null : reward.Rank, periodType == ReferralProgramRules.AnnualRank ? ReferralProgramRules.RewardItems(rank) : null, periodType == ReferralProgramRules.MonthlyTop ? cfg.TopRewards.SingleOrDefault(t => standing.Count > 0 && t.FromPosition <= position && position <= t.ToPosition && standing.Count >= t.MinSuccessfulReferrals)?.Rewards : null);
     }
     private async Task<ReferralEntryDto?> MyEntry(ReferralPeriod period, Guid userId, CancellationToken ct)
     {
@@ -171,7 +172,7 @@ public sealed partial class ReferralService(ICommerceStore store, IConfiguration
         var rankRewards = periodType == ReferralProgramRules.AnnualRank ? mine?.RankRewards ?? [] : null;
         return new(program.Month, program.Status, count, pending, mine?.Position, rank.Rank, rank.Name, rank.Icon, rank.Color, p?.Status == "CLOSED" ? null : next?.Name,
             p?.Status == "CLOSED" ? null : next?.MinSuccessfulReferrals, p?.Status == "CLOSED" ? 0 : Math.Max(0, (next?.MinSuccessfulReferrals ?? count) - count),
-            rewards.Rank, rewards.Top, (rankRewards is null ? rewards.Rank?.Value * rewards.Rank?.Quantity ?? 0 : RewardValue(rankRewards)) + (rewards.Top?.Value * rewards.Top?.Quantity ?? 0), participating, periodType, rankRewards);
+            rewards.Rank, rewards.Top, (rankRewards is null ? rewards.Rank?.Value * rewards.Rank?.Quantity ?? 0 : RewardValue(rankRewards)) + (mine?.TopRewards is { } bundle ? RewardValue(bundle) : rewards.Top?.Value * rewards.Top?.Quantity ?? 0), participating, periodType, rankRewards, mine?.TopRewards);
     }
     public async Task ParticipateAsync(Guid userId, string? month, CancellationToken ct, string periodType = ReferralProgramRules.LegacyMonthly)
     {
@@ -211,12 +212,12 @@ public sealed partial class ReferralService(ICommerceStore store, IConfiguration
         var source = from g in store.Set<ReferralRewardGrant>().AsNoTracking() join p in store.Set<ReferralPeriod>() on g.PeriodId equals p.Id
             join u in store.Set<User>() on g.UserId equals u.Id
             where (userId == null || g.UserId == userId) && (periodId == null || g.PeriodId == periodId) && (query.Status == null || g.Status == query.Status)
-            orderby g.CreatedAt descending, g.Id select new { Grant = g, p.Month, p.PeriodType, DisplayName = u.Nickname == "" ? "Thành viên " + u.ReferralCode : u.Nickname };
+            orderby g.CreatedAt descending, g.Id select new { Grant = g, p.Month, p.PeriodType, p.PolicyVersion, DisplayName = u.Nickname == "" ? "Thành viên " + u.ReferralCode : u.Nickname };
         var result = await Page(source, query, ct);
         var grants = result.Items.Select(x => x.Grant).ToArray();
         var units = await RewardVoucherUnits(grants, ct);
         var resultIds = grants.Select(g => g.ResultId).Distinct().ToArray();
         var snapshots = await store.Set<ReferralResult>().AsNoTracking().Where(r => resultIds.Contains(r.Id)).ToDictionaryAsync(r => r.Id, ct);
-        return new(result.Items.Select(x => GrantDto(x.Grant, x.Month, x.DisplayName, userId is null, snapshots.GetValueOrDefault(x.Grant.ResultId), units.GetValueOrDefault(x.Grant.Id) ?? [], x.PeriodType)).ToArray(), result.Page, result.PageSize, result.TotalItems);
+        return new(result.Items.Select(x => GrantDto(x.Grant, x.Month, x.DisplayName, userId is null, snapshots.GetValueOrDefault(x.Grant.ResultId), units.GetValueOrDefault(x.Grant.Id) ?? [], x.PeriodType) with { PolicyVersion = x.PolicyVersion }).ToArray(), result.Page, result.PageSize, result.TotalItems);
     }
 }
