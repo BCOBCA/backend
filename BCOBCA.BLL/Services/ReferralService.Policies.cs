@@ -49,15 +49,29 @@ public sealed partial class ReferralService
     }
     public async Task<ReferralPolicyDto> ChangePolicyStatusAsync(Guid actor, Guid id, int expectedRevision, bool publication, CancellationToken ct)
     {
-        await RequireAdmin(actor, ct); await using var tx = await store.BeginTransactionAsync(ct);
+        await RequireAdmin(actor, ct);
+        if (publication)
+        {
+            var draft = await store.Set<ReferralPolicy>().AsNoTracking().SingleOrDefaultAsync(p => p.Id == id, ct);
+            if (draft is not null)
+            {
+                var now = DateTimeOffset.UtcNow;
+                var key = draft.PeriodType == ReferralProgramRules.AnnualRank ? ReferralProgramRules.Year(now) : ReferralProgramRules.Month(now);
+                var start = ReferralProgramRules.Range(key, draft.PeriodType).Start;
+                // Current-period publication temporarily follows the same immediate-test
+                // path as the explicit action; it updates the open snapshot, not just a date.
+                if (draft.EffectiveFrom >= start && draft.EffectiveFrom <= now)
+                    return await ApplyPolicyToCurrentPeriodAsync(actor, id, expectedRevision, ct);
+            }
+        }
+        await using var tx = await store.BeginTransactionAsync(ct);
         var p = await store.Set<ReferralPolicy>().SingleOrDefaultAsync(p => p.Id == id, ct) ?? throw new BusinessException("Không tìm thấy chính sách", 404);
         if (p.Revision != expectedRevision || (publication ? p.Status != "DRAFT" : p.Status is not ("DRAFT" or "SCHEDULED"))) throw new BusinessException("Trạng thái hoặc phiên bản đã thay đổi", 409);
         if (publication)
         {
             var now = DateTimeOffset.UtcNow;
-            var prior = await store.Set<ReferralPolicy>().AnyAsync(x => x.PeriodType == p.PeriodType && x.PublishedAt != null && x.Status != "CANCELLED", ct);
             var currentKey = p.PeriodType == ReferralProgramRules.AnnualRank ? ReferralProgramRules.Year(now) : ReferralProgramRules.Month(now);
-            if (p.EffectiveFrom < ReferralProgramRules.Range(currentKey, p.PeriodType).Start || prior && p.EffectiveFrom <= now) throw new BusinessException("Chính sách mới chỉ áp dụng từ kỳ tương lai", 409);
+            if (p.EffectiveFrom < ReferralProgramRules.Range(currentKey, p.PeriodType).Start) throw new BusinessException("Không thể thay đổi chính sách của kỳ đã qua", 409);
             if (p.PeriodType == ReferralProgramRules.MonthlyTop && !await HasAnnualQualificationPolicy(p.EffectiveFrom, ct))
                 throw new BusinessException("Cần công bố chính sách Rank năm tương ứng trước khi áp dụng Top tháng. Chính sách năm xác định điều kiện ghi nhận lượt hợp lệ.", 409);
             if (string.IsNullOrWhiteSpace(p.Announcement)) throw new BusinessException("Cần nội dung thông báo thay đổi chính sách");

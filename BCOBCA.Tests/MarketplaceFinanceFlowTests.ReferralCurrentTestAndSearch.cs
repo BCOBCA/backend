@@ -56,9 +56,8 @@ public sealed partial class MarketplaceFinanceFlowTests
             var oldPolicy = await db.Set<ReferralPolicy>().AsNoTracking().SingleAsync(p => p.Id == monthly.Id);
             var revised = current.TopRewards.Select((top,i) => i == 0 ? top with { Reward = current.TopRewards[1].Reward, Rewards = null } : top).ToArray();
             var next = await service.SavePolicyAsync(f.Admin.Id, null, new(ReferralProgramRules.MonthlyTop, "Immediate changed reward", current.StartsAt, new(0, 0, 0, [], revised), "Test new Top 1", monthly.Id), default);
-            await Assert.ThrowsAsync<BusinessException>(() => service.ChangePolicyStatusAsync(f.Admin.Id, next.Id, next.Revision, true, default));
-            db.ChangeTracker.Clear();
-            await service.ApplyPolicyToCurrentPeriodAsync(f.Admin.Id, next.Id, next.Revision, default); db.ChangeTracker.Clear();
+            var applied = await service.ChangePolicyStatusAsync(f.Admin.Id, next.Id, next.Revision, true, default);
+            Assert.Equal("ACTIVE",applied.Status); db.ChangeTracker.Clear();
             var updated = await service.ProgramAsync(null, default, ReferralProgramRules.MonthlyTop);
             Assert.Equal(current.Id, updated.Id); Assert.Equal(400000, updated.TopRewards[0].Reward.Value); Assert.Equal(1, updated.ParticipantCount);
             var persisted = await db.Set<ReferralPeriod>().AsNoTracking().SingleAsync(p => p.Id == current.Id);
@@ -80,12 +79,17 @@ public sealed partial class MarketplaceFinanceFlowTests
             await Assert.ThrowsAsync<BusinessException>(() => service.ApplyPolicyToCurrentPeriodAsync(f.Admin.Id, monthly.Id, monthly.Revision, default)); db.ChangeTracker.Clear();
             await Assert.ThrowsAsync<BusinessException>(() => service.ApplyPolicyToCurrentPeriodAsync(f.BuyerAccount.Id, annual.Id, annual.Revision, default));
             await Assert.ThrowsAsync<BusinessException>(() => service.ApplyPolicyToCurrentPeriodAsync(f.Admin.Id, annual.Id, annual.Revision+1, default));
-            await service.ApplyPolicyToCurrentPeriodAsync(f.Admin.Id, annual.Id, annual.Revision, default); db.ChangeTracker.Clear();
+            var appliedAnnual = await service.ChangePolicyStatusAsync(f.Admin.Id, annual.Id, annual.Revision, true, default);
+            Assert.Equal("ACTIVE",appliedAnnual.Status); db.ChangeTracker.Clear();
+            var past = await service.SavePolicyAsync(f.Admin.Id,null,new(ReferralProgramRules.AnnualRank,"Past annual",annual.EffectiveFrom.AddYears(-1),annual.Configuration,"Past date"),default);
+            await Assert.ThrowsAsync<BusinessException>(() => service.ChangePolicyStatusAsync(f.Admin.Id,past.Id,past.Revision,true,default)); db.ChangeTracker.Clear();
             var period = await db.Set<ReferralPeriod>().SingleAsync(p => p.PeriodType == ReferralProgramRules.AnnualRank); period.Status = "CLOSED"; period.ClosedAt = DateTimeOffset.UtcNow; await db.SaveChangesAsync(); db.ChangeTracker.Clear();
             var replacement = (await service.CreatePolicyPresetsAsync(f.Admin.Id, default)).Single(p => p.PeriodType == ReferralProgramRules.AnnualRank);
             await Assert.ThrowsAsync<BusinessException>(() => service.ApplyPolicyToCurrentPeriodAsync(f.Admin.Id, replacement.Id, replacement.Revision, default)); db.ChangeTracker.Clear();
             Assert.Equal("DRAFT", (await db.Set<ReferralPolicy>().SingleAsync(p => p.Id == replacement.Id)).Status);
             Assert.Equal(annual.Id, (await db.Set<ReferralPeriod>().SingleAsync()).PolicyId);
+            var future = await service.ChangePolicyStatusAsync(f.Admin.Id,replacement.Id,replacement.Revision,true,default);
+            Assert.Equal("SCHEDULED",future.Status);
         });
     }
 }
