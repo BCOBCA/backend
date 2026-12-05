@@ -1,0 +1,8 @@
+# Activation and ready-made reward configurations
+
+- Reproduction: monthly policy alone can become ACTIVE and send activation notices, but no monthly period is created without an annual qualification period. Public API consequently returns UNPUBLISHED defaults. Notification updates also omit referral query invalidation and policy links.
+- Fix: require annual policy coverage for monthly publication/activation; only announce activation after a corresponding published period exists. Existing blocked monthly policies recover once annual coverage exists. Preserve closed results and published terms.
+- Buyer: invalidate referral policy/standings/history and owned vouchers on notification changes; policy notifications open referral rules with refreshed queries.
+- Requested presets: authenticated Admin POST `/api/admin/referral-management/policies/presets` creates/reuses two DRAFT policies and dedicated private templates matching current standard Top/month and Rank/year tables. One transaction, audit, repeat-safe draft reuse, no publication/activation or recipient vouchers. Current boundary for first setup; next boundary after a published policy. UI button explicitly says drafts and explains annual-first publication.
+- Large catalogs: recommend direct creation of dedicated reward templates inside a reward bundle, with server-paged search as a secondary action. Full catalog picker redesign is a separate change; presets avoid catalog selection for the standard tables now.
+- Verify with isolated PostgreSQL activation/preset regressions, notification cache/navigation tests, Admin/buyer typecheck/lint/build and browser checks. No production writes or automatic publication.
