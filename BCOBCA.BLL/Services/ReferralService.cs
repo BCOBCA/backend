@@ -150,7 +150,6 @@ public sealed partial class ReferralService(ICommerceStore store, IConfiguration
     public async Task<ReferralLeaderboardDto> LeaderboardAsync(Guid? userId, string? month, CatalogQuery query, CancellationToken ct, string periodType = ReferralProgramRules.LegacyMonthly)
     {
         var selected = SelectMonth(month, periodType); var (page, size) = CatalogService.Paging(query);
-        if (periodType == ReferralProgramRules.AnnualRank) throw new BusinessException("Hạng năm được xem tại tiến độ cá nhân, không phải bảng Top tháng");
         var p = await store.Set<ReferralPeriod>().AsNoTracking().SingleOrDefaultAsync(p => p.Month == selected && p.PeriodType == periodType && p.Status != "DRAFT", ct);
         return p is null ? new([], page, size, 0, selected, null, periodType, periodType == ReferralProgramRules.MonthlyTop ? ReferralProgramRules.TopLimit : null) : await LeaderboardPage(p, userId, query, ct);
     }

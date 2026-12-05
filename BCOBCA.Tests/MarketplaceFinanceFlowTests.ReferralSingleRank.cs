@@ -40,6 +40,13 @@ public sealed partial class MarketplaceFinanceFlowTests
             }
             var preview = await service.ResultsAsync(f.Admin.Id, yearId, new(PageSize: 20), default);
             Assert.Equal(new[] { 5, 4, 3, 2, 1, 0 }, preview.Items.Select(e => e.Rank));
+            var publicPreview = await service.LeaderboardAsync(null, yearKey, new(PageSize: 20), default, "ANNUAL_RANK");
+            Assert.Equal(preview.Items.Select(e => (e.UserId, e.Position, e.Rank, e.SuccessfulReferrals)), publicPreview.Items.Select(e => (e.UserId, e.Position, e.Rank, e.SuccessfulReferrals)));
+            Assert.Equal(6, publicPreview.TotalItems); Assert.Null(publicPreview.MyEntry); Assert.Null(publicPreview.LeaderboardLimit);
+            var secondPage = await service.LeaderboardAsync(owners[0], yearKey, new(Page: 2, PageSize: 2), default, "ANNUAL_RANK");
+            Assert.Equal(new[] { 3, 4 }, secondPage.Items.Select(e => e.Position));
+            Assert.Equal(new[] { 3, 2 }, secondPage.Items.Select(e => e.Rank));
+            Assert.Equal(owners[0], secondPage.MyEntry!.UserId); Assert.Equal(3, secondPage.TotalPages);
             await service.CloseAsync(f.Admin.Id, yearId, default); await service.CloseAsync(f.Admin.Id, yearId, default);
             Assert.Equal(5, await db.Set<ReferralRewardGrant>().CountAsync());
             while (await service.IssueOneAsync(default)) { db.ChangeTracker.Clear(); }
@@ -47,6 +54,9 @@ public sealed partial class MarketplaceFinanceFlowTests
             Assert.False(await db.Set<ReferralRewardGrant>().AnyAsync(g => g.UserId == owners[5]));
             var closed = await service.ResultsAsync(f.Admin.Id, yearId, new(PageSize: 20), default);
             Assert.Equal(preview.Items.Select(e => e.Rank), closed.Items.Select(e => e.Rank));
+            var publicClosed = await service.LeaderboardAsync(owners[5], yearKey, new(PageSize: 20), default, "ANNUAL_RANK");
+            Assert.Equal(closed.Items.Select(e => (e.UserId, e.Position, e.Rank, e.SuccessfulReferrals)), publicClosed.Items.Select(e => (e.UserId, e.Position, e.Rank, e.SuccessfulReferrals)));
+            Assert.Equal(0, publicClosed.MyEntry!.Rank); Assert.Equal(6, publicClosed.MyEntry.Position);
             Assert.Equal(0, (await service.MeAsync(owners[5], yearKey, default, "ANNUAL_RANK")).TotalRewardValue);
         });
     }
