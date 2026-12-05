@@ -58,6 +58,8 @@ public sealed partial class ReferralService
             var prior = await store.Set<ReferralPolicy>().AnyAsync(x => x.PeriodType == p.PeriodType && x.PublishedAt != null && x.Status != "CANCELLED", ct);
             var currentKey = p.PeriodType == ReferralProgramRules.AnnualRank ? ReferralProgramRules.Year(now) : ReferralProgramRules.Month(now);
             if (p.EffectiveFrom < ReferralProgramRules.Range(currentKey, p.PeriodType).Start || prior && p.EffectiveFrom <= now) throw new BusinessException("Chính sách mới chỉ áp dụng từ kỳ tương lai", 409);
+            if (p.PeriodType == ReferralProgramRules.MonthlyTop && !await HasAnnualQualificationPolicy(p.EffectiveFrom, ct))
+                throw new BusinessException("Cần công bố chính sách Rank năm tương ứng trước khi áp dụng Top tháng. Chính sách năm xác định điều kiện ghi nhận lượt hợp lệ.", 409);
             if (string.IsNullOrWhiteSpace(p.Announcement)) throw new BusinessException("Cần nội dung thông báo thay đổi chính sách");
             var hydrated = await Hydrate(Read<ReferralConfigurationDto>(p.ConfigurationJson), ct, p.PeriodType, true);
             ReferralProgramRules.Validate(hydrated.Config, p.PeriodType, true);
@@ -90,7 +92,12 @@ public sealed partial class ReferralService
                 }
             }
         }
-        var due = await store.Set<ReferralPolicy>().Where(p => p.Status == "SCHEDULED" && p.EffectiveFrom <= now).OrderBy(p => p.EffectiveFrom).ThenBy(p => p.PeriodType).FirstOrDefaultAsync(ct);
+        var annualPolicies = store.Set<ReferralPolicy>().Where(p => p.PeriodType == ReferralProgramRules.AnnualRank && p.PublishedAt != null && p.Status != "CANCELLED");
+        var annualPeriods = store.Set<ReferralPeriod>().Where(p => p.PeriodType == ReferralProgramRules.AnnualRank && p.Status != "DRAFT");
+        var due = await store.Set<ReferralPolicy>().Where(p => p.Status == "SCHEDULED" && p.EffectiveFrom <= now
+            && (p.PeriodType != ReferralProgramRules.MonthlyTop || annualPolicies.Any(a => a.EffectiveFrom <= p.EffectiveFrom)
+                || annualPeriods.Any(a => a.StartsAt <= p.EffectiveFrom && a.EndsAt > p.EffectiveFrom)))
+            .OrderBy(p => p.EffectiveFrom).ThenBy(p => p.PeriodType).FirstOrDefaultAsync(ct);
         if (due is not null)
         {
             var previous = await store.Set<ReferralPolicy>().SingleOrDefaultAsync(p => p.PeriodType == due.PeriodType && p.Status == "ACTIVE", ct);
@@ -132,6 +139,10 @@ public sealed partial class ReferralService
         foreach (var activated in new[] { false, true })
         {
             if (activated && policy.ActivatedAt is null) continue;
+            // Activation is only announced after a usable period actually exists. Older
+            // monthly policies may already be ACTIVE despite a missing annual parent.
+            if (activated && !await store.Set<ReferralPeriod>().AnyAsync(p => p.PeriodType == policy.PeriodType && p.Status != "DRAFT"
+                && (p.PolicyId == policy.Id || p.PolicyId == null && p.StartsAt == policy.EffectiveFrom && p.ConfigurationJson == policy.ConfigurationJson), ct)) continue;
             var eventType = activated ? "REFERRAL_POLICY_ACTIVE" : "REFERRAL_POLICY_PUBLISHED";
             var accounts = await store.Set<Account>().Where(a => a.Status == 1 && !a.IsDeleted && a.CreatedAt <= (activated ? policy.ActivatedAt : policy.PublishedAt)
                 && !store.Set<Notification>().Any(n => n.RecipientAccountId == a.Id && n.TargetId == policy.Id && n.Type == eventType)).OrderBy(a => a.Id).Select(a => a.Id).Take(200).ToArrayAsync(ct);
@@ -140,4 +151,8 @@ public sealed partial class ReferralService
         }
         return false;
     }
+
+    private async Task<bool> HasAnnualQualificationPolicy(DateTimeOffset at, CancellationToken ct)
+        => await store.Set<ReferralPolicy>().AnyAsync(p => p.PeriodType == ReferralProgramRules.AnnualRank && p.PublishedAt != null && p.Status != "CANCELLED" && p.EffectiveFrom <= at, ct)
+            || await store.Set<ReferralPeriod>().AnyAsync(p => p.PeriodType == ReferralProgramRules.AnnualRank && p.Status != "DRAFT" && p.StartsAt <= at && p.EndsAt > at, ct);
 }
