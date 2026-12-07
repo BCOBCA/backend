@@ -72,6 +72,12 @@ public sealed class UserWalletCheckoutTests
             Assert.Equal(price == 0 ? 0 : 2, await db.Set<UserWalletTransaction>().CountAsync(t => t.Type == "REFUND_CREDIT"));
             Assert.All(await db.Refunds.ToArrayAsync(), r => Assert.Equal("COMPLETED", r.Status));
             Assert.Equal(0, await db.ProductVariants.SumAsync(v => v.ReservedQuantity));
+            var history = await new UserWalletService(repo, config).HistoryAsync(user.Id, new(), default);
+            Assert.Equal(price == 0 ? 0 : 4, history.TotalItems);
+            var orderCodes = await db.Orders.Select(o => o.OrderCode).ToArrayAsync();
+            Assert.All(history.Items, item => Assert.Contains(item.ReferenceCode, orderCodes));
+            Assert.All(history.Items.Where(x => x.Type == "ORDER_DEBIT"), item => { Assert.Equal("OUT", item.Direction); Assert.True(item.Amount < 0); });
+            Assert.All(history.Items.Where(x => x.Type == "REFUND_CREDIT"), item => { Assert.Equal("IN", item.Direction); Assert.True(item.Amount > 0); });
         });
     }
 }

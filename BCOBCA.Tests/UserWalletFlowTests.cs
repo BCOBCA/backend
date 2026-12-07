@@ -11,7 +11,7 @@ using System.Security.Cryptography;
 
 namespace BCOBCA.Tests;
 
-public sealed class UserWalletFlowTests
+public sealed partial class UserWalletFlowTests
 {
     private static readonly IConfiguration Config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Security:BankDataKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)) }).Build();
     private static UserWalletService Service(ApplicationDbContext db) => new(new CommerceStore(db), Config);

@@ -19,14 +19,15 @@
 
 ## Endpoints
 
-- Authenticated GET /api/wallet; GET /transactions; POST /affiliate-transfers with Idempotency-Key and {amount}; GET/POST /withdrawals.
+- Authenticated GET /api/wallet; GET /transactions; GET /history; POST /affiliate-transfers with Idempotency-Key and {amount}; GET/POST /withdrawals.
 - /api/wallet/bank-accounts and /withdrawal-settings reuse existing owned accounts and configured policy.
 - Admin-only GET /api/admin/wallet/withdrawals, PUT /withdrawals/{id}/status and GET /withdrawals/{id}/bank-details. Bank detail access is audited. Legacy admin aliases remain compatible.
 - Refund DTO includes destination. Existing /admin/refunds/{id}/status completes approved wallet refunds with a server-generated WALLET reference; clients must not submit external bank evidence.
 
 ## Interfaces
 
-- Frontend /user-wallet, /user-wallet-transactions, /user-withdrawals; /withdrawal uses user wallet data/settings/banks.
+- Frontend /user-wallet has a red balance banner, five recent activities and available/held summaries. Both old /user-wallet-transactions and /user-withdrawals URLs redirect to /user-wallet-history; /withdrawal remains the request form.
+- GET /api/wallet/history merges owned wallet postings with withdrawal lifecycle rows. Direction all/in/out, period and search apply before server pagination (20 on the full history, five in overview). Linked HOLD/RELEASE postings are suppressed; rejected requests become REFUNDED only when the exact release exists. Gross debit, stored fee/net, masked bank and owned order/refund references remain explicit. No schema or money-processing change.
 - /affiliate replaces withdrawal with /affiliate-transfer. Transfer preserves the same immutable amount/idempotency key on an unknown network result and prevents concurrent button submissions.
 - Checkout offers COD or user wallet; insufficient or unavailable wallet balance disables wallet ordering. Order details label WALLET in Vietnamese.
 - Admin Finance has a User Wallet dialog: filter/paginate withdrawals, approve/reject, explicitly reveal audited bank data, and record an actual bank reference after payout. Approved wallet refunds are confirmed internally without bank transfer fields.

@@ -1,0 +1,8 @@
+# User wallet overview and unified history
+
+- Redesign the wallet overview to match the supplied reference: red balance banner, wallet illustration, withdrawal/history/receive-from-Affiliate actions, recent activity, balance/held-funds overview and a small informational panel. Reuse existing wallet art and transfer popup; no new top-up gateway or cash referral reward is implied by the illustration.
+- Merge transaction and withdrawal history into canonical /user-wallet-history. Keep old URLs as redirects. Provide All / In / Out filters, search and pagination (20 per page); overview previews five rows from the same endpoint.
+- Add owned read-only GET /api/wallet/history with period, direction=all|in|out and CatalogQuery paging/search. Preserve existing raw ledger/withdrawal endpoints. No schema or monetary operation changes.
+- Include normal user-wallet postings and one row per linked withdrawal, suppressing duplicate HOLD/RELEASE postings. Withdrawal gross amount represents the held/debited wallet total; expose stored fee/net and masked bank info. Confirmed rejected-request release becomes REFUNDED; refunded/rejected attempts must not look like successful bank payouts or new incoming funds.
+- Resolve owned order references for payment/refund rows. Never expose other users' bank/order details. Apply ownership, direction/search/period before pagination and deterministic timestamp/id ordering. No client-side merging of independently paginated endpoints.
+- Verify pending/approved/paid/rejected lifecycle, fee/net, release deduplication, directions, ownership, paging and order/refund references using local PostgreSQL; verify UI routes, formatting/actions, typecheck/lint and browser responsive layout.

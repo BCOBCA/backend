@@ -16,6 +16,8 @@ public sealed class UserWalletController(IUserWalletService wallets, IAuthServic
     public async Task<IActionResult> Transfer(AffiliateWalletTransferRequest input, CancellationToken ct) => StatusCode(201, ApiResponse<ResourceIdDto>.Ok(new(await wallets.TransferAffiliateAsync(await UserId(ct), Request.Headers["Idempotency-Key"].ToString(), input, ct))));
     [HttpGet("transactions")]
     public async Task<IActionResult> Transactions([FromQuery] CatalogQuery query, CancellationToken ct, [FromQuery] string period = "all", [FromQuery] string transactionType = "all") => Ok(ApiResponse<PageResult<WalletTransactionDto>>.Ok(await wallets.TransactionsAsync(await UserId(ct), query, ct, period, transactionType)));
+    [HttpGet("history")]
+    public async Task<IActionResult> History([FromQuery] CatalogQuery query, CancellationToken ct, [FromQuery] string period = "all", [FromQuery] string direction = "all") => Ok(ApiResponse<PageResult<UserWalletHistoryDto>>.Ok(await wallets.HistoryAsync(await UserId(ct), query, ct, period, direction)));
     [HttpPost("withdrawals")]
     public async Task<IActionResult> Withdraw(WithdrawalRequest input, CancellationToken ct) => StatusCode(201, ApiResponse<ResourceIdDto>.Ok(new(await wallets.WithdrawAsync(await UserId(ct), Request.Headers["Idempotency-Key"].ToString(), input, ct))));
     [HttpGet("withdrawals")]

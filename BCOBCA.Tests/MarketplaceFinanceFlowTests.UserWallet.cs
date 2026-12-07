@@ -27,6 +27,9 @@ public sealed partial class MarketplaceFinanceFlowTests
             Assert.Single(await db.Set<UserWalletTransaction>().Where(t => t.ReferenceId == id && t.Type == "REFUND_CREDIT").ToArrayAsync());
             Assert.Empty(await db.Set<PaymentTransaction>().Where(t => t.Amount < 0).ToArrayAsync());
             Assert.Equal("USER_WALLET", (await db.Refunds.SingleAsync(r => r.Id == id)).Destination);
+            var history = await wallet.HistoryAsync(f.Buyer.Id, new(Search: order.Order.OrderCode), default, direction: "in");
+            var row = Assert.Single(history.Items);
+            Assert.Equal("REFUND_CREDIT", row.Type); Assert.Equal(order.Order.OrderCode, row.ReferenceCode); Assert.Equal(100000, row.Amount);
         });
     }
 }
