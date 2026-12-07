@@ -29,6 +29,7 @@ public sealed partial class MarketplaceTransferService(ICommerceStore store,ICon
         {
             var data=await(from r in store.Set<Refund>().AsNoTracking() join p in store.Set<Payment>().AsNoTracking() on r.PaymentId equals p.Id join o in store.Set<Order>().AsNoTracking() on p.OrderId equals o.Id join u in store.Set<User>() on o.UserId equals u.Id where r.Id==id select new{Refund=r,Payment=p,Order=o,Owner=u.AccountId}).SingleOrDefaultAsync(ct)
                 ??throw new BusinessException("Không tìm thấy khoản phải hoàn.",404);
+            if (data.Refund.Destination == "USER_WALLET") throw new BusinessException("Khoản hoàn này được cộng vào ví người dùng, không chuyển ngân hàng riêng.",409);
             if(data.Order.FinanceReviewRequired&&!RefundMoneyRules.ShippingOnly(data.Refund)
                 ||data.Payment.Status is not("PAID" or "PARTIALLY_REFUNDED")&&!(RefundMoneyRules.ShippingOnly(data.Refund)&&data.Payment.Status=="REFUNDED")
                 ||!await CarrierCollectionRules.EarnedPayments(store).AnyAsync(e=>e.Payment.Id==data.Payment.Id,ct)

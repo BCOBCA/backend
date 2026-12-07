@@ -9,7 +9,7 @@ namespace BCOBCA.Tests;
 public sealed class CategorySchemaTests
 {
     [Fact]
-    public void CategoryKeepsImageButRemovesIconWithoutChangingBrandCategory()
+    public void CategoryKeepsImageAndAttributesWithoutIcon()
     {
         using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseNpgsql("Host=localhost;Database=unused").Options);
         var category = db.Model.FindEntityType(typeof(Category))!;
@@ -17,7 +17,6 @@ public sealed class CategorySchemaTests
         Assert.NotNull(category.FindProperty("ImageUrl"));
         Assert.Equal("jsonb", category.FindProperty("AttributeDefinitions")!.GetColumnType());
         Assert.Equal(8, category.GetProperties().Count());
-        Assert.NotNull(db.Model.FindEntityType(typeof(BrandCategory))!.FindProperty("IconUrl"));
     }
 
     [Fact]

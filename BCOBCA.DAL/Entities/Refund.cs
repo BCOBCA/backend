@@ -2,6 +2,7 @@ namespace BCOBCA.DAL.Entities;
 
 public sealed class Refund
 {
+    public string Destination { get; set; } = "ORIGINAL";
     public decimal? ActualCashAmount { get; set; }
     public decimal? RoundingDifference { get; set; }
     public string IdempotencyKey { get; set; } = "";

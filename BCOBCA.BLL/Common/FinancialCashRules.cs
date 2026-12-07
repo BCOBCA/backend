@@ -25,7 +25,7 @@ public static class FinancialCashRules
     }
     public static async Task<decimal> RefundCashAsync(ICommerceStore store,Guid paymentId,decimal bookAmount,CancellationToken ct)
     {
-        var previous=await store.Set<Refund>().Where(r=>r.PaymentId==paymentId&&r.Status=="COMPLETED").Select(r=>new{Book=r.Amount-r.ShippingDeductionAmount,Cash=r.ActualCashAmount??(r.Amount-r.ShippingDeductionAmount)}).ToArrayAsync(ct);
+        var previous=await store.Set<Refund>().Where(r=>r.PaymentId==paymentId&&r.Status=="COMPLETED"&&r.Destination=="ORIGINAL").Select(r=>new{Book=r.Amount-r.ShippingDeductionAmount,Cash=r.ActualCashAmount??(r.Amount-r.ShippingDeductionAmount)}).ToArrayAsync(ct);
         return RoundedRefundCash(bookAmount,previous.Sum(r=>r.Book),previous.Sum(r=>r.Cash));
     }
 }

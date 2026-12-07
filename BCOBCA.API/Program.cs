@@ -67,6 +67,7 @@ builder.Services.AddHostedService<CommerceDeliveryWorker>();
 builder.Services.AddScoped<IAccountSecurityService, AccountSecurityService>();
 builder.Services.AddScoped<IAdminCatalogService, AdminCatalogService>();
 builder.Services.AddScoped<FinanceService>();
+builder.Services.AddScoped<IUserWalletService, UserWalletService>();
 builder.Services.AddScoped<IFinanceService>(services=>services.GetRequiredService<FinanceService>());
 builder.Services.AddScoped<IRefundSettlementService, RefundSettlementService>();
 builder.Services.AddScoped<ISellerWalletService, SellerWalletService>();

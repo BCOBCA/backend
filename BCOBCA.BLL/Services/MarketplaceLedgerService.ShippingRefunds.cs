@@ -41,7 +41,7 @@ public sealed partial class MarketplaceLedgerService
         }
         if(target==null)
         {
-            target=new Refund{PaymentId=paymentId,Mode="SHIPPING_FEE_REFUND",Status="APPROVED",ReturnStage="APPROVED_REFUND",CreatedAt=DateTimeOffset.UtcNow,
+            target=new Refund{Destination="USER_WALLET",PaymentId=paymentId,Mode="SHIPPING_FEE_REFUND",Status="APPROVED",ReturnStage="APPROVED_REFUND",CreatedAt=DateTimeOffset.UtcNow,
                 IdempotencyKey="shipping-fault:"+decision.CommandId,RequestHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(decision)))),
                 Reason="Hoàn toàn bộ phí giao hàng khách đã trả theo kết luận lỗi shop hoặc sàn."};
             store.Set<Refund>().Add(target);

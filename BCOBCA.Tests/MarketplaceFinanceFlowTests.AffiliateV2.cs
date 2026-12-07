@@ -169,7 +169,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             var refundId = beforeSettlement ? await f.Cases.RequestAsync(f.Buyer.Id, data.Order.Id, "product-half", request, default)
                 : await f.Cases.ExceptionAsync(f.Admin.Id, data.Order.Id, "product-half", request, default);
             await f.Cases.DecideAsync(f.Owner.Id, f.Shop.Id, refundId, new("ACCEPT", "Đồng ý hoàn phần hàng lỗi", []), default);
-            await f.Refunds.SetRefundStatusAsync(f.Admin.Id, refundId, new("COMPLETED", "PRODUCT-PARTIAL-BANK", false, "Đã đối chiếu khoản hoàn trong kiểm thử"), default); db.ChangeTracker.Clear();
+            await f.SetOriginalRefundStatusAsync(f.Admin.Id, refundId, new("COMPLETED", "PRODUCT-PARTIAL-BANK", false, "Đã đối chiếu khoản hoàn trong kiểm thử"), default); db.ChangeTracker.Clear();
             if (beforeSettlement) { await AgeAffiliateDeliveryAsync(db, data.Order.Id); Assert.True(await f.Ledger.SettleOneAsync(default)); db.ChangeTracker.Clear(); }
             var commission = await db.Set<AffiliateCommission>().SingleAsync(); Assert.Equal(5000, commission.ReversedShopAmount); Assert.Equal(2500, commission.ReversedPlatformAmount);
             var allocation = await db.Set<SettlementRefundAllocation>().SingleAsync();
@@ -179,7 +179,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             Assert.Equal(42500, (await f.Wallet.WalletAsync(f.Owner.Id, f.Shop.Id, new(), default)).Summary.AvailableBalance);
             var sponsor = await db.Set<AffiliateSponsorship>().SingleAsync(); Assert.Equal(0, sponsor.CommittedAmount); Assert.Equal(2500, sponsor.SettledAmount); Assert.Equal(2500, sponsor.ReleasedAmount);
             var today = CommerceRules.VietnamDate(DateTimeOffset.UtcNow); Assert.Equal(2500, (await f.Reports.InsightsAsync(f.Admin.Id, new(today, today), default)).Performance.AffiliateCost);
-            await f.Refunds.SetRefundStatusAsync(f.Admin.Id, refundId, new("COMPLETED", "PRODUCT-PARTIAL-BANK", false, "Đã đối chiếu khoản hoàn trong kiểm thử"), default);
+            await f.SetOriginalRefundStatusAsync(f.Admin.Id, refundId, new("COMPLETED", "PRODUCT-PARTIAL-BANK", false, "Đã đối chiếu khoản hoàn trong kiểm thử"), default);
             Assert.Equal(1, await db.Set<AffiliateBudgetEntry>().CountAsync(e => e.Type == (beforeSettlement ? "RELEASE" : "REVERSAL")));
         });
     }
@@ -232,7 +232,7 @@ public sealed partial class MarketplaceFinanceFlowTests
         var account = new Account { Email = code + "@example.test", Status = 1 };
         var user = new User { AccountId = account.Id, ReferralCode = code, FullName = "Cộng tác " + code };
         var profile = new AffiliateProfile { UserId = user.Id, AffiliateCode = code, Status = "ACTIVE", JoinedAt = DateTimeOffset.UtcNow };
-        var wallet = new AffiliateWallet { AffiliateProfileId = profile.Id, UpdatedAt = DateTimeOffset.UtcNow };
+        var wallet = new AffiliateWallet { AffiliateProfileId = profile.Id, Currency = "VND", UpdatedAt = DateTimeOffset.UtcNow };
         db.AddRange(account, user, profile, wallet); await db.SaveChangesAsync(); return (user, profile, wallet);
     }
 

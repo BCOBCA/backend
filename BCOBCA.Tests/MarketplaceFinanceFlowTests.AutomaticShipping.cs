@@ -62,7 +62,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             await f.Cases.ShipmentAsync(f.Buyer.Id,first,new("GHN","FIRST-PARTIAL-RETURN","Returned goods handed over"),default);db.ChangeTracker.Clear();
             await f.Cases.InspectAsync(f.Owner.Id,f.Shop.Id,first,new("RECEIVED","Returned goods received"),default);db.ChangeTracker.Clear();
             await f.Cases.InspectAsync(f.Owner.Id,f.Shop.Id,first,new("ACCEPT","Return inspection accepted"),default);db.ChangeTracker.Clear();
-            await f.Refunds.SetRefundStatusAsync(f.Admin.Id,first,new("COMPLETED","FIRST-PARTIAL-REFUND",false,"Verified first partial refund",DateTimeOffset.UtcNow,50000),default);db.ChangeTracker.Clear();
+            await f.SetOriginalRefundStatusAsync(f.Admin.Id,first,new("COMPLETED","FIRST-PARTIAL-REFUND",false,"Verified first partial refund",DateTimeOffset.UtcNow,50000),default);db.ChangeTracker.Clear();
             var second=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"second-return",new("Second partial return request","RETURN_REFUND",[new(data.Item.Id,1)],[]),default);db.ChangeTracker.Clear();
             var now=DateTimeOffset.UtcNow;
             var charge=new ShippingCharge{ShipmentId=data.Shipment.Id,StoreId=f.Shop.Id,Kind="CUSTOMER_RETURN",Reference="AMBIGUOUS-RETURN-ACTUAL",ActualAmount=20000,ActualConfirmedAt=now,Payer="UNASSIGNED"};

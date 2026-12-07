@@ -42,6 +42,15 @@ public sealed partial class MarketplaceFinanceFlowTests
         public MarketplaceLedgerService Ledger => new(Repo,Config,Finance);
         public AfterSalesService Cases => new(Repo,Ledger);
         public RefundSettlementService Refunds => new(Repo);
+        // These regression cases explicitly exercise historical bank/provider refunds.
+        public async Task SetOriginalRefundStatusAsync(Guid actor, Guid id, RefundStatusRequest input, CancellationToken ct)
+        {
+            var refund = await db.Set<Refund>().SingleAsync(r => r.Id == id, ct);
+            refund.Destination = "ORIGINAL";
+            await db.SaveChangesAsync(ct);
+            await Refunds.SetRefundStatusAsync(actor, id, input, ct);
+        }
+
         public SellerWalletService Wallet => new(Repo);
         public AdminFinanceService Reports => new(Repo,Ledger);
         public async Task Initialize()
@@ -146,10 +155,10 @@ public sealed partial class MarketplaceFinanceFlowTests
             await db.SaveChangesAsync();db.ChangeTracker.Clear();
             await f.Match(order.Shipment,100000,"RETURN-COD-RECEIPT",100000);
             Assert.False(await f.Ledger.SettleOneAsync(default));
-            await Assert.ThrowsAsync<BusinessException>(()=>f.Refunds.SetRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","",true,"Thiếu chứng từ hoàn tiền thực tế"),default));db.ChangeTracker.Clear();
+            await Assert.ThrowsAsync<BusinessException>(()=>f.SetOriginalRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","",true,"Thiếu chứng từ hoàn tiền thực tế"),default));db.ChangeTracker.Clear();
             Assert.Equal("APPROVED",(await db.Refunds.AsNoTracking().SingleAsync(r=>r.Id==id)).Status);
-            await f.Refunds.SetRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","BANK-PARTIAL-REFUND",true,"Đã xác nhận chuyển tiền khách thực tế"),default);
-            await f.Refunds.SetRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","BANK-PARTIAL-REFUND",true,"Đã xác nhận chuyển tiền khách thực tế"),default);
+            await f.SetOriginalRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","BANK-PARTIAL-REFUND",true,"Đã xác nhận chuyển tiền khách thực tế"),default);
+            await f.SetOriginalRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","BANK-PARTIAL-REFUND",true,"Đã xác nhận chuyển tiền khách thực tế"),default);
             var payment = await db.Payments.AsNoTracking().SingleAsync(p => p.Id == order.Payment.Id);Assert.Equal("PARTIALLY_REFUNDED",payment.Status);
             var settlement = await db.SellerSettlements.AsNoTracking().SingleAsync();Assert.Equal(33333.33m,settlement.RefundedGross);Assert.Equal(1666.67m,settlement.RefundedFee);Assert.Equal(31666.66m,settlement.RefundedNet);
             Assert.True(await f.Ledger.SettleOneAsync(default));

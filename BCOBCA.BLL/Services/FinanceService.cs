@@ -1,6 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 using BCOBCA.BLL.Common;
 using BCOBCA.BLL.DTOs;
 using BCOBCA.BLL.Interfaces;
@@ -82,36 +79,9 @@ public sealed partial class FinanceService(ICommerceStore store, IConfiguration 
         await store.SaveChangesAsync(ct);
     }
 
-    private string Encrypt(BankDetailsDto details) => BankDataProtection.Encrypt(config, details);
     private BankDetailsDto Decrypt(string value) => BankDataProtection.Decrypt(config, value);
-    public async Task<Guid> WithdrawAsync(Guid userId, string idempotencyKey, WithdrawalRequest input, CancellationToken ct)
-    {
-        if (input.Amount <= 0 || input.Amount > 9999999999999999.99m || decimal.Round(input.Amount, 2) != input.Amount || string.IsNullOrWhiteSpace(idempotencyKey) || idempotencyKey.Length > 100) throw new BusinessException("Thông tin rút tiền không hợp lệ");
-        var payload = input.BankAccountId is null && input.ExpectedConfigurationRevision is null
-            ? JsonSerializer.Serialize(new { input.Amount, input.BankName, input.AccountNumber, input.AccountHolder }) : JsonSerializer.Serialize(input);
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
-        await using var tx = await store.BeginTransactionAsync(ct); var wallet = await Wallet(userId, ct);
-        var existing = await store.Set<AffiliateWithdrawal>().SingleOrDefaultAsync(x => x.WalletId == wallet.Id && x.IdempotencyKey == idempotencyKey, ct);
-        if (existing is not null) { if (existing.RequestHash != hash) throw new BusinessException("Mã yêu cầu đã dùng cho nội dung khác", 409); return existing.Id; }
-        var settings = await store.Set<WithdrawalConfiguration>().AsNoTracking().SingleAsync(x => x.Id == WithdrawalConfiguration.SingletonId, ct);
-        if (settings.FeeAmount > 0 && input.ExpectedConfigurationRevision is null) throw new BusinessException("Vui lòng tải và xác nhận cấu hình phí rút tiền hiện tại.", 409);
-        if (input.ExpectedConfigurationRevision is { } revision && revision != settings.Revision) throw new BusinessException("Phí hoặc giới hạn rút tiền vừa thay đổi. Vui lòng tải lại và kiểm tra tóm tắt yêu cầu.", 409);
-        if (input.Amount < settings.MinimumAmount || input.Amount > settings.MaximumAmount) throw new BusinessException("Số tiền nằm ngoài giới hạn rút tiền hiện tại");
-        if (wallet.DebtBalance > 0) throw new BusinessException("Cần cấn trừ hoa hồng đã thu hồi trước khi rút tiền", 409);
-        if (wallet.AvailableBalance < input.Amount) throw new BusinessException("Số dư không đủ", 409);
-        BankDetailsDto bank;
-        if (input.BankAccountId is { } bankId)
-        {
-            var saved = await store.Set<AffiliateBankAccount>().AsNoTracking().SingleOrDefaultAsync(a => a.Id == bankId && a.UserId == userId, ct) ?? throw new BusinessException("Không tìm thấy tài khoản ngân hàng của bạn", 404);
-            bank = BankDataProtection.Validate(Decrypt(saved.DetailsEncrypted));
-        }
-        else bank = BankDataProtection.Validate(new(input.BankName, input.AccountNumber, input.AccountHolder));
-        var withdrawal = new AffiliateWithdrawal { WalletId = wallet.Id, Amount = input.Amount, FeeAmount = settings.FeeAmount, NetAmount = input.Amount - settings.FeeAmount, BankName = bank.BankName, AccountNumber = "****" + bank.AccountNumber[^4..], AccountHolder = bank.AccountHolder[..1] + "***",
-            BankDetailsEncrypted = Encrypt(bank), IdempotencyKey = idempotencyKey, RequestHash = hash, Status = "PENDING", RequestedAt = DateTimeOffset.UtcNow };
-        wallet.AvailableBalance -= input.Amount; wallet.UpdatedAt = DateTimeOffset.UtcNow;
-        store.Set<AffiliateWithdrawal>().Add(withdrawal); Ledger(wallet, "DEBIT", -input.Amount, wallet.AvailableBalance, "Withdrawal", withdrawal.Id);
-        await store.SaveChangesAsync(ct); await tx.CommitAsync(ct); return withdrawal.Id;
-    }
+    public Task<Guid> WithdrawAsync(Guid userId, string idempotencyKey, WithdrawalRequest input, CancellationToken ct)
+        => new UserWalletService(store, config).WithdrawAsync(userId, idempotencyKey, input, ct);
 
     public async Task<PageResult<WithdrawalDto>> WithdrawalsAsync(Guid userId, CatalogQuery query, CancellationToken ct, string period = "all")
     {
@@ -211,25 +181,44 @@ public sealed partial class FinanceService(ICommerceStore store, IConfiguration 
         if (input.Status == "APPROVED" && withdrawal.Status == "PENDING") withdrawal.Status = "APPROVED";
         else if (input.Status == "PAID" && withdrawal.Status == "APPROVED")
         {
-            var payoutWallet = await store.Set<AffiliateWallet>().SingleAsync(x => x.Id == withdrawal.WalletId, ct);
-            if (payoutWallet.DebtBalance > 0) throw new BusinessException("Cần đối soát hoa hồng bị thu hồi trước khi xác nhận chi", 409);
-            if (string.IsNullOrWhiteSpace(input.TransactionReference) || input.TransactionReference.Length > 150) throw new BusinessException("Cần mã xác nhận chuyển tiền thực tế");
-            var remaining = withdrawal.Amount;
-            foreach (var commission in await store.Set<AffiliateCommission>().Where(x => x.AffiliateProfileId == payoutWallet.AffiliateProfileId && x.Status == "APPROVED" && x.PaidAmount < x.CommissionAmount).OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToListAsync(ct))
+            if (withdrawal.UserWalletId is { } userWalletId)
             {
-                var recovered=-(await store.Set<AffiliateWalletTransaction>().Where(t=>t.WalletId==payoutWallet.Id&&t.ReferenceType=="Commission"&&t.ReferenceId==commission.Id&&t.Type=="RECOVERY_DEBIT").SumAsync(t=>t.Amount,ct));
-                var payable=Math.Max(0,commission.CommissionAmount-commission.ReversedAmount-recovered);
-                var portion = Math.Min(remaining, Math.Max(0,payable-commission.PaidAmount));
-                commission.PaidAmount += portion; remaining -= portion;
-                if (portion>0&&commission.PaidAmount>=payable) commission.Status = "PAID";
-                if (remaining == 0) break;
+                var owner = await store.Set<UserWallet>().Where(w => w.Id == userWalletId).Select(w => w.UserId).SingleAsync(ct);
+                if (await (from profile in store.Set<AffiliateProfile>() join affiliate in store.Set<AffiliateWallet>() on profile.Id equals affiliate.AffiliateProfileId where profile.UserId == owner && affiliate.DebtBalance > 0 select affiliate.Id).AnyAsync(ct))
+                    throw new BusinessException("Cần đối soát hoa hồng bị thu hồi trước khi xác nhận chi.", 409);
+                if (string.IsNullOrWhiteSpace(input.TransactionReference) || input.TransactionReference.Length > 150) throw new BusinessException("Cần mã xác nhận chuyển tiền thực tế.");
+            }
+            else
+            {
+                var payoutWallet = await store.Set<AffiliateWallet>().SingleAsync(x => x.Id == withdrawal.WalletId, ct);
+                if (payoutWallet.DebtBalance > 0) throw new BusinessException("Cần đối soát hoa hồng bị thu hồi trước khi xác nhận chi", 409);
+                if (string.IsNullOrWhiteSpace(input.TransactionReference) || input.TransactionReference.Length > 150) throw new BusinessException("Cần mã xác nhận chuyển tiền thực tế");
+                var remaining = withdrawal.Amount;
+                foreach (var commission in await store.Set<AffiliateCommission>().Where(x => x.AffiliateProfileId == payoutWallet.AffiliateProfileId && x.Status == "APPROVED" && x.PaidAmount < x.CommissionAmount).OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToListAsync(ct))
+                {
+                    var recovered=-(await store.Set<AffiliateWalletTransaction>().Where(t=>t.WalletId==payoutWallet.Id&&t.ReferenceType=="Commission"&&t.ReferenceId==commission.Id&&t.Type=="RECOVERY_DEBIT").SumAsync(t=>t.Amount,ct));
+                    var payable=Math.Max(0,commission.CommissionAmount-commission.ReversedAmount-recovered);
+                    var portion = Math.Min(remaining, Math.Max(0,payable-commission.PaidAmount));
+                    commission.PaidAmount += portion; remaining -= portion;
+                    if (portion>0&&commission.PaidAmount>=payable) commission.Status = "PAID";
+                    if (remaining == 0) break;
+                }
             }
             withdrawal.Status = "PAID"; withdrawal.TransactionReference = input.TransactionReference; withdrawal.ProcessedAt = DateTimeOffset.UtcNow;
         }
         else if (input.Status == "REJECTED" && withdrawal.Status is "PENDING" or "APPROVED")
         {
-            var wallet = await store.Set<AffiliateWallet>().SingleAsync(x => x.Id == withdrawal.WalletId, ct);
-            WalletLedger.CreditAvailable(store, wallet, withdrawal.Amount, "Withdrawal", id); withdrawal.Status = "REJECTED"; withdrawal.ProcessedAt = DateTimeOffset.UtcNow;
+            if (withdrawal.UserWalletId is { } userWalletId)
+            {
+                var wallet = await store.Set<UserWallet>().SingleAsync(w => w.Id == userWalletId, ct);
+                UserWalletLedger.Credit(store, wallet, withdrawal.Amount, "WITHDRAWAL_RELEASE", "Withdrawal", id);
+            }
+            else
+            {
+                var wallet = await store.Set<AffiliateWallet>().SingleAsync(x => x.Id == withdrawal.WalletId, ct);
+                WalletLedger.CreditAvailable(store, wallet, withdrawal.Amount, "Withdrawal", id);
+            }
+            withdrawal.Status = "REJECTED"; withdrawal.ProcessedAt = DateTimeOffset.UtcNow;
         }
         else throw new BusinessException("Chuyển trạng thái rút tiền không hợp lệ", 409);
         Audit(accountId, "WITHDRAWAL_" + input.Status, "AffiliateWithdrawal", id); await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);

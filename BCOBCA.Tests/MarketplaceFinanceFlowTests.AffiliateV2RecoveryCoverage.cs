@@ -186,6 +186,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             {
                 await new WithdrawalConfigurationService(f.Repo).UpdateAsync(f.Admin.Id, new(0m, 1m, 50000000m, WithdrawalConfiguration.InitialRevision), default);
                 db.ChangeTracker.Clear();
+                await new UserWalletService(f.Repo, f.Config).TransferAffiliateAsync(affiliate.User.Id, "fund-product-payout", new(15000), default);
                 var id = await f.Finance.WithdrawAsync(affiliate.User.Id, "product-full-withdraw", new(15000, "Test bank", "123456789", "AFFILIATE TEST"), default);
                 db.ChangeTracker.Clear();
                 await f.Finance.SetWithdrawalStatusAsync(f.Admin.Id, id, new("APPROVED"), default); db.ChangeTracker.Clear();
@@ -198,7 +199,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             await f.Cases.DecideAsync(f.Owner.Id, f.Shop.Id, refund, new("ACCEPT", "Verified full refund", []), default);
             for (var repeat = 0; repeat < 2; repeat++)
             {
-                await f.Refunds.SetRefundStatusAsync(f.Admin.Id, refund, new("COMPLETED", "PRODUCT-FULL-REFUND", false, "Isolated test payment evidence"), default);
+                await f.SetOriginalRefundStatusAsync(f.Admin.Id, refund, new("COMPLETED", "PRODUCT-FULL-REFUND", false, "Isolated test payment evidence"), default);
                 db.ChangeTracker.Clear();
             }
             var commission = await db.AffiliateCommissions.SingleAsync();

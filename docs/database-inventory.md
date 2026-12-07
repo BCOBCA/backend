@@ -63,4 +63,8 @@
 
 ## Bổ sung sau schema nguồn
 
-Inventory phía trên và JSON mô tả 57 bảng nguồn Word. Model EF hiện tại có 60 bảng (chưa tính EF history): thêm `AccountActionTokens`, `SellerSettlementAdjustments`, `SellerSettlementRecoveries`. Các migrations bổ sung point/wallet debt, bank ciphertext, request hashes, xmin concurrency, review revision và constraint ledger/tracking. Migrations và EF configurations là nguồn chính xác cho schema chạy hiện tại.
+Inventory phía trên mô tả 57 bảng ban đầu; lần mở rộng đầu tiên tăng lên 60 bảng với `AccountActionTokens`, `SellerSettlementAdjustments`, `SellerSettlementRecoveries`. Đây là danh sách lịch sử, không phải toàn bộ schema hiện tại. Migrations và EF configurations là nguồn chính xác cho schema.
+
+## Loại bỏ bảng không dùng — 2026-12-07
+
+Model hiện tại còn 103 bảng, chưa tính EF history. Migration `RemoveUnusedBrandCategoriesAndPointExpirations` xóa `BrandCategoryMappings`, `BrandCategories` và `PointExpirations`; các dòng tương ứng ở danh sách nguồn phía trên chỉ còn ý nghĩa lịch sử. `Categories`, `Brands`, `UserMemberships`, `PointTransactions` và các bảng ví vẫn được giữ. Rollback chỉ tái tạo cấu trúc ba bảng, không phục hồi dữ liệu đã xóa.

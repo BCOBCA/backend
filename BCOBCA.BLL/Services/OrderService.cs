@@ -66,7 +66,7 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
         CheckoutVoucherRules.NormalizeCodes(input.VoucherCode, input.VoucherCodes, false);
         if (input.AffiliateVisitToken is not null && input.AffiliateVisitToken.Length != 96) throw new BusinessException("Nguồn Affiliate không hợp lệ");
         if (string.IsNullOrWhiteSpace(idempotencyKey) || idempotencyKey.Length > 100 || input.Note.Length > 2000 || input.VoucherCode?.Length > 50 || input.ExpectedCartHash?.Length > 64) throw new BusinessException("Mã yêu cầu, voucher hoặc ghi chú không hợp lệ", 400);
-        if (input.PaymentMethod != "COD") throw new BusinessException("Phương thức thanh toán chưa được cấu hình", 409);
+        if (input.PaymentMethod is not ("COD" or "WALLET")) throw new BusinessException("Phương thức thanh toán chưa được cấu hình", 409);
         var requestHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(input))));
         await using var tx = await store.BeginTransactionAsync(ct);
         var existing = await store.Set<Order>().SingleOrDefaultAsync(x => x.UserId == userId && x.IdempotencyKey == idempotencyKey, ct);
@@ -101,6 +101,13 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
         var voucherSelection = pricing.Vouchers;
         var totalAmount = order.Subtotal - order.DiscountAmount + order.ShippingFee - order.ShippingDiscountAmount;
         if (input.ExpectedTotal is not null && input.ExpectedTotal != totalAmount) throw new BusinessException("Tổng tiền đã thay đổi. Vui lòng xem lại trước khi đặt hàng", 409);
+        MarketplaceMoneyRules.Money(totalAmount);
+        UserWallet? payingWallet = null;
+        if (input.PaymentMethod == "WALLET")
+        {
+            payingWallet = await UserWalletLedger.GetOrCreateAsync(store, userId, ct);
+            if (payingWallet.AvailableBalance < totalAmount) throw new BusinessException("Số dư ví người dùng không đủ để thanh toán toàn bộ đơn.", 409);
+        }
         var allocations = StoreSplitRules.Summarize(lines, pricing.Rates.ToDictionary(x => x.Key, x => x.Value.Fee), voucherSelection.ShippingDiscounts);
         var checkoutGroupId = order.Id;
         var children = new List<Order>();
@@ -126,13 +133,13 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
             store.Set<Order>().Add(child);
             if (pricing.Rates[amounts.StoreId].Draft is { } draft)
             {
-                if (child.TotalAmount is < 0 or > 50000000 || decimal.Truncate(child.TotalAmount) != child.TotalAmount)
+                if (input.PaymentMethod == "COD" && (child.TotalAmount is < 0 or > 50000000 || decimal.Truncate(child.TotalAmount) != child.TotalAmount))
                     throw new BusinessException("Tổng tiền thu COD cần là số nguyên đồng trong hạn mức GHN", 409);
                 var payload = System.Text.Json.Nodes.JsonNode.Parse(draft.RequestJson)!.AsObject();
                 payload["client_order_code"] = child.OrderCode;
                 // Shop pays GHN; collect the exact checkout total once, including shipping/discounts.
                 payload["payment_type_id"] = 1;
-                payload["cod_amount"] = (int)child.TotalAmount;
+                payload["cod_amount"] = input.PaymentMethod == "COD" ? (int)child.TotalAmount : 0;
                 payload["note"] = child.Note;
                 var shipment = new Shipment { OrderId = child.Id, Carrier = "GHN", Status = "PENDING",
                     GhnShopId = draft.ShopId, RequestJson = payload.ToJsonString() };
@@ -143,7 +150,12 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
             }
             await AffiliateSources.CaptureAsync(store, child, childLines, affiliateVisitToken ?? input.AffiliateVisitToken, ct, config);
             foreach (var group in childLines.GroupBy(x => x.BrandId)) store.Set<SellerOrder>().Add(new SellerOrder { OrderId = child.Id, BrandId = group.Key, StoreId = amounts.StoreId, Status = "PENDING", Subtotal = group.Sum(x => x.UnitPrice * x.Quantity), DiscountAmount = group.Sum(x => x.DiscountAmount), TotalAmount = group.Sum(x => x.TotalPrice), PlatformVoucherSubsidy = group.Sum(x => x.PlatformVoucherSubsidy), CreatedAt = now });
-            store.Set<Payment>().Add(new Payment { OrderId = child.Id, PaymentMethod = "COD", Amount = child.TotalAmount, Currency = "VND", Status = "PENDING", CreatedAt = now });
+            if (payingWallet != null)
+            {
+                if (child.TotalAmount > 0) UserWalletLedger.Debit(store, payingWallet, child.TotalAmount, "ORDER_DEBIT", "Order", child.Id);
+                child.PaymentStatus = "PAID";
+            }
+            store.Set<Payment>().Add(new Payment { OrderId = child.Id, PaymentMethod = input.PaymentMethod, Amount = child.TotalAmount, Currency = "VND", Status = payingWallet != null ? "PAID" : "PENDING", PaidAt = payingWallet != null ? now : null, CreatedAt = now });
             store.Set<OrderStatusHistory>().Add(new OrderStatusHistory { OrderId = child.Id, OldStatus = "", NewStatus = "PENDING", Note = "Tạo đơn hàng", CreatedAt = now });
             await UserNotifications.AddAsync(store, userId, "ORDER_CREATED", "Đã tạo đơn hàng " + child.OrderCode, "Đơn hàng của bạn đang chờ xác nhận.", "Order", child.Id, ct);
             var ownerAccountId = await store.Set<Store>().Where(s => s.Id == amounts.StoreId).Select(s => s.OwnerAccountId).SingleAsync(ct);
@@ -391,7 +403,7 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
                 if (payment.PaidAt != null && !await store.Set<Refund>().AnyAsync(r => r.PaymentId == payment.Id && r.Status != "REJECTED",ct))
                 {
                     var remaining=await RefundMoneyRules.RemainingOriginalAsync(store,payment,order,ct);
-                    var refund = new Refund { PaymentId = payment.Id,Amount = remaining.Amount,ShippingRefundAmount=remaining.Shipping,Reason = "Vận chuyển đã hoàn hàng về shop, cần admin đối chiếu và hoàn tiền khách đã trả.",Mode = "DELIVERY_FAILURE",ReturnStage = "ESCALATED",Status = "PENDING",IdempotencyKey = "carrier-return:"+orderId,RequestHash = "carrier-return:"+orderId,CreatedAt = DateTimeOffset.UtcNow };
+                    var refund = new Refund { Destination = "USER_WALLET", PaymentId = payment.Id,Amount = remaining.Amount,ShippingRefundAmount=remaining.Shipping,Reason = "Vận chuyển đã hoàn hàng về shop, cần admin đối chiếu và hoàn tiền khách đã trả.",Mode = "DELIVERY_FAILURE",ReturnStage = "ESCALATED",Status = "PENDING",IdempotencyKey = "carrier-return:"+orderId,RequestHash = "carrier-return:"+orderId,CreatedAt = DateTimeOffset.UtcNow };
                     store.Set<Refund>().Add(refund);
                     foreach (var item in await store.Set<OrderItem>().Where(i => i.OrderId == orderId).ToArrayAsync(ct)) store.Set<RefundLine>().Add(new RefundLine { RefundId = refund.Id,OrderItemId = item.Id,Quantity = item.Quantity,Amount = item.TotalPrice });
                 }

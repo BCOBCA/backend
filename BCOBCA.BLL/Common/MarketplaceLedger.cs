@@ -33,7 +33,10 @@ public static class MarketplaceLedger
     }
     public static IQueryable<Guid> ReceivedOrderIds(ICommerceStore store) =>
         from payment in store.Set<Payment>()
-        where payment.Amount == 0 && (payment.Status == "PAID" || payment.Status == "PARTIALLY_REFUNDED") || payment.Amount > 0 && store.Set<PlatformReceipt>().Where(r => r.PaymentId == payment.Id).Sum(r => (decimal?)r.Amount) >= payment.Amount
+        where payment.Amount == 0 && (payment.Status == "PAID" || payment.Status == "PARTIALLY_REFUNDED") || payment.Amount > 0 && (
+            store.Set<PlatformReceipt>().Where(r => r.PaymentId == payment.Id).Sum(r => (decimal?)r.Amount) >= payment.Amount
+            || payment.PaymentMethod == "WALLET" && store.Set<UserWalletTransaction>().Where(t => t.ReferenceType == "Order" && t.ReferenceId == payment.OrderId && t.Type == "ORDER_DEBIT")
+                .Sum(t => (decimal?)(-t.Amount)) == payment.Amount)
         select payment.OrderId;
     public static IQueryable<Guid> AfterSalesDisputedOrderIds(ICommerceStore store) =>
         (from refund in store.Set<Refund>() join payment in store.Set<Payment>() on refund.PaymentId equals payment.Id

@@ -34,7 +34,7 @@ public sealed partial class MarketplaceFinanceFlowTests
                 var input=new BCOBCA.BLL.DTOs.ReturnCaseInput("Hoàn một phần hàng lỗi","REFUND_ONLY",[new(data.Item.Id,1)],[]);
                 var id=exception?await f.Cases.ExceptionAsync(f.Admin.Id,data.Order.Id,"affiliate-half",input,default):await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"affiliate-half",input,default);
                 await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,id,new("ACCEPT","Đồng ý hoàn phần hàng lỗi",[]),default);
-                await f.Refunds.SetRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","AFFILIATE-TEST-REFUND",false,"Mô phỏng xác nhận hoàn trong cơ sở dữ liệu kiểm thử"),default);db.ChangeTracker.Clear();
+                await f.SetOriginalRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","AFFILIATE-TEST-REFUND",false,"Mô phỏng xác nhận hoàn trong cơ sở dữ liệu kiểm thử"),default);db.ChangeTracker.Clear();
             }
             if(refundBeforeRelease){await RefundHalf(false);var day=CommerceRules.VietnamDate(DateTimeOffset.UtcNow);Assert.Equal(0,(await f.Reports.InsightsAsync(f.Admin.Id,new(day,day),default)).Performance.AffiliateCost);}
             await AgeAffiliateDeliveryAsync(db,data.Order.Id);

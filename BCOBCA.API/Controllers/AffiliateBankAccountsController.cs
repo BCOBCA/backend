@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace BCOBCA.API.Controllers;
 
 [ApiController, Authorize, Route("api/affiliate/bank-accounts")]
+[Route("api/wallet/bank-accounts")]
 public sealed class AffiliateBankAccountsController(IAffiliateBankAccountService banks, IAuthService auth) : ControllerBase
 {
     private Task<Guid> UserId(CancellationToken ct) => auth.GetUserIdAsync(Guid.Parse(User.FindFirst("sub")!.Value), ct);

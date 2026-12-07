@@ -134,8 +134,8 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
         period["shopPaid"] = -await periodCash.Where(r=>r.Type=="WITHDRAW_PAID"||r.Type=="LEGACY_SHOP_PAID").SumAsync(r=>r.Amount,ct);
         period["refundCashPaid"] = -await periodCash.Where(r=>r.Type=="REFUND_PAID").SumAsync(r=>r.Amount,ct);
         var completedRefunds=refunds.Where(r=>r.Status=="COMPLETED"&&r.CompletedAt>=from&&r.CompletedAt<end);
-        period["codRefundPaid"]=await completedRefunds.Where(r=>payments.Any(p=>p.Id==r.PaymentId&&p.PaymentMethod=="COD")).SumAsync(r=>r.Amount-r.ShippingDeductionAmount,ct);
-        period["onlineRefundPaid"]=await completedRefunds.Where(r=>payments.Any(p=>p.Id==r.PaymentId&&p.PaymentMethod!="COD")).SumAsync(r=>r.Amount-r.ShippingDeductionAmount,ct);
+        period["codRefundPaid"]=await completedRefunds.Where(r=>r.Destination=="ORIGINAL"&&payments.Any(p=>p.Id==r.PaymentId&&p.PaymentMethod=="COD")).SumAsync(r=>r.Amount-r.ShippingDeductionAmount,ct);
+        period["onlineRefundPaid"]=await completedRefunds.Where(r=>r.Destination=="ORIGINAL"&&payments.Any(p=>p.Id==r.PaymentId&&p.PaymentMethod!="COD")).SumAsync(r=>r.Amount-r.ShippingDeductionAmount,ct);
         period["refundGrossEntitlement"]=await completedRefunds.SumAsync(r=>r.Amount,ct);
         period["returnShippingDeducted"]=await completedRefunds.SumAsync(r=>r.ShippingDeductionAmount,ct);
         period["customerPaidNet"] = period["customerPaid"]-period["refundPaid"];

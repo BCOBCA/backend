@@ -3,7 +3,8 @@ namespace BCOBCA.DAL.Entities;
 public sealed class AffiliateWithdrawal
 {
     public Guid Id { get; set; } = Guid.NewGuid();
-    public Guid WalletId { get; set; }
+    public Guid? WalletId { get; set; }
+    public Guid? UserWalletId { get; set; }
     public decimal Amount { get; set; }
     public decimal FeeAmount { get; set; }
     public decimal NetAmount { get; set; }

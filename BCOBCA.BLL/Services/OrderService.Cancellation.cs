@@ -16,7 +16,7 @@ public sealed partial class OrderService
         if (order.PaymentStatus == "PAID")
         {
             payment = await store.Set<Payment>().SingleOrDefaultAsync(p => p.OrderId == order.Id, ct);
-            if (payment == null || payment.Status != "PAID" || payment.PaidAt == null || payment.Amount <= 0
+            if (payment == null || payment.Status != "PAID" || payment.PaidAt == null || payment.Amount < 0
                 || await store.Set<Refund>().AnyAsync(r => r.PaymentId == payment.Id && r.Status != "REJECTED", ct))
                 throw new BusinessException("Thanh toán chưa khớp hoặc đã có yêu cầu hoàn tiền. Cần kiểm tra trước khi hủy.", 409);
         }
@@ -35,12 +35,13 @@ public sealed partial class OrderService
             await cancellations.CancelAsync(shipment.GhnShopId.Value, shipment.TrackingCode, ct);
             store.Set<AuditLog>().Add(new() { AccountId = actor, EntityType = "Shipment", EntityId = shipment.Id, Action = "CARRIER_CANCELLATION_CONFIRMED", CreatedAt = now });
         }
-        if (payment != null)
+        if (payment != null && payment.Amount > 0)
         {
             var remaining=await RefundMoneyRules.RemainingOriginalAsync(store,payment,order,ct);
-            var refund = new Refund { PaymentId = payment.Id, Amount = remaining.Amount, ShippingRefundAmount=remaining.Shipping, Reason = "Đơn đã thanh toán được hủy trước khi giao. Chờ xác nhận hoàn tiền thực tế.", Mode = "CANCELLATION", Status = "APPROVED", ReturnStage = "APPROVED_REFUND", IdempotencyKey = "cancel:" + order.Id, RequestHash = "cancel:" + order.Id, CreatedAt = now };
+            var refund = new Refund { Destination = "USER_WALLET", PaymentId = payment.Id, Amount = remaining.Amount, ShippingRefundAmount=remaining.Shipping, Reason = "Đơn đã thanh toán được hủy trước khi giao; hoàn tiền về ví người dùng.", Mode = "CANCELLATION", Status = "APPROVED", ReturnStage = "APPROVED_REFUND", IdempotencyKey = "cancel:" + order.Id, RequestHash = "cancel:" + order.Id, CreatedAt = now };
             store.Set<Refund>().Add(refund);
-            store.Set<AfterSalesEvent>().Add(new() { ActorAccountId = actor, OrderId = order.Id, RefundId = refund.Id, Action = "CANCELLATION_REFUND_APPROVED", Reason = refund.Reason, CreatedAt = now });
+            if (payment.PaymentMethod != "COD") await UserWalletRefunds.CompleteCancellationAsync(store, order, payment, refund, now, ct);
+            store.Set<AfterSalesEvent>().Add(new() { ActorAccountId = actor, OrderId = order.Id, RefundId = refund.Id, Action = refund.Status == "COMPLETED" ? "CANCELLATION_REFUND_COMPLETED" : "CANCELLATION_REFUND_APPROVED", Reason = refund.Reason, CreatedAt = now });
         }
     }
 }

@@ -101,7 +101,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             await using var db = new ApplicationDbContext(options);var f = new Fixture(db);await f.Initialize();var order = await f.Add("REFUND-BEFORE-COD",3);
             var id = await f.Cases.RequestAsync(f.Buyer.Id,order.Order.Id,"full-return",new("Hoàn tiền do giao sai sản phẩm","REFUND_ONLY",[],[]),default);
             await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,id,new("ACCEPT","Xác nhận lỗi và đồng ý hoàn tiền",[]),default);
-            await f.Refunds.SetRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","FULL-REFUND-BANK",false,"Đã chuyển hoàn thực tế cho khách"),default);db.ChangeTracker.Clear();
+            await f.SetOriginalRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","FULL-REFUND-BANK",false,"Đã chuyển hoàn thực tế cho khách"),default);db.ChangeTracker.Clear();
             Assert.Equal("REFUNDED",(await db.Payments.SingleAsync()).Status);
             await f.Match(order.Shipment,100000,"LATER-GHN-REMIT",100000);
             Assert.Equal(100000,await db.Set<PlatformReceipt>().SumAsync(r => r.Amount));Assert.False(await f.Ledger.SettleOneAsync(default));
@@ -118,14 +118,14 @@ public sealed partial class MarketplaceFinanceFlowTests
             db.ChangeTracker.Clear(); // Each public call represents a separate HTTP request scope.
             var id = await f.Cases.ExceptionAsync(f.Admin.Id,order.Order.Id,"online-partial",new("Hoàn một sản phẩm sai mẫu","REFUND_ONLY",[new(order.Item.Id,1)],[]),default);
             await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,id,new("ACCEPT","Đồng ý hoàn tiền một sản phẩm",[]),default);
-            await f.Refunds.SetRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","ONLINE-PARTIAL-BANK",false,"Đã đối chiếu hoàn tiền khách thực tế"),default);
+            await f.SetOriginalRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","ONLINE-PARTIAL-BANK",false,"Đã đối chiếu hoàn tiền khách thực tế"),default);
             var tracked = await db.Orders.SingleAsync();tracked.DeliveredAt = DateTimeOffset.UtcNow.AddDays(-8);tracked.ProtectionExpiresAt = tracked.DeliveredAt.Value.AddDays(7);(await db.Shipments.SingleAsync()).DeliveredAt = tracked.DeliveredAt;await db.SaveChangesAsync();db.ChangeTracker.Clear();
             Assert.True(await f.Ledger.SettleOneAsync(default));Assert.Equal(63333.34m,(await f.Wallet.WalletAsync(f.Owner.Id,f.Shop.Id,new(),default)).Summary.AvailableBalance);
             var zero = await f.Add("ZERO-MERCHANDISE",3);
             tracked = await db.Orders.SingleAsync(o => o.Id == zero.Order.Id);tracked.TotalAmount = 103000;tracked.ShippingFee = 3000;(await db.Payments.SingleAsync(p => p.Id == zero.Payment.Id)).Amount = 103000;(await db.Shipments.SingleAsync(s => s.Id == zero.Shipment.Id)).CollectedCodAmount = 103000;await db.SaveChangesAsync();db.ChangeTracker.Clear();
             id = await f.Cases.RequestAsync(f.Buyer.Id,zero.Order.Id,"refund-merchandise",new("Hoàn toàn bộ sản phẩm không đúng","REFUND_ONLY",[],[]),default);
             await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,id,new("ACCEPT","Đồng ý hoàn tiền toàn bộ sản phẩm",[]),default);
-            await f.Refunds.SetRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","ZERO-MERCH-REFUND",false,"Đã thực hiện hoàn tiền sản phẩm"),default);
+            await f.SetOriginalRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","ZERO-MERCH-REFUND",false,"Đã thực hiện hoàn tiền sản phẩm"),default);
             tracked = await db.Orders.SingleAsync(o => o.Id == zero.Order.Id);tracked.DeliveredAt = DateTimeOffset.UtcNow.AddDays(-9);tracked.ProtectionExpiresAt = tracked.DeliveredAt.Value.AddDays(7);(await db.Shipments.SingleAsync(s => s.Id == zero.Shipment.Id)).DeliveredAt = tracked.DeliveredAt;await db.SaveChangesAsync();db.ChangeTracker.Clear();
             await f.Match(zero.Shipment,103000,"ZERO-MERCH-RECEIPT",103000);
             var next = await f.Add("AFTER-ZERO-CREDIT");await f.Match(next.Shipment,100000,"AFTER-ZERO-RECEIPT",100000);

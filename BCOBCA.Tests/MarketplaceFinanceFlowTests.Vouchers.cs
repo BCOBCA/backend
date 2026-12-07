@@ -31,7 +31,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             Assert.False((await db.Orders.AsNoTracking().SingleAsync()).FinanceReviewRequired);Assert.Equal(10000,(await db.Set<RefundLine>().SingleAsync()).PlatformVoucherSubsidy);
             settlement=await db.SellerSettlements.AsNoTracking().SingleAsync();Assert.Equal(100000,settlement.GrossAmount);Assert.Equal(5000,settlement.FeeAmount);
             await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,id,new("ACCEPT","Đồng ý hoàn phần sản phẩm sai mẫu",[]),default);db.ChangeTracker.Clear();
-            await f.Refunds.SetRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","BANK-LEGACY-HALF",false,"Đã đối chiếu hoàn khách phần thanh toán gốc"),default);db.ChangeTracker.Clear();
+            await f.SetOriginalRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","BANK-LEGACY-HALF",false,"Đã đối chiếu hoàn khách phần thanh toán gốc"),default);db.ChangeTracker.Clear();
             order=await db.Orders.SingleAsync();order.DeliveredAt=DateTimeOffset.UtcNow.AddDays(-8);order.ProtectionExpiresAt=order.DeliveredAt.Value.AddDays(7);(await db.Shipments.SingleAsync()).DeliveredAt=order.DeliveredAt;await db.SaveChangesAsync();db.ChangeTracker.Clear();
             Assert.True(await f.Ledger.SettleOneAsync(default));Assert.Equal(47500,(await f.Wallet.WalletAsync(f.Owner.Id,f.Shop.Id,new(),default)).Summary.AvailableBalance);
             Assert.Equal(1,await db.Set<AfterSalesEvent>().CountAsync(e=>e.Action=="LEGACY_VOUCHER_FUNDING_REVIEW"));
@@ -59,7 +59,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             {
                 var id=await f.Cases.RequestAsync(f.Buyer.Id,order.Id,"voucher-return-"+n,new("Trả lại một sản phẩm không đúng","REFUND_ONLY",[new(item.Id,1)],[]),default);db.ChangeTracker.Clear();
                 await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,id,new("ACCEPT","Xác minh và đồng ý hoàn sản phẩm",[]),default);db.ChangeTracker.Clear();
-                await f.Refunds.SetRefundStatusAsync(f.Admin.Id,id,new("COMPLETED",customerPaid>0?"VOUCHER-REFUND-"+n:"",false,"Đã đối chiếu khoản hoàn và trợ giá"),default);db.ChangeTracker.Clear();
+                await f.SetOriginalRefundStatusAsync(f.Admin.Id,id,new("COMPLETED",customerPaid>0?"VOUCHER-REFUND-"+n:"",false,"Đã đối chiếu khoản hoàn và trợ giá"),default);db.ChangeTracker.Clear();
                 var refund=await db.Refunds.AsNoTracking().SingleAsync(r=>r.Id==id);Assert.Equal(customerPaid/2,refund.Amount);
                 Assert.Equal(subsidy/2,(await db.Set<RefundLine>().AsNoTracking().SingleAsync(l=>l.RefundId==id)).PlatformVoucherSubsidy);
                 if(customerPaid==0)Assert.StartsWith("NO-CASH-REFUND:",refund.ProviderRefundCode);

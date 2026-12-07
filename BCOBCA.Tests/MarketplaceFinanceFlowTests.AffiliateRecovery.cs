@@ -22,7 +22,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             Assert.Empty(await db.AffiliateCommissions.ToArrayAsync());Assert.Single(await db.Set<AfterSalesEvent>().Where(e=>e.Action=="AFFILIATE_ORIGINAL_SNAPSHOT_REVIEW").ToArrayAsync());
             var id=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"legacy-affiliate-half",new("Một sản phẩm sai mẫu","REFUND_ONLY",[new(data.Item.Id,1)],[]),default);
             await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,id,new("ACCEPT","Đồng ý hoàn phần hàng lỗi",[]),default);
-            await f.Refunds.SetRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","LEGACY-AFFILIATE-REFUND",false,"Giao dịch mô phỏng trong dữ liệu kiểm thử"),default);db.ChangeTracker.Clear();
+            await f.SetOriginalRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","LEGACY-AFFILIATE-REFUND",false,"Giao dịch mô phỏng trong dữ liệu kiểm thử"),default);db.ChangeTracker.Clear();
             // Explicit verified-original evidence restoration in the isolated fixture,
             // never a current-rate fallback or a production backfill.
             var line=await db.OrderItems.SingleAsync();line.AffiliateCommissionRateSnapshot=.1m;line.AffiliateCommissionAmountSnapshot=10000;line.AffiliateRankSnapshot=0;line.AffiliateRankNameSnapshot="Hạng gốc đã xác minh";
@@ -50,11 +50,12 @@ public sealed partial class MarketplaceFinanceFlowTests
                 var input=new ReturnCaseInput("Hoàn một phần hàng lỗi","REFUND_ONLY",[new(data.Item.Id,1)],[]);
                 var id=exception?await f.Cases.ExceptionAsync(f.Admin.Id,data.Order.Id,key,input,default):await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,key,input,default);
                 await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,id,new("ACCEPT","Đồng ý hoàn một sản phẩm",[]),default);
-                await f.Refunds.SetRefundStatusAsync(f.Admin.Id,id,new("COMPLETED",key,false,"Xác nhận mô phỏng trong cơ sở dữ liệu kiểm thử"),default);db.ChangeTracker.Clear();
+                await f.SetOriginalRefundStatusAsync(f.Admin.Id,id,new("COMPLETED",key,false,"Xác nhận mô phỏng trong cơ sở dữ liệu kiểm thử"),default);db.ChangeTracker.Clear();
             }
             await RefundOne("AFFILIATE-BEFORE-PAYOUT",false);await AgeAffiliateDeliveryAsync(db,data.Order.Id);
             Assert.True(await f.Finance.ReleaseOneCommissionAsync(default));db.ChangeTracker.Clear();Assert.Equal(5000,(await db.AffiliateWallets.SingleAsync()).AvailableBalance);
             await new WithdrawalConfigurationService(f.Repo).UpdateAsync(f.Admin.Id,new(0m,1m,50000000m,WithdrawalConfiguration.InitialRevision),default);db.ChangeTracker.Clear();
+            await new UserWalletService(f.Repo,f.Config).TransferAffiliateAsync(affiliate.Id,"fund-recovery-payout",new(5000),default);
             var withdrawal=await f.Finance.WithdrawAsync(affiliate.Id,"affiliate-net-withdraw",new(5000,"Test bank","123456789","AFFILIATE TEST"),default);db.ChangeTracker.Clear();
             await f.Finance.SetWithdrawalStatusAsync(f.Admin.Id,withdrawal,new("APPROVED"),default);db.ChangeTracker.Clear();
             await f.Finance.SetWithdrawalStatusAsync(f.Admin.Id,withdrawal,new("PAID","AFFILIATE-NET-BANK"),default);db.ChangeTracker.Clear();

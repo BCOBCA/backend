@@ -76,7 +76,19 @@ public sealed class OnlinePaymentService(ICommerceStore store,IFinanceService fi
         await store.Set<Payment>().Where(p=>p.Id==payment.Id).ExecuteUpdateAsync(s=>s.SetProperty(p=>p.Status,"PAID").SetProperty(p=>p.PaidAt,payment.PaidAt),ct);
         store.Set<PaymentTransaction>().Add(new(){PaymentId=payment.Id,Provider=gateway.Provider,TransactionCode=verified.TransactionCode,EventId=eventKey,Amount=payment.Amount,Status="SUCCESS",ResponseData=JsonSerializer.Serialize(new{verified.ProviderReference,verified.EventId}),CreatedAt=payment.PaidAt.Value});
         if(order.Status=="CANCELLED"&&!await store.Set<Refund>().AnyAsync(r=>r.PaymentId==payment.Id&&r.Status!="REJECTED",ct))
-            store.Set<Refund>().Add(new(){PaymentId=payment.Id,Amount=payment.Amount,ShippingRefundAmount=Math.Min(payment.Amount,Math.Max(0,order.ShippingFee-order.ShippingDiscountAmount)),Reason="Cổng thanh toán xác nhận tiền sau khi đơn đã hủy; cần hoàn khách, không quyết toán shop.",Mode="CANCELLATION",Status="APPROVED",ReturnStage="APPROVED_REFUND",IdempotencyKey="late-online:"+payment.Id,RequestHash=eventKey["online:".Length..],CreatedAt=DateTimeOffset.UtcNow});
+        {
+            var refund = new Refund { Destination="USER_WALLET",PaymentId=payment.Id,Amount=payment.Amount,ShippingRefundAmount=Math.Min(payment.Amount,Math.Max(0,order.ShippingFee-order.ShippingDiscountAmount)),Reason="Cổng thanh toán xác nhận tiền sau khi đơn đã hủy; hoàn về ví người dùng.",Mode="CANCELLATION",Status="APPROVED",ReturnStage="APPROVED_REFUND",IdempotencyKey="late-online:"+payment.Id,RequestHash=eventKey["online:".Length..],CreatedAt=DateTimeOffset.UtcNow };
+            store.Set<Refund>().Add(refund);
+            if (order.DeliveredAt == null && order.CompletedAt == null && payment.Amount == order.TotalAmount
+                && !await store.Set<InventoryReservation>().AnyAsync(r=>r.OrderId==order.Id&&r.Status=="CONSUMED",ct)
+                && !await store.Set<SellerSettlement>().AnyAsync(s=>store.Set<SellerOrder>().Any(o=>o.Id==s.SellerOrderId&&o.OrderId==order.Id),ct))
+            {
+                await UserWalletRefunds.CompleteCancellationAsync(store, order, payment, refund, DateTimeOffset.UtcNow, ct);
+                // Notification verification loads an untracked payment; persist its final refund state explicitly.
+                await store.Set<Payment>().Where(p=>p.Id==payment.Id).ExecuteUpdateAsync(s=>s.SetProperty(p=>p.Status,"REFUNDED"),ct);
+            }
+            else order.FinanceReviewRequired = true;
+        }
         Event(payment.Id,"CAPTURED",eventKey,verified);await store.SaveChangesAsync(ct);
         if(order.Status is "DELIVERED" or "COMPLETED")await finance.AccrueOrderAsync(order.Id,ct);
         await tx.CommitAsync(ct);return new(payment.Id,payment.Status,true);
@@ -90,6 +102,7 @@ public sealed class OnlinePaymentService(ICommerceStore store,IFinanceService fi
         _=await store.Set<Refund>().FromSqlInterpolated($"SELECT *, xmin FROM \"Refunds\" WHERE \"Id\" = {id} FOR UPDATE").AsNoTracking().SingleOrDefaultAsync(ct);
         var pair=await(from r in store.Set<Refund>().AsNoTracking() join p in store.Set<Payment>().AsNoTracking() on r.PaymentId equals p.Id
             join o in store.Set<Order>().AsNoTracking() on p.OrderId equals o.Id where r.Id==id select new{Refund=r,Payment=p,Order=o}).SingleOrDefaultAsync(ct)??throw new BusinessException("Không tìm thấy nghĩa vụ hoàn tiền.",404);
+        if(pair.Refund.Destination == "USER_WALLET") throw new BusinessException("Yêu cầu này phải hoàn về ví người dùng.",409);
         if(pair.Refund.Status=="COMPLETED")return new("SUCCEEDED",pair.Refund.ProviderRefundCode,pair.Refund.CompletedAt!.Value,pair.Refund.ActualCashAmount);
         if(pair.Refund.Status!="APPROVED"||pair.Refund.Amount<=0||pair.Order.FinanceReviewRequired&&!RefundMoneyRules.ShippingOnly(pair.Refund)
             ||pair.Payment.Status is not("PAID" or "PARTIALLY_REFUNDED")&&!(RefundMoneyRules.ShippingOnly(pair.Refund)&&pair.Payment.Status=="REFUNDED")

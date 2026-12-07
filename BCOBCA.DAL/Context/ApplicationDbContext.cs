@@ -42,7 +42,6 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<Brand> Brands => Set<Brand>();
     public DbSet<BrandMember> BrandMembers => Set<BrandMember>();
-    public DbSet<BrandCategory> BrandCategories => Set<BrandCategory>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<ProductImage> ProductImages => Set<ProductImage>();
@@ -80,7 +79,6 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<Feedback> Feedbacks => Set<Feedback>();
     public DbSet<PlatformFeeConfiguration> PlatformFeeConfigurations => Set<PlatformFeeConfiguration>();
-    public DbSet<BrandCategoryMapping> BrandCategoryMappings => Set<BrandCategoryMapping>();
     public DbSet<SellerOrder> SellerOrders => Set<SellerOrder>();
     public DbSet<SellerSettlement> SellerSettlements => Set<SellerSettlement>();
     public DbSet<InventoryMovement> InventoryMovements => Set<InventoryMovement>();
@@ -91,7 +89,6 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
     public DbSet<DeviceToken> DeviceTokens => Set<DeviceToken>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<CheckInRule> CheckInRules => Set<CheckInRule>();
-    public DbSet<PointExpiration> PointExpirations => Set<PointExpiration>();
     public DbSet<OrderVoucherApplication> OrderVoucherApplications => Set<OrderVoucherApplication>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)

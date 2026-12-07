@@ -16,6 +16,7 @@ internal static class FinancePeriodGuard
     {
         [typeof(ShippingChargeEvent)]="OccurredAt",[typeof(ShopLedgerEntry)]="CreatedAt",[typeof(PlatformReceipt)]="ReceivedAt",
         [typeof(CarrierCodCollection)]="CollectedAt",[typeof(AffiliateWalletTransaction)]="CreatedAt",
+        [typeof(UserWalletTransaction)]="CreatedAt",[typeof(AffiliateWalletTransfer)]="CreatedAt",
         [typeof(SettlementRefundAllocation)]="CreatedAt",[typeof(SellerSettlementRecovery)]="CreatedAt",
         [typeof(CarrierChargeAllocation)]="OccurredAt",[typeof(CarrierFeePayment)]="PaidAt"
     };
@@ -105,7 +106,7 @@ internal static class FinancePeriodGuard
     }
     private static void CheckStatusEvent(EntityEntry e,string status,string field,HashSet<DateOnly> closed)
     {
-        string[] financial=["Status",field,"Amount","ShippingRefundAmount","ShippingDeductionAmount","ActualCashAmount","ReceivedCashAmount","ApprovedAmount","RoundingDifference"];
+        string[] financial=["Status","Destination",field,"Amount","ShippingRefundAmount","ShippingDeductionAmount","ActualCashAmount","ReceivedCashAmount","ApprovedAmount","RoundingDifference"];
         if(e.State==EntityState.Modified&&!financial.Where(f=>e.Metadata.FindProperty(f)!=null).Any(f=>e.Property(f).IsModified))return;
         if((string)e.CurrentValues["Status"]! == status)Check(closed,Date(e,field,false));
         if(e.State!=EntityState.Added&&(string)e.OriginalValues["Status"]! == status)Check(closed,Date(e,field,true));

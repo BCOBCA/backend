@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace BCOBCA.API.Controllers;
 
 [ApiController, Authorize, Route("api/affiliate/withdrawal-settings")]
+[Route("api/wallet/withdrawal-settings")]
 public sealed class WithdrawalConfigurationController(IWithdrawalConfigurationService settings) : ControllerBase
 {
     [HttpGet]

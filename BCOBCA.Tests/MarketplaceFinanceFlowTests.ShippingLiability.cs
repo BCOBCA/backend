@@ -87,13 +87,13 @@ public sealed partial class MarketplaceFinanceFlowTests
             await f.Ledger.AdjustShippingInvoiceAsync(f.Admin.Id,quote.Id,new(Guid.NewGuid(),28000,invoiceAt,"ACTUAL-GHN-INVOICE","ACTUAL-RETURN-CARRIER-PROOF","Confirmed carrier obligation after the quote"),default);db.ChangeTracker.Clear();
             var invoiceDebt=Assert.Single((await f.Reports.RecordsAsync(f.Admin.Id,"CARRIER_FEES",new(pendingDay,pendingDay),default)).Items);
             Assert.True(Math.Abs((invoiceDebt.CreatedAt-invoiceAt).TotalMilliseconds)<1);
-            await f.Refunds.SetRefundStatusAsync(f.Admin.Id,first,new("COMPLETED","REFUND-FIRST-GOODS-AND-FULL-SHIP",false,"Verified customer reimbursement",DateTimeOffset.UtcNow,80000),default);db.ChangeTracker.Clear();
+            await f.SetOriginalRefundStatusAsync(f.Admin.Id,first,new("COMPLETED","REFUND-FIRST-GOODS-AND-FULL-SHIP",false,"Verified customer reimbursement",DateTimeOffset.UtcNow,80000),default);db.ChangeTracker.Clear();
             Assert.Equal(50000,(await db.Set<UserMembership>().SingleAsync()).TotalQualifiedSpend);Assert.Equal(5,(await db.Refunds.SingleAsync()).ReversedPoints);
             Assert.Equal(2500,(await db.SellerSettlements.SingleAsync()).RefundedFee);
             var second=await ReturnOne("second-item");
             await f.Ledger.DecideShippingLiabilityAsync(f.Admin.Id,quote.Id,decision with{CommandId=Guid.NewGuid(),CaseId=second},default);db.ChangeTracker.Clear();
             var next=await db.Refunds.SingleAsync(r=>r.Id==second);Assert.Equal(50000,next.Amount);Assert.Equal(0,next.ShippingRefundAmount);
-            await f.Refunds.SetRefundStatusAsync(f.Admin.Id,second,new("COMPLETED","REFUND-SECOND-GOODS",false,"Verified remaining merchandise reimbursement",DateTimeOffset.UtcNow,50000),default);db.ChangeTracker.Clear();
+            await f.SetOriginalRefundStatusAsync(f.Admin.Id,second,new("COMPLETED","REFUND-SECOND-GOODS",false,"Verified remaining merchandise reimbursement",DateTimeOffset.UtcNow,50000),default);db.ChangeTracker.Clear();
             Assert.Equal(30000,await db.Refunds.SumAsync(r=>r.ShippingRefundAmount));Assert.Equal(130000,await db.Refunds.SumAsync(r=>r.ActualCashAmount));
             Assert.Equal(0,(await db.Set<UserMembership>().SingleAsync()).TotalQualifiedSpend);Assert.Equal(10,await db.Refunds.SumAsync(r=>r.ReversedPoints));
             var today=CommerceRules.VietnamDate(DateTimeOffset.UtcNow);var summary=await f.Reports.OverviewAsync(f.Admin.Id,new(today.AddDays(-5),today),default);
@@ -129,7 +129,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             var refund=await db.Refunds.SingleAsync();var gross=50000*returnedQuantity;var payable=gross-20000;
             Assert.Equal(gross,refund.Amount);Assert.Equal(20000,refund.ShippingDeductionAmount);Assert.Null(refund.ActualCashAmount);
             var detail=await f.Cases.DetailAsync(f.BuyerAccount.Id,refundId,null,false,default);Assert.Equal(payable,detail.CustomerRefundAmount);Assert.Equal(20000,detail.ShippingDeductionAmount);
-            await f.Refunds.SetRefundStatusAsync(f.Admin.Id,refundId,new("COMPLETED","ACTUAL-REFUND-AFTER-RETURN-FEE",false,"Verified actual net customer refund",DateTimeOffset.UtcNow,payable),default);db.ChangeTracker.Clear();
+            await f.SetOriginalRefundStatusAsync(f.Admin.Id,refundId,new("COMPLETED","ACTUAL-REFUND-AFTER-RETURN-FEE",false,"Verified actual net customer refund",DateTimeOffset.UtcNow,payable),default);db.ChangeTracker.Clear();
             refund=await db.Refunds.SingleAsync();Assert.Equal(payable,refund.ActualCashAmount);Assert.Equal(0,refund.RoundingDifference);
             var settlement=await db.SellerSettlements.SingleAsync();Assert.Equal(gross,settlement.RefundedGross);Assert.Equal(gross*.05m,settlement.RefundedFee);Assert.Equal(gross*.95m,settlement.RefundedNet);
             var today=CommerceRules.VietnamDate(DateTimeOffset.UtcNow);var overview=await f.Reports.OverviewAsync(f.Admin.Id,new(today.AddDays(-6),today),default);

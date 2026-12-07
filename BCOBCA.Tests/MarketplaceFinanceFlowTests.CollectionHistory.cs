@@ -47,7 +47,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             Assert.True((await db.Orders.SingleAsync()).FinanceReviewRequired);Assert.Empty(await db.PointTransactions.ToArrayAsync());Assert.Empty(await db.Set<ShopLedgerEntry>().ToArrayAsync());
             Assert.Equal("COD_COLLECTION",(await f.Ledger.FundingAsync(f.Admin.Id,data.Order.Id,default)).ReviewCode);
             var refund=new Refund{PaymentId=data.Payment.Id,Amount=100000,Status="APPROVED",Mode="REFUND_ONLY",Reason="Historical unverified obligation"};db.Add(refund);await db.SaveChangesAsync();db.ChangeTracker.Clear();
-            await Assert.ThrowsAsync<BusinessException>(()=>f.Refunds.SetRefundStatusAsync(f.Admin.Id,refund.Id,new("COMPLETED","UNVERIFIED-NO-PAYOUT",false,"Không được xác nhận tiền chưa thu"),default));
+            await Assert.ThrowsAsync<BusinessException>(()=>f.SetOriginalRefundStatusAsync(f.Admin.Id,refund.Id,new("COMPLETED","UNVERIFIED-NO-PAYOUT",false,"Không được xác nhận tiền chưa thu"),default));
             Assert.Equal("APPROVED",(await db.Refunds.SingleAsync()).Status);Assert.Empty(await db.PaymentTransactions.ToArrayAsync());
         });
     }

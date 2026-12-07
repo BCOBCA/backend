@@ -75,6 +75,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,refund,new("ACCEPT","Đồng ý hoàn tiền cho khách",[]),default);db.ChangeTracker.Clear();
             var banking=new MarketplaceBankingService(f.Repo,f.Config);var bankId=await banking.CreateAsync(f.BuyerAccount.Id,new(Guid.NewGuid(),"CUSTOMER_REFUND",null,new("Test Bank","111111111111","CUSTOMER"),"Tài khoản nhận hoàn tiền"),default);db.ChangeTracker.Clear();
             var bank=Assert.Single(await banking.AccountsAsync(f.BuyerAccount.Id,null,default));bank=await banking.ReviewAsync(f.Admin.Id,bankId,new("VERIFIED","Đã đối chiếu thông tin người nhận hoàn tiền",true,new("bank.png","image/png",Proof),bank.Revision),default);db.ChangeTracker.Clear();
+            (await db.Refunds.SingleAsync(r=>r.Id==refund)).Destination="ORIGINAL";await db.SaveChangesAsync();db.ChangeTracker.Clear();
             var transfers=new MarketplaceTransferService(f.Repo,f.Config,f.Ledger,f.Refunds);var input=new StartTransferInput(Guid.NewGuid(),"REFUND",refund,bankId,100000,bank.Revision,"Chuẩn bị chuyển tiền hoàn khách");
             var execution=await transfers.StartAsync(f.Admin.Id,input,default);db.ChangeTracker.Clear();
             var outcome=new TransferOutcomeInput("VERIFIED_FAILED",100000,"BANK-FAILURE",DateTimeOffset.UtcNow,false,new("failed.png","image/png",Proof),"Ngân hàng xác minh giao dịch không thành công",execution.Revision);

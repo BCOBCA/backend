@@ -25,6 +25,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             {
                 var refund=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"partial-round-"+i,new("Hoàn một phần sản phẩm bị sai mẫu","REFUND_ONLY",[new(data.Item.Id,1)],[]),default);
                 await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,refund,new("ACCEPT","Đồng ý hoàn tiền phần sản phẩm đã kiểm tra",[]),default);db.ChangeTracker.Clear();
+                (await db.Refunds.SingleAsync(r=>r.Id==refund)).Destination="ORIGINAL";await db.SaveChangesAsync();db.ChangeTracker.Clear();
                 var obligation=await db.Refunds.AsNoTracking().SingleAsync(r=>r.Id==refund);
                 var execution=await transfers.StartAsync(f.Admin.Id,new(Guid.NewGuid(),"REFUND",refund,bankId,obligation.Amount,bank.Revision,"Chuẩn bị hoàn phần sản phẩm"),default);db.ChangeTracker.Clear();Assert.Equal(expected[i],execution.ExpectedCashAmount);
                 await transfers.RecordOutcomeAsync(f.Admin.Id,execution.Id,new("SUCCEEDED",obligation.Amount,"BANK-PART-ROUND-"+i,DateTimeOffset.UtcNow,true,new("paid.png","image/png",Proof),"Đã kiểm tra khoản hoàn thực tế",execution.Revision,CashAmount:expected[i]),default);db.ChangeTracker.Clear();

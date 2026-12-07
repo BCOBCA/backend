@@ -48,7 +48,7 @@ public sealed class AfterSalesService(ICommerceStore store,MarketplaceLedgerServ
         if (await store.Set<Refund>().AnyAsync(r => r.PaymentId == payment.Id && r.Mode!="SHIPPING_FEE_REFUND"&&r.Mode!="RETURN_FEE_REFUND"&&(r.Status == "PENDING" || r.Status == "APPROVED"),ct)) throw new BusinessException("Đơn đang có yêu cầu xử lý. Hãy theo dõi yêu cầu hiện tại.",409);
         var items = await store.Set<OrderItem>().Where(i => i.OrderId == orderId).ToArrayAsync(ct);
         var selected = input.Items.Length == 0 ? items.Select(i => new ReturnLineInput(i.Id,i.Quantity)).ToArray() : input.Items;
-        var refund = new Refund { PaymentId = payment.Id,IdempotencyKey = key,RequestHash = hash,Reason = input.Reason.Trim(),Mode = input.Mode,ReturnStage = "WAITING_SHOP",EvidenceJson = evidence,Status = "PENDING",CreatedAt = DateTimeOffset.UtcNow };
+        var refund = new Refund { Destination = "USER_WALLET", PaymentId = payment.Id,IdempotencyKey = key,RequestHash = hash,Reason = input.Reason.Trim(),Mode = input.Mode,ReturnStage = "WAITING_SHOP",EvidenceJson = evidence,Status = "PENDING",CreatedAt = DateTimeOffset.UtcNow };
         decimal subsidyTotal = 0;
         var sellerGross = new List<(Guid BrandId,Guid? StoreId,decimal Amount)>();
         var hours = await store.Set<MarketplaceFinanceConfiguration>().Select(c => c.ShopResponseHours).SingleAsync(ct);refund.ShopResponseDueAt = refund.CreatedAt.AddHours(hours);

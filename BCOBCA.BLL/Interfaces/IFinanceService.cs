@@ -16,4 +16,5 @@ public interface IFinanceService
     Task ApproveCommissionAsync(Guid accountId, Guid id, CancellationToken ct);
     Task SetWithdrawalStatusAsync(Guid accountId, Guid id, WithdrawalStatusRequest input, CancellationToken ct);
     Task<BankDetailsDto> BankDetailsAsync(Guid accountId, Guid id, CancellationToken ct);
+    Task<PageResult<WithdrawalDto>> AdminUserWithdrawalsAsync(Guid accountId, CatalogQuery query, CancellationToken ct);
 }

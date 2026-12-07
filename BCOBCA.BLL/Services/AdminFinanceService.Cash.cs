@@ -87,7 +87,7 @@ public sealed partial class AdminFinanceService
             CreatedAt=l.CreatedAt,Category="CASH"};
         var refunds=from r in store.Set<Refund>() join payment in store.Set<Payment>() on r.PaymentId equals payment.Id
                     join order in store.Set<Order>() on payment.OrderId equals order.Id
-                    where r.Status=="COMPLETED"&&r.CompletedAt!=null&&(r.ActualCashAmount??(r.Amount-r.ShippingDeductionAmount))>0
+                    where r.Destination=="ORIGINAL" && r.Status=="COMPLETED"&&r.CompletedAt!=null&&(r.ActualCashAmount??(r.Amount-r.ShippingDeductionAmount))>0
                         && (payment.PaymentMethod=="COD"||store.Set<MarketplaceTransfer>().Any(t=>t.SubjectType=="REFUND"&&t.SubjectId==r.Id&&t.Status=="SUCCEEDED"))
                     select new FinanceRecordDto{
             Id=r.Id,
@@ -108,17 +108,17 @@ public sealed partial class AdminFinanceService
         var affiliate=from w in store.Set<AffiliateWithdrawal>() where w.Status=="PAID"&&w.ProcessedAt!=null&&w.NetAmount>0
                       select new FinanceRecordDto{
             Id=w.Id,
-            Type="AFFILIATE_PAID",
+            Type=w.UserWalletId != null ? "USER_WALLET_PAID" : "AFFILIATE_PAID",
             Code=w.TransactionReference,
             OrderId=null,
             StoreId=null,
-            StoreName="Affiliate",
+            StoreName=w.UserWalletId != null ? "Ví người dùng" : "Affiliate",
             Amount=-w.NetAmount,
             FeeAmount=0m,
             SecondaryAmount=0m,
             Status="PAID",
             Reference=w.TransactionReference,
-            Reason="Tiền thực chuyển cho Affiliate sau phí rút.",
+            Reason=w.UserWalletId != null ? "Tiền thực chuyển từ ví người dùng sau phí rút." : "Tiền thực chuyển cho Affiliate sau phí rút.",
             Direction="OUT",
             PaymentMethod="BANK_TRANSFER",
             CreatedAt=w.ProcessedAt!.Value,Category="CASH"};

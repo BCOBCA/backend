@@ -11,9 +11,9 @@ public sealed partial class AdminFinanceService
     {
         var online=from p in store.Set<Payment>() join o in store.Set<Order>() on p.OrderId equals o.Id
             where p.PaymentMethod!="COD"&&p.PaidAt!=null&&(p.Status=="PAID"||p.Status=="PARTIALLY_REFUNDED"||p.Status=="REFUNDED")
-            select new FinanceRecordDto{Id=p.Id,Type="ONLINE_CAPTURE",Category="PAYMENT",Code=o.OrderCode,OrderId=o.Id,
+            select new FinanceRecordDto{Id=p.Id,Type=p.PaymentMethod=="WALLET"?"WALLET_PAYMENT":"ONLINE_CAPTURE",Category="PAYMENT",Code=o.OrderCode,OrderId=o.Id,
                 StoreId=store.Set<OrderItem>().Where(i=>i.OrderId==o.Id).Select(i=>i.StoreId).FirstOrDefault(),StoreName="Khách hàng",Amount=p.Amount,
-                Status="CUSTOMER_PAID",Reference=p.ProviderReference,Reason="Khách thanh toán qua cổng; chưa phải tiền cổng chuyển về ngân hàng sàn.",PaymentMethod=p.PaymentMethod,CreatedAt=p.PaidAt!.Value,FeeAmount=0m,SecondaryAmount=0m,Direction=""};
+                Status="CUSTOMER_PAID",Reference=p.ProviderReference,Reason=p.PaymentMethod=="WALLET"?"Khách thanh toán bằng số dư ví người dùng; không phát sinh tiền vào ngân hàng sàn.":"Khách thanh toán qua cổng; chưa phải tiền cổng chuyển về ngân hàng sàn.",PaymentMethod=p.PaymentMethod,CreatedAt=p.PaidAt!.Value,FeeAmount=0m,SecondaryAmount=0m,Direction=""};
         // Collection evidence owns amount and date. Later returns, replacement shipments,
         // protection expiry and remittance cannot remove or move the original payment.
         var cod=from c in CarrierCollections() join p in store.Set<Payment>() on c.OrderId equals p.OrderId

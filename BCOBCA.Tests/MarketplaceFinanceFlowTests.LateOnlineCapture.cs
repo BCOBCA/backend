@@ -28,6 +28,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             Assert.Empty(await db.SellerSettlements.ToArrayAsync());
             Assert.Empty(await db.Set<PlatformReceipt>().ToArrayAsync());
             Assert.Empty(await db.Set<MarketplaceFinancialProof>().ToArrayAsync());
+            Assert.True((await db.Orders.SingleAsync()).FinanceReviewRequired); Assert.Empty(await db.Set<UserWalletTransaction>().ToArrayAsync());
         });
     }
 

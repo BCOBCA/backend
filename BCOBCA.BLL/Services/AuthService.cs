@@ -64,6 +64,7 @@ public sealed class AuthService(ICommerceStore store, IConfiguration config, IVa
         var affiliate = new AffiliateProfile { UserId = user.Id, AffiliateCode = user.ReferralCode, Status = "ACTIVE", JoinedAt = now };
         store.Set<AffiliateProfile>().Add(affiliate);
         store.Set<AffiliateWallet>().Add(new AffiliateWallet { AffiliateProfileId = affiliate.Id, Currency = "VND", UpdatedAt = now });
+        store.Set<UserWallet>().Add(new UserWallet { UserId = user.Id, UpdatedAt = now });
         await store.SaveChangesAsync(ct);
         var result = new RegistrationResult(await GetProfileAsync(account.Id, ct));
         await tx.CommitAsync(ct);

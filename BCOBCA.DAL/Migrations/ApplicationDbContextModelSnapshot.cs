@@ -857,6 +857,53 @@ namespace BCOBCA.DAL.Migrations
                         });
                 });
 
+            modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateWalletTransfer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("DestinationWalletId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("SourceWalletId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DestinationWalletId");
+
+                    b.HasIndex("SourceWalletId");
+
+                    b.HasIndex("UserId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.ToTable("AffiliateWalletTransfers", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AffiliateWalletTransfers_Amount", "\"Amount\" > 0");
+                        });
+                });
+
             modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateWithdrawal", b =>
                 {
                     b.Property<Guid>("Id")
@@ -914,13 +961,16 @@ namespace BCOBCA.DAL.Migrations
                         .IsRequired()
                         .HasColumnType("varchar(150)");
 
+                    b.Property<Guid?>("UserWalletId")
+                        .HasColumnType("uuid");
+
                     b.Property<uint>("Version")
                         .IsConcurrencyToken()
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("xid")
                         .HasColumnName("xmin");
 
-                    b.Property<Guid>("WalletId")
+                    b.Property<Guid?>("WalletId")
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
@@ -928,6 +978,9 @@ namespace BCOBCA.DAL.Migrations
                     b.HasIndex("TransactionReference")
                         .IsUnique()
                         .HasFilter("\"TransactionReference\" <> ''");
+
+                    b.HasIndex("UserWalletId", "IdempotencyKey")
+                        .IsUnique();
 
                     b.HasIndex("WalletId", "IdempotencyKey")
                         .IsUnique();
@@ -937,6 +990,8 @@ namespace BCOBCA.DAL.Migrations
                             t.HasCheckConstraint("CK_AffiliateWithdrawals_Fee", "\"FeeAmount\" >= 0 AND \"NetAmount\" > 0 AND \"NetAmount\" = \"Amount\" - \"FeeAmount\"");
 
                             t.HasCheckConstraint("CK_AffiliateWithdrawals_Valid", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("CK_AffiliateWithdrawals_WalletSource", "(\"WalletId\" IS NOT NULL AND \"UserWalletId\" IS NULL) OR (\"WalletId\" IS NULL AND \"UserWalletId\" IS NOT NULL)");
                         });
                 });
 
@@ -1154,57 +1209,6 @@ namespace BCOBCA.DAL.Migrations
                         .IsUnique();
 
                     b.ToTable("Brands", (string)null);
-                });
-
-            modelBuilder.Entity("BCOBCA.DAL.Entities.BrandCategory", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("IconUrl")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<bool>("IsActive")
-                        .HasColumnType("boolean");
-
-                    b.Property<string>("Name")
-                        .IsRequired()
-                        .HasColumnType("varchar(150)");
-
-                    b.Property<string>("Slug")
-                        .IsRequired()
-                        .HasColumnType("varchar(180)");
-
-                    b.Property<int>("SortOrder")
-                        .HasColumnType("int");
-
-                    b.HasKey("Id");
-
-                    b.ToTable("BrandCategories", (string)null);
-                });
-
-            modelBuilder.Entity("BCOBCA.DAL.Entities.BrandCategoryMapping", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("BrandCategoryId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("BrandId")
-                        .HasColumnType("uuid");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("BrandCategoryId");
-
-                    b.HasIndex("BrandId", "BrandCategoryId")
-                        .IsUnique();
-
-                    b.ToTable("BrandCategoryMappings", (string)null);
                 });
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.BrandMember", b =>
@@ -3165,37 +3169,6 @@ namespace BCOBCA.DAL.Migrations
                         });
                 });
 
-            modelBuilder.Entity("BCOBCA.DAL.Entities.PointExpiration", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTimeOffset>("ExpiresAt")
-                        .HasColumnType("timestamptz");
-
-                    b.Property<Guid>("MembershipId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("PointTransactionId")
-                        .HasColumnType("uuid");
-
-                    b.Property<long>("Points")
-                        .HasColumnType("bigint");
-
-                    b.Property<DateTimeOffset?>("ProcessedAt")
-                        .HasColumnType("timestamptz");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("MembershipId");
-
-                    b.HasIndex("PointTransactionId")
-                        .IsUnique();
-
-                    b.ToTable("PointExpirations", (string)null);
-                });
-
             modelBuilder.Entity("BCOBCA.DAL.Entities.PointTransaction", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3918,6 +3891,13 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamptz");
 
+                    b.Property<string>("Destination")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("ORIGINAL");
+
                     b.Property<string>("EvidenceJson")
                         .IsRequired()
                         .HasColumnType("text");
@@ -4027,6 +4007,8 @@ namespace BCOBCA.DAL.Migrations
                             t.HasCheckConstraint("CK_Refunds_Amount", "\"Amount\" >= 0");
 
                             t.HasCheckConstraint("CK_Refunds_Cash", "(\"ActualCashAmount\" IS NULL AND \"RoundingDifference\" IS NULL) OR (\"ActualCashAmount\" IS NOT NULL AND \"RoundingDifference\" IS NOT NULL AND \"ActualCashAmount\" >= 0 AND trunc(\"ActualCashAmount\") = \"ActualCashAmount\" AND \"RoundingDifference\" = \"Amount\" - \"ShippingDeductionAmount\" - \"ActualCashAmount\")");
+
+                            t.HasCheckConstraint("CK_Refunds_Destination", "\"Destination\" IN ('ORIGINAL', 'USER_WALLET')");
 
                             t.HasCheckConstraint("CK_Refunds_ShippingDeduction", "\"ShippingDeductionAmount\" >= 0 AND \"ShippingDeductionAmount\" <= \"Amount\"");
 
@@ -5442,6 +5424,91 @@ namespace BCOBCA.DAL.Migrations
                     b.ToTable("UserVouchers", (string)null);
                 });
 
+            modelBuilder.Entity("BCOBCA.DAL.Entities.UserWallet", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("AvailableBalance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasColumnType("char(3)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId")
+                        .IsUnique();
+
+                    b.ToTable("UserWallets", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_UserWallets_Balance", "\"AvailableBalance\" >= 0 AND \"Currency\" = 'VND'");
+                        });
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.UserWalletTransaction", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("BalanceAfter")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ReferenceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ReferenceType")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("WalletId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WalletId", "CreatedAt");
+
+                    b.HasIndex("ReferenceType", "ReferenceId", "Type");
+
+                    b.HasIndex("WalletId", "Type", "ReferenceType", "ReferenceId")
+                        .IsUnique();
+
+                    b.ToTable("UserWalletTransactions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_UserWalletTransactions_Amount", "\"Amount\" <> 0 AND \"BalanceAfter\" >= 0");
+                        });
+                });
+
             modelBuilder.Entity("BCOBCA.DAL.Entities.Voucher", b =>
                 {
                     b.Property<Guid>("Id")
@@ -5895,13 +5962,38 @@ namespace BCOBCA.DAL.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateWalletTransfer", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.UserWallet", null)
+                        .WithMany()
+                        .HasForeignKey("DestinationWalletId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.AffiliateWallet", null)
+                        .WithMany()
+                        .HasForeignKey("SourceWalletId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("BCOBCA.DAL.Entities.AffiliateWithdrawal", b =>
                 {
+                    b.HasOne("BCOBCA.DAL.Entities.UserWallet", null)
+                        .WithMany()
+                        .HasForeignKey("UserWalletId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("BCOBCA.DAL.Entities.AffiliateWallet", null)
                         .WithMany()
                         .HasForeignKey("WalletId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.AfterSalesEvent", b =>
@@ -5949,21 +6041,6 @@ namespace BCOBCA.DAL.Migrations
                     b.HasOne("BCOBCA.DAL.Entities.Account", null)
                         .WithMany()
                         .HasForeignKey("OwnerAccountId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("BCOBCA.DAL.Entities.BrandCategoryMapping", b =>
-                {
-                    b.HasOne("BCOBCA.DAL.Entities.BrandCategory", null)
-                        .WithMany()
-                        .HasForeignKey("BrandCategoryId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("BCOBCA.DAL.Entities.Brand", null)
-                        .WithMany()
-                        .HasForeignKey("BrandId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
@@ -6437,21 +6514,6 @@ namespace BCOBCA.DAL.Migrations
                         .WithMany()
                         .HasForeignKey("ReconciliationId")
                         .OnDelete(DeleteBehavior.Restrict);
-                });
-
-            modelBuilder.Entity("BCOBCA.DAL.Entities.PointExpiration", b =>
-                {
-                    b.HasOne("BCOBCA.DAL.Entities.UserMembership", null)
-                        .WithMany()
-                        .HasForeignKey("MembershipId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("BCOBCA.DAL.Entities.PointTransaction", null)
-                        .WithMany()
-                        .HasForeignKey("PointTransactionId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
                 });
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.PointTransaction", b =>
@@ -6965,6 +7027,24 @@ namespace BCOBCA.DAL.Migrations
                     b.HasOne("BCOBCA.DAL.Entities.Voucher", null)
                         .WithMany()
                         .HasForeignKey("VoucherId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.UserWallet", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.UserWalletTransaction", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.UserWallet", null)
+                        .WithMany()
+                        .HasForeignKey("WalletId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

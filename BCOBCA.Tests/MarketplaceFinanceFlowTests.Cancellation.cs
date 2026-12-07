@@ -11,7 +11,7 @@ namespace BCOBCA.Tests;
 public sealed partial class MarketplaceFinanceFlowTests
 {
     [Fact]
-    public async Task PaidCancellationRequiresCarrierConfirmationAndCreatesOnlyRefundObligation()
+    public async Task PaidCancellationRequiresCarrierConfirmationAndRefundsUserWalletOnce()
     {
         await SellerVerificationTests.WithDatabase(async options => {
             await using var db = new ApplicationDbContext(options);
@@ -35,15 +35,15 @@ public sealed partial class MarketplaceFinanceFlowTests
             await orders.CancelAsync(f.Buyer.Id, data.Order.Id, new(OrderCancellationReasons.BuyerChoices[0]), default); db.ChangeTracker.Clear();
             await orders.CancelAsync(f.Buyer.Id, data.Order.Id, new(OrderCancellationReasons.BuyerChoices[0]), default); db.ChangeTracker.Clear();
             var refund = await db.Refunds.SingleAsync();
-            Assert.Equal("APPROVED", refund.Status); Assert.Equal("CANCELLATION", refund.Mode); Assert.Equal(100000, refund.Amount);
-            Assert.Equal("PAID", (await db.Payments.SingleAsync()).Status); Assert.Equal("CANCELLED", (await db.Orders.SingleAsync()).Status);
+            Assert.Equal("COMPLETED", refund.Status); Assert.Equal("USER_WALLET",refund.Destination); Assert.Equal("CANCELLATION", refund.Mode); Assert.Equal(100000, refund.Amount);
+            Assert.Equal("REFUNDED", (await db.Payments.SingleAsync()).Status); Assert.Equal("CANCELLED", (await db.Orders.SingleAsync()).Status);
             Assert.Empty(await db.PaymentTransactions.ToArrayAsync()); Assert.Empty(await db.Set<ShopLedgerEntry>().ToArrayAsync());
             Assert.Equal(20, (await db.Set<ProductVariant>().SingleAsync()).StockQuantity); Assert.Equal(0, (await db.Set<ProductVariant>().SingleAsync()).ReservedQuantity);
             Assert.Equal(f.BuyerAccount.Id, (await db.Set<OrderStatusHistory>().SingleAsync()).ChangedByAccountId);
             var gateway = new LogicGateway("PAYOS") { RefundResult = new("SUCCEEDED", "cancel-refund", DateTimeOffset.UtcNow,100000) };
-            await new OnlinePaymentService(f.Repo, f.Finance, [gateway], f.Refunds).RefundAsync(f.Admin.Id, refund.Id, false, default); db.ChangeTracker.Clear();
+            await Assert.ThrowsAsync<BusinessException>(() => new OnlinePaymentService(f.Repo, f.Finance, [gateway], f.Refunds).RefundAsync(f.Admin.Id, refund.Id, false, default)); db.ChangeTracker.Clear();
             Assert.Equal("CANCELLED", (await db.Orders.SingleAsync()).Status); Assert.Equal("REFUNDED", (await db.Payments.SingleAsync()).Status);
-            Assert.Equal(-100000, (await db.PaymentTransactions.SingleAsync()).Amount); Assert.Empty(await db.Set<SellerSettlement>().ToArrayAsync());
+            Assert.Empty(await db.PaymentTransactions.ToArrayAsync()); Assert.Equal(100000,(await db.Set<UserWallet>().SingleAsync()).AvailableBalance); Assert.Single(await db.Set<UserWalletTransaction>().Where(t=>t.Type=="REFUND_CREDIT").ToArrayAsync()); Assert.Empty(await db.Set<SellerSettlement>().ToArrayAsync());
         });
     }
 
@@ -60,7 +60,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             await service.NotifyAsync("MOMO", "verified", new Dictionary<string, string>(), default); db.ChangeTracker.Clear();
             await service.NotifyAsync("MOMO", "verified", new Dictionary<string, string>(), default); db.ChangeTracker.Clear();
             Assert.Equal("CANCELLED", (await db.Orders.SingleAsync()).Status); Assert.Equal("CANCELLATION", (await db.Refunds.SingleAsync()).Mode);
-            Assert.Single(await db.PaymentTransactions.ToArrayAsync()); Assert.Empty(await db.Set<ShopLedgerEntry>().ToArrayAsync());
+            Assert.Single(await db.PaymentTransactions.ToArrayAsync()); Assert.Empty(await db.Set<ShopLedgerEntry>().ToArrayAsync()); Assert.Equal("REFUNDED",(await db.Payments.SingleAsync()).Status); Assert.Equal("COMPLETED",(await db.Refunds.SingleAsync()).Status); Assert.Equal(100000,(await db.Set<UserWallet>().SingleAsync()).AvailableBalance); Assert.Single(await db.Set<UserWalletTransaction>().ToArrayAsync());
         });
     }
 
