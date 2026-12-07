@@ -12,6 +12,27 @@ namespace BCOBCA.Tests;
 public sealed partial class MarketplaceFinanceFlowTests
 {
     [Fact]
+    public async Task SellerAffiliateProductSortingRunsBeforePaginationAndRetainsStoreOwnership()
+    {
+        await SellerVerificationTests.WithDatabase(async options =>
+        {
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            var original = await db.Products.SingleAsync(); original.Name = "Bravo";
+            db.AddRange(new Product { Name = "Alpha", Slug = "affiliate-alpha", SKU = "AFF-ALPHA", StoreId = f.Shop.Id, BrandId = f.Brand.Id, CategoryId = original.CategoryId, BasePrice = 10000, Status = 1 },
+                new Product { Name = "Zulu", Slug = "affiliate-zulu", SKU = "AFF-ZULU", StoreId = f.Shop.Id, BrandId = f.Brand.Id, CategoryId = original.CategoryId, BasePrice = 20000, Status = 1 });
+            await db.SaveChangesAsync(); db.ChangeTracker.Clear();
+            var service = new AffiliateManagementService(f.Repo);
+            var first = await service.ProductsAsync(f.Owner.Id, new(StoreId: f.Shop.Id, Sort: "name", PageSize: 1), false, default);
+            var second = await service.ProductsAsync(f.Owner.Id, new(StoreId: f.Shop.Id, Sort: "name", Page: 2, PageSize: 1), false, default);
+            var cheapest = await service.ProductsAsync(f.Owner.Id, new(StoreId: f.Shop.Id, Sort: "price-asc", PageSize: 1), false, default);
+            var expensive = await service.ProductsAsync(f.Owner.Id, new(StoreId: f.Shop.Id, Sort: "price-desc", PageSize: 1), false, default);
+            Assert.Equal(3, first.TotalItems); Assert.Equal("Alpha", Assert.Single(first.Items).Name);
+            Assert.Equal("Bravo", Assert.Single(second.Items).Name); Assert.Equal("Alpha", Assert.Single(cheapest.Items).Name); Assert.Equal("Bravo", Assert.Single(expensive.Items).Name);
+            Assert.Equal(404, (await Assert.ThrowsAsync<BusinessException>(() => service.ProductsAsync(f.BuyerAccount.Id, new(StoreId: f.Shop.Id, Sort: "name"), false, default))).StatusCode);
+        });
+    }
+
+    [Fact]
     public async Task AffiliateManagementTargetPickersTranslateAllScopesSearchAndPaginationInPostgres()
     {
         await SellerVerificationTests.WithDatabase(async options =>

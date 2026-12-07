@@ -50,7 +50,15 @@ public sealed class AffiliateManagementService(ICommerceStore store)
         if (query.Status == "SUSPENDED") source = source.Where(p => p.AffiliateSuspended);
         source = await AffiliateProductProjection.FilterRatesAsync(store, source, query, ct);
         var (page, size) = CatalogService.Paging(query); var total = await source.CountAsync(ct);
-        var products = await source.OrderByDescending(p => p.AffiliateJoinedAt).ThenBy(p => p.Id).Skip((page - 1) * size).Take(size).ToArrayAsync(ct);
+        var priced = source.Select(p => new { Product = p, Price = store.Set<ProductVariant>().Where(v => v.ProductId == p.Id && v.IsActive).Select(v => (decimal?)(v.SalePrice ?? v.Price)).Min() ?? p.SalePrice ?? p.BasePrice });
+        var ordered = query.Sort switch
+        {
+            "name" => priced.OrderBy(p => p.Product.Name).ThenBy(p => p.Product.Id),
+            "price-asc" => priced.OrderBy(p => p.Price).ThenBy(p => p.Product.Id),
+            "price-desc" => priced.OrderByDescending(p => p.Price).ThenBy(p => p.Product.Id),
+            _ => priced.OrderByDescending(p => p.Product.AffiliateJoinedAt).ThenBy(p => p.Product.Id)
+        };
+        var products = await ordered.Select(p => p.Product).Skip((page - 1) * size).Take(size).ToArrayAsync(ct);
         var result = new List<ManagedAffiliateProductDto>();
         var fee = await store.Set<PlatformFeeConfiguration>().Where(f => f.Id == PlatformFeeConfiguration.SingletonId).Select(f => f.PlatformFeeRate).SingleAsync(ct);
         foreach (var p in products)
