@@ -12,6 +12,7 @@ public interface IFinanceService
     Task<PageResult<WithdrawalDto>> WithdrawalsAsync(Guid userId, CatalogQuery query, CancellationToken ct, string period = "all");
     Task<PageResult<WalletTransactionDto>> TransactionsAsync(Guid userId, CatalogQuery query, CancellationToken ct, string period = "all", string transactionType = "all");
     Task<PageResult<CommissionDto>> CommissionsAsync(Guid userId, CatalogQuery query, CancellationToken ct);
+    Task<PageResult<AffiliateWalletHistoryDto>> WalletHistoryAsync(Guid userId, CatalogQuery query, CancellationToken ct, string period = "all", string kind = "all");
     Task<LeaderboardPageDto> LeaderboardAsync(CatalogQuery query, CancellationToken ct, string period = "all", Guid? userId = null);
     Task ApproveCommissionAsync(Guid accountId, Guid id, CancellationToken ct);
     Task SetWithdrawalStatusAsync(Guid accountId, Guid id, WithdrawalStatusRequest input, CancellationToken ct);

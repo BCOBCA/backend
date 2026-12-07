@@ -19,6 +19,8 @@ public sealed class FinanceController(IFinanceService finance, IAuthService auth
     public async Task<IActionResult> Transactions([FromQuery] CatalogQuery query, CancellationToken ct, [FromQuery] string period = "all", [FromQuery] string transactionType = "all") => Ok(ApiResponse<PageResult<WalletTransactionDto>>.Ok(await finance.TransactionsAsync(await UserId(ct), query, ct, period, transactionType)));
     [HttpGet("affiliate/commissions")]
     public async Task<IActionResult> Commissions([FromQuery] CatalogQuery query, CancellationToken ct) => Ok(ApiResponse<PageResult<CommissionDto>>.Ok(await finance.CommissionsAsync(await UserId(ct), query, ct)));
+    [HttpGet("affiliate/wallet-history")]
+    public async Task<IActionResult> WalletHistory([FromQuery] CatalogQuery query, CancellationToken ct, [FromQuery] string period = "all", [FromQuery] string kind = "all") => Ok(ApiResponse<PageResult<AffiliateWalletHistoryDto>>.Ok(await finance.WalletHistoryAsync(await UserId(ct), query, ct, period, kind)));
     [HttpGet("affiliate/leaderboard")]
     public async Task<IActionResult> Leaderboard([FromQuery] CatalogQuery query, CancellationToken ct, [FromQuery] string period = "all") => Ok(ApiResponse<LeaderboardPageDto>.Ok(await finance.LeaderboardAsync(query, ct, period, await UserId(ct))));
     [Authorize(Roles = "Admin,SuperAdmin"), HttpPost("admin/affiliate/commissions/{id:guid}/approve")]
