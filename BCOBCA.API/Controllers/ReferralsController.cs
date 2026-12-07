@@ -27,6 +27,8 @@ public sealed class ReferralsController(ReferralService referrals, IAuthService 
     public async Task<IActionResult> HistorySummary(CancellationToken ct) => Ok(ApiResponse<ReferralHistorySummaryDto>.Ok(await referrals.HistorySummaryAsync(await UserId(ct), ct)));
     [Authorize, HttpGet("reward-history")]
     public async Task<IActionResult> RewardHistory([FromQuery] CatalogQuery query, CancellationToken ct) => Ok(ApiResponse<PageResult<ReferralRewardMonthDto>>.Ok(await referrals.RewardHistoryAsync(await UserId(ct), query, ct)));
+    [Authorize, HttpGet("reward-vouchers")]
+    public async Task<IActionResult> RewardVouchers([FromQuery] CatalogQuery query, CancellationToken ct, [FromQuery] string periodType = ReferralProgramRules.MonthlyTop) => Ok(ApiResponse<PageResult<ReferralReceivedVoucherDto>>.Ok(await referrals.ReceivedVouchersAsync(await UserId(ct), query, ct, periodType)));
     [Authorize, HttpGet("rewards")]
     public async Task<IActionResult> Rewards([FromQuery] CatalogQuery query, CancellationToken ct) => Ok(ApiResponse<PageResult<ReferralGrantDto>>.Ok(await referrals.RewardsAsync(await UserId(ct), null, query, ct)));
 }

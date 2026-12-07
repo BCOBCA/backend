@@ -84,6 +84,9 @@ public sealed partial class MarketplaceFinanceFlowTests
             var voucher = await db.Vouchers.SingleAsync(v => v.ReferralRewardGrantId == grant.Id);
             Assert.Equal(500000, voucher.DiscountValue); Assert.Equal(0, voucher.MinOrderAmount);
             Assert.Equal(campaign.OwnerId, voucher.RewardOwnerUserId); Assert.Equal(1, await db.UserVouchers.CountAsync());
+            var rewardedPeriod = await db.Set<ReferralPeriod>().SingleAsync(p => p.Id == campaign.MonthlyId);
+            var notification = await db.Notifications.SingleAsync(n => n.Type == "REFERRAL_REWARD" && n.TargetId == grant.Id);
+            Assert.Equal($"Bạn đã nhận voucher thưởng Top tháng 12/{rewardedPeriod.Month[..4]}", notification.Title);
             await service.CloseAsync(f.Admin.Id, campaign.AnnualId, default);
             Assert.Single(await db.Set<ReferralRewardGrant>().ToArrayAsync());
         });
@@ -125,9 +128,43 @@ public sealed partial class MarketplaceFinanceFlowTests
             var inbox = await member.NotificationsAsync(campaign.OwnerAccountId, new(PageSize: 100), default); Assert.Equal(4, inbox.TotalItems);
             Assert.Equal(2, inbox.Items.Count(n => n.Type == "REFERRAL_RESULT")); Assert.Equal(2, inbox.Items.Count(n => n.Type == "REFERRAL_REWARD"));
             Assert.Equal(2, inbox.Items.Count(n => n.TargetType == "ReferralPeriod")); Assert.Equal(2, inbox.Items.Count(n => n.TargetType == "ReferralRewardGrant"));
+            var monthlyHistory = await service.ReceivedVouchersAsync(campaign.OwnerId, new(PageSize: 20), default, "MONTHLY_TOP");
+            var annualHistory = await service.ReceivedVouchersAsync(campaign.OwnerId, new(PageSize: 20), default, "ANNUAL_RANK");
+            Assert.Single(monthlyHistory.Items); Assert.Equal(14, annualHistory.TotalItems);
+            Assert.All(monthlyHistory.Items, row => { Assert.Equal("MONTHLY_TOP", row.PeriodType); Assert.EndsWith("-12", row.Month); });
+            Assert.All(annualHistory.Items, row => { Assert.Equal("ANNUAL_RANK", row.PeriodType); Assert.Equal(4, row.Month.Length); });
+            Assert.Empty(monthlyHistory.Items.Select(row => row.Voucher.Id).Intersect(annualHistory.Items.Select(row => row.Voucher.Id)));
             var history = await service.RewardHistoryAsync(campaign.OwnerId, new(PageSize: 20), default);
             Assert.Equal(7500000, history.Items.Sum(r => r.TotalValue)); Assert.Equal(15, history.Items.SelectMany(r => r.Grants).Sum(g => g.Vouchers!.Count));
             Assert.Equal(0, await db.Set<AffiliateWalletTransaction>().CountAsync());
+        });
+    }
+
+    [Fact]
+    public async Task ReceivedReferralVouchersPaginateTwentyIndividualUnitsWithoutLeakingOtherOwners()
+    {
+        await SellerVerificationTests.WithDatabase(async options =>
+        {
+            await using var db = new ApplicationDbContext(options); var fixture = new Fixture(db); await fixture.Initialize();
+            var campaign = await RewardDeliverySetup(db, fixture, 1, true); var service = RewardDeliveryService(db);
+            var period = await db.Set<ReferralPeriod>().SingleAsync(p => p.Id == campaign.MonthlyId);
+            var config = JsonNode.Parse(period.ConfigurationJson)!.AsObject();
+            var top = config["topRewards"]!.AsArray()[0]!;
+            top["reward"]!["quantity"] = 21;
+            top["rewards"] = new JsonArray(top["reward"]!.DeepClone());
+            config["budget"] = 11000000;
+            period.ConfigurationJson = config.ToJsonString();
+            await db.SaveChangesAsync(); db.ChangeTracker.Clear();
+            await service.CloseAsync(fixture.Admin.Id, campaign.MonthlyId!.Value, default);
+            await ApproveFrozenAwardsForTest(service, fixture.Admin.Id);
+            Assert.True(await service.IssueOneAsync(default));
+            var first = await service.ReceivedVouchersAsync(campaign.OwnerId, new(Page: 1, PageSize: 20), default);
+            var second = await service.ReceivedVouchersAsync(campaign.OwnerId, new(Page: 2, PageSize: 20), default);
+            Assert.Equal(21, first.TotalItems); Assert.Equal(20, first.Items.Count); Assert.Single(second.Items);
+            Assert.Equal(21, first.Items.Concat(second.Items).Select(row => row.Voucher.Id).Distinct().Count());
+            Assert.All(first.Items, row => { Assert.Equal(period.Month, row.Month); Assert.Equal("AVAILABLE", row.Voucher.Status); Assert.Equal(1, row.Position); });
+            Assert.Empty((await service.ReceivedVouchersAsync(campaign.OtherUserId, new(PageSize: 20), default)).Items);
+            Assert.Empty((await service.ReceivedVouchersAsync(campaign.OwnerId, new(PageSize: 20), default, "ANNUAL_RANK")).Items);
         });
     }
 

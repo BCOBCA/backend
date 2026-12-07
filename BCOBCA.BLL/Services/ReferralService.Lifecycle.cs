@@ -162,7 +162,9 @@ public sealed partial class ReferralService
             grant.Status = "ISSUED"; grant.Attempts++; grant.Error = null; grant.IssuedAt = now;
             grant.ExpiresAt = rewards.Select(r => r.ValidDays).Distinct().Count() == 1 ? now.AddDays(rewards[0].ValidDays) : null;
             var accountId = await store.Set<User>().Where(u => u.Id == grant.UserId).Select(u => u.AccountId).SingleAsync(ct);
-            store.Set<Notification>().Add(new() { RecipientAccountId = accountId, Type = "REFERRAL_REWARD", Title = grant.Type is "RANK" or "ANNUAL_RANK" ? "Bạn đã nhận bộ voucher thưởng hạng" : "Bạn đã nhận voucher thưởng Top", Body = $"{unitIndex} voucher đã có trong kho voucher của bạn. Xem giá trị và hạn sử dụng của từng mã.", TargetType = "ReferralRewardGrant", TargetId = grant.Id, CreatedAt = now });
+            var period = await Period(grant.PeriodId, ct);
+            var title = grant.Type is "RANK" or "ANNUAL_RANK" ? "Bạn đã nhận bộ voucher thưởng hạng" : $"Bạn đã nhận voucher thưởng Top tháng {period.Month[5..]}/{period.Month[..4]}";
+            store.Set<Notification>().Add(new() { RecipientAccountId = accountId, Type = "REFERRAL_REWARD", Title = title, Body = $"{unitIndex} voucher đã có trong kho voucher của bạn. Xem giá trị và hạn sử dụng của từng mã.", TargetType = "ReferralRewardGrant", TargetId = grant.Id, CreatedAt = now });
             Audit(null, "ISSUE_REFERRAL_REWARD", grant.Id, new { Quantity = unitIndex, Value = RewardValue(rewards), ExpiresAt = grant.ExpiresAt });
             await store.SaveChangesAsync(ct); await tx.CommitAsync(ct); return true;
         }

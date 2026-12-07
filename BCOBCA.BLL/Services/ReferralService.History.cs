@@ -30,14 +30,14 @@ public sealed partial class ReferralService
             rewards, rewards.Sum(r => r.Value * r.Quantity), grant.IssuedAt, ApprovedAt: grant.ApprovedAt, ApprovedByAccountId: admin ? grant.ApprovedByAccountId : null);
     }
 
-    private async Task<Dictionary<Guid, IReadOnlyList<ReferralVoucherUnitDto>>> RewardVoucherUnits(IReadOnlyList<ReferralRewardGrant> grants, CancellationToken ct)
+    private async Task<Dictionary<Guid, IReadOnlyList<ReferralVoucherUnitDto>>> RewardVoucherUnits(IReadOnlyList<ReferralRewardGrant> grants, CancellationToken ct, Guid[]? selectedVoucherIds = null)
     {
         var ids = grants.Select(g => g.Id).ToArray();
         if (ids.Length == 0) return [];
         // Tie both voucher ownership and claim/usage ownership to the grant owner, never to a caller-supplied user identifier.
         var vouchers = await (from voucher in store.Set<Voucher>().AsNoTracking()
             join grant in store.Set<ReferralRewardGrant>() on voucher.ReferralRewardGrantId equals grant.Id
-            where ids.Contains(grant.Id) && voucher.RewardOwnerUserId == grant.UserId
+            where ids.Contains(grant.Id) && voucher.RewardOwnerUserId == grant.UserId && (selectedVoucherIds == null || selectedVoucherIds.Contains(voucher.Id))
             select new { Voucher = voucher, grant.UserId }).ToArrayAsync(ct);
         var voucherIds = vouchers.Select(v => v.Voucher.Id).ToArray();
         var claims = await store.Set<UserVoucher>().AsNoTracking().Where(v => voucherIds.Contains(v.VoucherId)).ToArrayAsync(ct);
@@ -60,6 +60,25 @@ public sealed partial class ReferralService
             return new ReferralVoucherUnitDto(voucher.Id, voucher.Code, status, voucher.ExpiresAt, used ? claim?.UsedAt ?? applied?.CreatedAt : null,
                 value, voucher.DiscountType, voucher.DiscountValue, voucher.MaxDiscount, voucher.MinOrderAmount);
         }).ToArray());
+    }
+
+    public async Task<PageResult<ReferralReceivedVoucherDto>> ReceivedVouchersAsync(Guid userId, CatalogQuery query, CancellationToken ct, string periodType = ReferralProgramRules.MonthlyTop)
+    {
+        ReferralProgramRules.ValidatePeriodType(periodType);
+        var source = from voucher in store.Set<Voucher>().AsNoTracking()
+            join grant in store.Set<ReferralRewardGrant>() on voucher.ReferralRewardGrantId equals grant.Id
+            join period in store.Set<ReferralPeriod>() on grant.PeriodId equals period.Id
+            join result in store.Set<ReferralResult>() on grant.ResultId equals result.Id
+            where voucher.RewardOwnerUserId == userId && grant.UserId == userId && result.UserId == userId
+                && result.PeriodId == period.Id && period.Status == "CLOSED" && period.PeriodType == periodType && grant.IssuedAt != null
+            orderby grant.IssuedAt descending, voucher.Id
+            select new { Voucher = voucher, Grant = grant, Period = period, Result = result };
+        var page = await Page(source, query, ct);
+        var grants = page.Items.Select(row => row.Grant).DistinctBy(g => g.Id).ToArray();
+        var units = await RewardVoucherUnits(grants, ct, page.Items.Select(row => row.Voucher.Id).ToArray());
+        return new(page.Items.Select(row => new ReferralReceivedVoucherDto(row.Grant.IssuedAt!.Value, row.Period.Month, row.Period.PeriodType,
+            row.Grant.Type, row.Result.Position, Read<ReferralEntryDto>(row.Result.SnapshotJson).RankName, row.Voucher.Description,
+            units[row.Grant.Id].Single(v => v.Id == row.Voucher.Id))).ToArray(), page.Page, page.PageSize, page.TotalItems);
     }
 
     public async Task<PageResult<ReferralRewardMonthDto>> RewardHistoryAsync(Guid userId, CatalogQuery query, CancellationToken ct)

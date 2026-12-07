@@ -37,6 +37,9 @@ public sealed partial class MarketplaceFinanceFlowTests
             var units = actual.Grants.SelectMany(g => g.Vouchers!).ToDictionary(v => v.Id);
             Assert.Equal("USED", units[vouchers[0].Id].Status); Assert.NotNull(units[vouchers[0].Id].UsedAt);
             Assert.Equal("EXPIRED", units[vouchers[1].Id].Status); Assert.Equal("HELD", units[vouchers[2].Id].Status); Assert.Equal("REVOKED", units[vouchers[3].Id].Status);
+            var flatHistory = await service.ReceivedVouchersAsync(owner.Id, new(PageSize: 20), default, "LEGACY_MONTHLY");
+            Assert.Equal(4, flatHistory.TotalItems);
+            Assert.All(flatHistory.Items, row => Assert.Equal(units[row.Voucher.Id].Status, row.Voucher.Status));
             Assert.All(actual.Grants, grant => { Assert.Equal(2, grant.Rank); Assert.Equal(1, grant.Position); Assert.Equal(1, grant.SuccessfulReferrals); Assert.Null(grant.Error); });
             Assert.Equal(10000, units[vouchers[0].Id].MinOrderAmount); Assert.Equal("FIXED", units[vouchers[0].Id].DiscountType);
             var summary = await service.HistorySummaryAsync(owner.Id, default); Assert.Equal(1, summary.Total); Assert.Equal(1, summary.Qualified); Assert.Equal(0, summary.Pending);
