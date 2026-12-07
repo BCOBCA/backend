@@ -5,5 +5,5 @@ namespace BCOBCA.BLL.Interfaces;
 
 public interface IAffiliateCatalogService
 {
-    Task<PageResult<AffiliateProductDto>> ProductsAsync(Guid userId, CatalogQuery query, CancellationToken ct);
+    Task<PageResult<AffiliateProductDto>> ProductsAsync(Guid? userId, CatalogQuery query, CancellationToken ct);
 }

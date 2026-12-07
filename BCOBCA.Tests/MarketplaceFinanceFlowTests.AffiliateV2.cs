@@ -12,6 +12,40 @@ namespace BCOBCA.Tests;
 public sealed partial class MarketplaceFinanceFlowTests
 {
     [Fact]
+    public async Task GuestsBrowseOnlyEligibleAffiliateProductsWithoutPersonalSelectionsOrWrites()
+    {
+        await SellerVerificationTests.WithDatabase(async options =>
+        {
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            var original = await db.Products.SingleAsync(); original.Name = "Alpha";
+            var other = new Product { Name = "Zulu", Slug = "guest-affiliate-zulu", SKU = "GUEST-ZULU", StoreId = f.Shop.Id, BrandId = f.Brand.Id, CategoryId = original.CategoryId, BasePrice = 200000, Status = 1 };
+            var disabled = new Product { Name = "Disabled", Slug = "guest-affiliate-disabled", SKU = "GUEST-DISABLED", StoreId = f.Shop.Id, BrandId = f.Brand.Id, CategoryId = original.CategoryId, BasePrice = 1000, Status = 1 };
+            db.AddRange(other, disabled, new ProductVariant { ProductId = other.Id, SKU = "GUEST-ZULU-V", VariantName = "Default", Price = 200000, StockQuantity = 5, IsActive = true });
+            await db.SaveChangesAsync(); db.ChangeTracker.Clear();
+            var management = new AffiliateManagementService(f.Repo);
+            await management.EnrollAsync(f.Owner.Id, f.Product.Id, new(true, .1m, 0), default);
+            await management.EnrollAsync(f.Owner.Id, other.Id, new(true, .05m, 0), default);
+            var affiliate = await AddProductAffiliate(db, "GUEST-CATALOG-OWNER");
+            await new AffiliateSelectionService(f.Repo).SetAsync(affiliate.User.Id, f.Product.Id, true, default);
+            var service = new AffiliateCatalogService(f.Repo, new ConfigurationBuilder().Build());
+            var first = await service.ProductsAsync(null, new(Program: "v2", Sort: "price-asc", PageSize: 1), default);
+            var second = await service.ProductsAsync(null, new(Program: "v2", Sort: "price-asc", Page: 2, PageSize: 1), default);
+            Assert.Equal(2, first.TotalItems); Assert.Equal(f.Product.Id, Assert.Single(first.Items).Id);
+            Assert.False(first.Items[0].IsAdded); Assert.Equal(.1m, first.Items[0].CommissionRate); Assert.Equal(10000m, first.Items[0].EstimatedCommission);
+            Assert.Equal(other.Id, Assert.Single(second.Items).Id); Assert.False(second.Items[0].IsAdded);
+            var filtered = await service.ProductsAsync(null, new(Program: "v2", Search: "Zulu", CategoryId: original.CategoryId), default);
+            Assert.Equal(other.Id, Assert.Single(filtered.Items).Id);
+            Assert.Empty((await service.ProductsAsync(null, new(Program: "v2", Search: "Disabled"), default)).Items);
+            var member = await service.ProductsAsync(affiliate.User.Id, new(Program: "v2"), default);
+            Assert.True(member.Items.Single(product => product.Id == f.Product.Id).IsAdded);
+            Assert.Equal(1, await db.Set<AffiliateSelection>().CountAsync()); Assert.Empty(await db.Set<AffiliateCommission>().ToArrayAsync());
+            var held = await db.Products.SingleAsync(p => p.Id == f.Product.Id); held.AffiliateSuspended = true;
+            await db.SaveChangesAsync(); db.ChangeTracker.Clear();
+            Assert.Empty((await service.ProductsAsync(null, new(Program: "v2", Search: "Alpha"), default)).Items);
+        });
+    }
+
+    [Fact]
     public async Task SellerAffiliateProductSortingRunsBeforePaginationAndRetainsStoreOwnership()
     {
         await SellerVerificationTests.WithDatabase(async options =>

@@ -10,17 +10,18 @@ namespace BCOBCA.BLL.Services;
 
 public sealed class AffiliateCatalogService(ICommerceStore store, IConfiguration? config = null) : IAffiliateCatalogService
 {
-    public async Task<PageResult<AffiliateProductDto>> ProductsAsync(Guid userId, CatalogQuery query, CancellationToken ct)
+    public async Task<PageResult<AffiliateProductDto>> ProductsAsync(Guid? userId, CatalogQuery query, CancellationToken ct)
     {
         if (query.Program == "v2" && (config is null || !AffiliateV2Rules.Active(config, DateTimeOffset.UtcNow)))
             throw new BusinessException("Chương trình Affiliate sản phẩm mới chưa được kích hoạt.", 503);
         var (page, size) = CatalogService.Paging(query);
+        if (userId is null) return await ProductProgramAsync(null, query, ct);
         if (!await (from affiliate in store.Set<AffiliateProfile>() join user in store.Set<User>() on affiliate.UserId equals user.Id
             join account in store.Set<Account>() on user.AccountId equals account.Id
             where user.Id == userId && affiliate.Status == "ACTIVE" && account.Status == 1 select affiliate.Id).AnyAsync(ct))
             throw new BusinessException("Affiliate chưa hoạt động", 409);
         if (config is not null && AffiliateV2Rules.Active(config, DateTimeOffset.UtcNow)) return await ProductProgramAsync(userId, query, ct);
-        var rank = await LoyaltyQueries.AffiliateRankAsync(store, userId, ct);
+        var rank = await LoyaltyQueries.AffiliateRankAsync(store, userId.Value, ct);
         var source = ProductCatalogScope.Available(store).Where(p => p.AffiliateEnabled);
         var categories = query.CategoryId is not null || !string.IsNullOrWhiteSpace(query.Search)
             ? CategoryTree.Active(await store.Set<Category>().AsNoTracking().ToListAsync(ct)) : [];
@@ -70,7 +71,7 @@ public sealed class AffiliateCatalogService(ICommerceStore store, IConfiguration
         return new(result, page, size, total);
     }
 
-    private async Task<PageResult<AffiliateProductDto>> ProductProgramAsync(Guid userId, CatalogQuery query, CancellationToken ct)
+    private async Task<PageResult<AffiliateProductDto>> ProductProgramAsync(Guid? userId, CatalogQuery query, CancellationToken ct)
     {
         var (page, size) = CatalogService.Paging(query);
         var source = ProductAffiliateScope.Available(store);
@@ -90,7 +91,7 @@ public sealed class AffiliateCatalogService(ICommerceStore store, IConfiguration
         var result = new List<AffiliateProductDto>();
         foreach (var product in products)
         {
-            var added = await (from s in store.Set<AffiliateSelection>() join profile in store.Set<AffiliateProfile>() on s.AffiliateProfileId equals profile.Id
+            var added = userId is not null && await (from s in store.Set<AffiliateSelection>() join profile in store.Set<AffiliateProfile>() on s.AffiliateProfileId equals profile.Id
                 where profile.UserId == userId && s.ProductId == product.Id && s.RemovedAt == null select s.Id).AnyAsync(ct);
             result.Add(await AffiliateProductProjection.ProjectAsync(store, product, added, ct));
         }
