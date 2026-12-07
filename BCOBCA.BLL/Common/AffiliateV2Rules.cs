@@ -6,7 +6,9 @@ public static class AffiliateV2Rules
 {
     public const string Policy = "PRODUCT_AFFILIATE_V2";
     public static bool Active(IConfiguration config, DateTimeOffset now)
-        => DateTimeOffset.TryParse(config["Affiliate:V2:EffectiveAt"], out var at) && now >= at;
+        // The product program is open by default; retain explicitly scheduled legacy cutovers.
+        => string.IsNullOrWhiteSpace(config["Affiliate:V2:EffectiveAt"])
+            || DateTimeOffset.TryParse(config["Affiliate:V2:EffectiveAt"], out var at) && now >= at;
     public static decimal Money(decimal value) => decimal.Round(value, 2, MidpointRounding.AwayFromZero);
     public static void ValidateRate(decimal shop, decimal platform = 0)
     {

@@ -69,18 +69,25 @@ public sealed partial class MarketplaceFinanceFlowTests
     }
 
     [Fact]
-    public async Task ExplicitProductProgramCatalogAndSelectionsFailClosedBeforeActivation()
+    public async Task ProductProgramCatalogAndSelectionsWorkWithoutActivationConfiguration()
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
             await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
             var affiliate = await AddProductAffiliate(db, "PRODUCT-OFF"); var off = new ConfigurationBuilder().Build();
+            var management = new AffiliateManagementService(f.Repo);
+            await management.EnrollAsync(f.Owner.Id, f.Product.Id, new(true, .1m, 0), default);
             var catalog = new AffiliateCatalogService(f.Repo, off);
-            var error = await Assert.ThrowsAsync<BusinessException>(() => catalog.ProductsAsync(affiliate.User.Id, new(Program: "v2"), default));
-            Assert.Equal(503, error.StatusCode);
+            Assert.Equal(f.Product.Id, Assert.Single((await catalog.ProductsAsync(affiliate.User.Id, new(Program: "v2"), default)).Items).Id);
             var selections = new AffiliateSelectionService(f.Repo, off);
-            Assert.Equal(503, (await Assert.ThrowsAsync<BusinessException>(() => selections.ListAsync(affiliate.User.Id, new(), default))).StatusCode);
-            Assert.Equal(503, (await Assert.ThrowsAsync<BusinessException>(() => selections.SetAsync(affiliate.User.Id, f.Product.Id, true, default))).StatusCode);
+            Assert.Empty((await selections.ListAsync(affiliate.User.Id, new(), default)).Items);
+            await selections.SetAsync(affiliate.User.Id, f.Product.Id, true, default);
+            Assert.Equal(f.Product.Id, Assert.Single((await selections.ListAsync(affiliate.User.Id, new(), default)).Items).Id);
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?> { ["App:PublicUrl"] = "https://example.test" }).Build();
+            var links = new AffiliateLinkService(f.Repo, config);
+            var link = await links.CreateAsync(affiliate.User.Id, f.Product.Id, default);
+            Assert.DoesNotContain("&ref=", link.Url);
+            Assert.False(string.IsNullOrWhiteSpace((await links.TrackAsync(link.Code, null, null, default)).Token));
         });
     }
     [Theory]

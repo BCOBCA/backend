@@ -35,6 +35,7 @@ public sealed class ProductAffiliateFlowTests
             var config = new ConfigurationBuilder().AddEnvironmentVariables().AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["App:PublicUrl"] = "https://shop.example.test", ["Affiliate:AttributionDays"] = "30", ["Affiliate:ApprovalHoldDays"] = "0",
+                ["Affiliate:V2:EffectiveAt"] = "9999-01-01T00:00:00Z", // Exercise historical legacy attribution explicitly.
                 ["Membership:SpendPerPoint"] = "10000", ["Checkout:ShippingFee"] = "20000", ["Settlement:PlatformFeeRate"] = "0.1",
                 ["Security:BankDataKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
             }).Build();

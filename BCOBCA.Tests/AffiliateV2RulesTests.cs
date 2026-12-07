@@ -15,10 +15,10 @@ public sealed class AffiliateV2RulesTests
         Assert.Equal(.05m, amounts.PlatformAmount);
     }
     [Fact]
-    public void ActivationIsExplicitAndDateBound()
+    public void ProductProgramIsOpenByDefaultAndRespectsExplicitLegacyCutovers()
     {
         var empty = new ConfigurationBuilder().Build();
-        Assert.False(AffiliateV2Rules.Active(empty, DateTimeOffset.UtcNow));
+        Assert.True(AffiliateV2Rules.Active(empty, DateTimeOffset.UtcNow));
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Affiliate:V2:EffectiveAt"] = "2027-01-01T00:00:00Z" }).Build();
         Assert.False(AffiliateV2Rules.Active(config, new DateTimeOffset(2026, 12, 31, 23, 59, 59, TimeSpan.Zero)));
         Assert.True(AffiliateV2Rules.Active(config, new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero)));

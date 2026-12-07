@@ -32,9 +32,15 @@ Apply both migrations through the normal deployment process after backup:
 Historical balances and snapshots are not recalculated. New columns default
 to legacy-safe values. Do not downgrade after V2 financial activity exists.
 
-Set `Affiliate__V2__EffectiveAt` to the approved UTC cutover. Optional
+The product Affiliate program is open by default when `Affiliate__V2__EffectiveAt`
+is absent/empty. Existing explicit UTC cutover schedules remain supported for
+legacy deployments; they are not required for normal operation. Optional
 `Affiliate__V2__AttributionDays` defaults to7 (valid range1..90).
-New clients request `program=v2`; offers/links fail closed before activation.
+New clients request `program=v2`; an explicitly scheduled future cutover still
+keeps the new offers/links closed until that time.
+Default-open regression: 12 focused tests passed on isolated PostgreSQL port55439,
+including catalog/selections/link creation/tracking without activation settings,
+product enrollment rules, commission arithmetic, and explicit legacy flow.
 Keep `App__PublicUrl` aligned with the actual frontend domain/deep link.
 Shops must confirm V2 enrollment/rates; legacy caps are not shop commitments.
 Admin must configure and publish real referral rewards/budgets and sponsors.
