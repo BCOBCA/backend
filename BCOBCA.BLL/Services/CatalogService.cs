@@ -53,7 +53,9 @@ public sealed class CatalogService(ICommerceStore store) : ICatalogService
             store.Set<ProductVariant>().Where(v => v.ProductId == p.Id && v.IsActive).OrderByDescending(v => v.StockQuantity > v.ReservedQuantity).ThenBy(v => v.SalePrice ?? v.Price).ThenBy(v => v.Id).Select(v => v.SalePrice).FirstOrDefault(), false,
             store.Set<ProductVariant>().Where(v => v.ProductId == p.Id && v.IsActive).OrderByDescending(v => v.StockQuantity > v.ReservedQuantity).ThenBy(v => v.SalePrice ?? v.Price).ThenBy(v => v.Id).Select(v => (Guid?)v.Id).FirstOrDefault(),
             store.Set<ProductVariant>().Where(v => v.ProductId == p.Id && v.IsActive).Sum(v => v.StockQuantity - v.ReservedQuantity),
-            userId != null && store.Set<ProductFavorite>().Any(f => f.UserId == userId && f.ProductId == p.Id), null, null, null, p.SKU, null, p.StoreId));
+            userId != null && store.Set<ProductFavorite>().Any(f => f.UserId == userId && f.ProductId == p.Id), null, null, null, p.SKU, null, p.StoreId,
+            store.Set<ProductReview>().Where(r => r.ProductId == p.Id && r.Status == 1).Select(r => (double?)r.Rating).Average(),
+            store.Set<ProductReview>().Count(r => r.ProductId == p.Id && r.Status == 1)));
 
     public async Task<PageResult<CatalogItemDto>> ProductsAsync(CatalogQuery query, CancellationToken ct, Guid? userId = null)
     {
