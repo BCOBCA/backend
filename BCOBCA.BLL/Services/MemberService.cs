@@ -10,7 +10,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace BCOBCA.BLL.Services;
 
-public sealed class MemberService(ICommerceStore store, IConfiguration? configuration = null) : IMemberService
+public sealed partial class MemberService(ICommerceStore store, IConfiguration? configuration = null) : IMemberService
 {
     private static async Task<PageResult<T>> PageAsync<T>(IQueryable<T> source, CatalogQuery query, CancellationToken ct)
     {
@@ -68,18 +68,20 @@ public sealed class MemberService(ICommerceStore store, IConfiguration? configur
         if (scope is not ("ALL" or "PLATFORM" or "SHOP")) throw new BusinessException("Phạm vi voucher không hợp lệ.", 400);
         if (scope == "PLATFORM" && query.StoreId != null) throw new BusinessException("Voucher sàn không thể lọc theo cửa hàng.", 400);
         var now = DateTimeOffset.UtcNow;
-        var source = store.Set<Voucher>().AsNoTracking();
-        if (scope == "PLATFORM") source = source.Where(voucher => voucher.StoreId == null);
-        else if (scope == "SHOP") source = source.Where(voucher => voucher.StoreId != null);
-        return await PageAsync(source.Where(x => x.RewardOwnerUserId == null && x.ReferralRewardGrantId == null && (x.Status == "ACTIVE" || x.Status == "MEMBER_OFFER" && (x.PointCost > 0 || x.MinLevel > 1 || x.DiscountType == "SHIPPING")) && x.StartsAt <= now && x.ExpiresAt > now
+        return await PageAsync(AvailableVouchers(userId, query, now).Where(x => scope == "ALL" || (scope == "PLATFORM" ? x.StoreId == null : x.StoreId != null))
+            .OrderBy(x => x.ExpiresAt).ThenBy(x => x.Id).Select(x => new VoucherDto(x.Id, x.Code, x.Code, x.Description, x.DiscountType, x.DiscountValue, x.MaxDiscount, x.MinOrderAmount, x.ExpiresAt,
+                store.Set<UserVoucher>().Any(v => v.UserId == userId && v.VoucherId == x.Id), x.PointCost, x.MinLevel, x.IsFlashSale,
+                x.StoreId, store.Set<Store>().Where(s => s.Id == x.StoreId).Select(s => s.Name).FirstOrDefault())), query, ct);
+    }
+
+    private IQueryable<Voucher> AvailableVouchers(Guid? userId, CatalogQuery query, DateTimeOffset now)
+    {
+        return store.Set<Voucher>().AsNoTracking().Where(x => x.RewardOwnerUserId == null && x.ReferralRewardGrantId == null && (x.Status == "ACTIVE" || x.Status == "MEMBER_OFFER" && (x.PointCost > 0 || x.MinLevel > 1 || x.DiscountType == "SHIPPING")) && x.StartsAt <= now && x.ExpiresAt > now
                 && (x.UsageLimit == null || (x.PointCost > 0 ? store.Set<UserVoucher>().Count(v => v.VoucherId == x.Id) : store.Set<VoucherUsage>().Count(u => u.VoucherId == x.Id && u.Status == "APPLIED")) < x.UsageLimit || store.Set<UserVoucher>().Any(v => v.UserId == userId && v.VoucherId == x.Id))
                 && store.Set<VoucherUsage>().Count(u => u.VoucherId == x.Id && u.UserId == userId && u.Status == "APPLIED") < x.PerUserLimit
                 && (query.Status != "UNCLAIMED" || !store.Set<UserVoucher>().Any(v => v.UserId == userId && v.VoucherId == x.Id))
                 && (query.StoreId == null || x.StoreId == query.StoreId)
-                && (x.StoreId == null || store.Set<Store>().Any(s => s.Id == x.StoreId && s.Status == 1 && s.StoreType == 1 && s.DeletedAt == null)))
-            .OrderBy(x => x.ExpiresAt).ThenBy(x => x.Id).Select(x => new VoucherDto(x.Id, x.Code, x.Code, x.Description, x.DiscountType, x.DiscountValue, x.MaxDiscount, x.MinOrderAmount, x.ExpiresAt,
-                store.Set<UserVoucher>().Any(v => v.UserId == userId && v.VoucherId == x.Id), x.PointCost, x.MinLevel, x.IsFlashSale,
-                x.StoreId, store.Set<Store>().Where(s => s.Id == x.StoreId).Select(s => s.Name).FirstOrDefault())), query, ct);
+                && (x.StoreId == null || store.Set<Store>().Any(s => s.Id == x.StoreId && s.Status == 1 && s.StoreType == 1 && s.DeletedAt == null)));
     }
 
     public async Task<PageResult<OwnedVoucherDto>> MyVouchersAsync(Guid userId, CatalogQuery query, CancellationToken ct)
