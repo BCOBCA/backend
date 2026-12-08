@@ -10,7 +10,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace BCOBCA.BLL.Services;
 
-public sealed partial class MemberService(ICommerceStore store, IConfiguration? configuration = null) : IMemberService
+public sealed class MemberService(ICommerceStore store, IConfiguration? configuration = null) : IMemberService
 {
     private static async Task<PageResult<T>> PageAsync<T>(IQueryable<T> source, CatalogQuery query, CancellationToken ct)
     {

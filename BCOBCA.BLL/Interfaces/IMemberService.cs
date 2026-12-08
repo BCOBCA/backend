@@ -10,8 +10,6 @@ public interface IMemberService
     Task<CheckInProgramDto> CheckInProgramAsync(CancellationToken ct);
     Task<PageResult<PointDto>> PointsAsync(Guid userId, CatalogQuery query, CancellationToken ct);
     Task<PageResult<VoucherDto>> VouchersAsync(Guid? userId, CatalogQuery query, CancellationToken ct, string scope = "ALL");
-    Task<PageResult<ShopProductVoucherDto>> ProductOffersAsync(Guid? userId, VoucherOffersQuery query, CancellationToken ct);
-    Task<VoucherProductsDto> VoucherProductsAsync(Guid? userId, Guid id, VoucherProductsQuery query, CancellationToken ct);
     Task<PageResult<OwnedVoucherDto>> MyVouchersAsync(Guid userId, CatalogQuery query, CancellationToken ct);
     Task ClaimAsync(Guid userId, Guid voucherId, CancellationToken ct);
     Task<PageResult<CatalogItemDto>> FavoritesAsync(Guid userId, CatalogQuery query, CancellationToken ct);
