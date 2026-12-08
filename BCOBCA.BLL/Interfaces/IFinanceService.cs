@@ -18,4 +18,6 @@ public interface IFinanceService
     Task SetWithdrawalStatusAsync(Guid accountId, Guid id, WithdrawalStatusRequest input, CancellationToken ct);
     Task<BankDetailsDto> BankDetailsAsync(Guid accountId, Guid id, CancellationToken ct);
     Task<PageResult<WithdrawalDto>> AdminUserWithdrawalsAsync(Guid accountId, CatalogQuery query, CancellationToken ct);
+    Task SaveWithdrawalProofAsync(Guid accountId, Guid id, WithdrawalProofRequest input, CancellationToken ct);
+    Task<WithdrawalProofDto> WithdrawalProofAsync(Guid accountId, Guid id, CancellationToken ct);
 }

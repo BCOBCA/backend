@@ -41,6 +41,8 @@ public sealed partial class UserWalletService
             IdempotencyKey = idempotencyKey, RequestHash = hash, Status = "PENDING", RequestedAt = DateTimeOffset.UtcNow };
         UserWalletLedger.Debit(store, wallet, input.Amount, "WITHDRAWAL_HOLD", "Withdrawal", request.Id);
         store.Set<AffiliateWithdrawal>().Add(request);
+        var admins = await store.Set<Account>().Where(a => a.Status == 1 && (a.Role == "Admin" || a.Role == "SuperAdmin")).Select(a => a.Id).ToArrayAsync(ct);
+        foreach (var admin in admins) await UserNotifications.AddAccountAsync(store, admin, "USER_WITHDRAWAL_REQUESTED", "Có yêu cầu rút tiền mới", $"Yêu cầu #{request.Id.ToString()[..8]}: {request.Amount:N0} VNĐ, thực nhận {request.NetAmount:N0} VNĐ.", "UserWithdrawal", request.Id, ct);
         await store.SaveChangesAsync(ct); await tx.CommitAsync(ct); return request.Id;
     }
     public async Task<PageResult<WithdrawalDto>> WithdrawalsAsync(Guid userId, CatalogQuery query, CancellationToken ct, string period = "all")
@@ -58,7 +60,7 @@ public sealed partial class UserWalletService
         var total = await source.CountAsync(ct);
         var items = await source.OrderByDescending(w => w.RequestedAt).ThenBy(w => w.Id).Skip((page - 1) * size).Take(size)
             .Select(w => new WithdrawalDto(w.Id, w.Amount, w.BankName, w.AccountNumber, w.AccountHolder, w.Status, w.TransactionReference, w.RequestedAt, w.ProcessedAt, w.FeeAmount, w.NetAmount,
-                store.Set<UserWalletTransaction>().Where(t => t.WalletId == w.UserWalletId && t.ReferenceId == w.Id && t.Type == "WITHDRAWAL_HOLD").Select(t => (decimal?)t.BalanceAfter).FirstOrDefault())).ToArrayAsync(ct);
+                store.Set<UserWalletTransaction>().Where(t => t.WalletId == w.UserWalletId && t.ReferenceId == w.Id && t.Type == "WITHDRAWAL_HOLD").Select(t => (decimal?)t.BalanceAfter).FirstOrDefault(), w.RejectionReason, w.ProofUploadedAt != null, w.ConfirmedAt, "", "")).ToArrayAsync(ct);
         return new(items, page, size, total);
     }
 }

@@ -13,6 +13,14 @@ public sealed class AffiliateWithdrawal
     public string AccountHolder { get; set; } = "";
     public string Status { get; set; } = "";
     public string TransactionReference { get; set; } = "";
+    public string RejectionReason { get; set; } = "";
+    public DateTimeOffset? ConfirmedAt { get; set; }
+    public Guid? ConfirmedByAccountId { get; set; }
+    public Guid? ProcessedByAccountId { get; set; }
+    public byte[]? ProofImage { get; set; }
+    public string ProofContentType { get; set; } = "";
+    public DateTimeOffset? ProofUploadedAt { get; set; }
+    public Guid? ProofUploadedByAccountId { get; set; }
     public DateTimeOffset RequestedAt { get; set; }
     public DateTimeOffset? ProcessedAt { get; set; }
     public uint Version { get; set; }

@@ -28,6 +28,9 @@ public sealed class AffiliateWithdrawalConfiguration : IEntityTypeConfiguration<
         builder.Property(x => x.AccountHolder).HasColumnType("varchar(150)").IsRequired();
         builder.Property(x => x.Status).HasColumnType("varchar(30)").IsRequired();
         builder.Property(x => x.TransactionReference).HasColumnType("varchar(150)").IsRequired();
+        builder.Property(x => x.RejectionReason).HasMaxLength(1000).HasDefaultValue("");
+        builder.Property(x => x.ProofImage).HasColumnType("bytea");
+        builder.Property(x => x.ProofContentType).HasMaxLength(30).HasDefaultValue("");
         builder.Property(x => x.RequestedAt).HasColumnType("timestamptz").IsRequired();
         builder.Property(x => x.ProcessedAt).HasColumnType("timestamptz");
         builder.Property(x => x.Version).IsRowVersion();

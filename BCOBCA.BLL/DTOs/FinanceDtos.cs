@@ -1,8 +1,10 @@
 namespace BCOBCA.BLL.DTOs;
 
 public sealed record WithdrawalRequest(decimal Amount, string BankName = "", string AccountNumber = "", string AccountHolder = "", Guid? BankAccountId = null, Guid? ExpectedConfigurationRevision = null);
-public sealed record WithdrawalStatusRequest(string Status, string TransactionReference = "");
-public sealed record WithdrawalDto(Guid Id, decimal Amount, string BankName, string AccountNumber, string AccountHolder, string Status, string TransactionReference, DateTimeOffset RequestedAt, DateTimeOffset? ProcessedAt, decimal FeeAmount = 0, decimal NetAmount = 0, decimal? BalanceAfter = null);
+public sealed record WithdrawalStatusRequest(string Status, string TransactionReference = "", string RejectionReason = "");
+public sealed record WithdrawalProofRequest(string ImageBase64, string ContentType);
+public sealed record WithdrawalProofDto(string ImageBase64, string ContentType, DateTimeOffset UploadedAt);
+public sealed record WithdrawalDto(Guid Id, decimal Amount, string BankName, string AccountNumber, string AccountHolder, string Status, string TransactionReference, DateTimeOffset RequestedAt, DateTimeOffset? ProcessedAt, decimal FeeAmount = 0, decimal NetAmount = 0, decimal? BalanceAfter = null, string RejectionReason = "", bool HasProof = false, DateTimeOffset? ConfirmedAt = null, string UserName = "", string UserEmail = "");
 public sealed record WithdrawalConfigurationDto(decimal FeeAmount, decimal MinimumAmount, decimal MaximumAmount, Guid Revision, DateTimeOffset? UpdatedAt, Guid? UpdatedByAccountId);
 public sealed record UpdateWithdrawalConfigurationRequest(decimal? FeeAmount, decimal? MinimumAmount, decimal? MaximumAmount, Guid? ExpectedRevision);
 public sealed record AffiliateBankAccountDto(Guid Id, string BankName, string AccountNumber, string AccountHolder);

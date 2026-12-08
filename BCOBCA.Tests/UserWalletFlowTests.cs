@@ -94,14 +94,15 @@ public sealed partial class UserWalletFlowTests
             Assert.Single(list.Items); Assert.DoesNotContain("0123456789", list.Items[0].AccountNumber);
             Assert.Empty((await service.WithdrawalsAsync(seeded.Other, new CatalogQuery(), default)).Items);
             var finance = new FinanceService(new CommerceStore(db), Config);
-            await finance.SetWithdrawalStatusAsync(admin.Id, requestId, new("REJECTED"), default);
-            await finance.SetWithdrawalStatusAsync(admin.Id, requestId, new("REJECTED"), default);
+            await finance.SetWithdrawalStatusAsync(admin.Id, requestId, new("REJECTED", RejectionReason: "Thông tin cần kiểm tra lại"), default);
+            await finance.SetWithdrawalStatusAsync(admin.Id, requestId, new("REJECTED", RejectionReason: "Thông tin cần kiểm tra lại"), default);
             snapshot = await service.GetAsync(seeded.User, default);
             Assert.Equal(500, snapshot.AvailableBalance); Assert.Equal(0, snapshot.PendingBalance);
             Assert.Equal(500, (await db.Set<AffiliateWallet>().SingleAsync(w => w.Id == seeded.Source)).AvailableBalance);
             Assert.Single(await db.Set<UserWalletTransaction>().Where(t => t.ReferenceId == requestId && t.Type == "WITHDRAWAL_RELEASE").ToArrayAsync());
             var paidId = await service.WithdrawAsync(seeded.User, "withdrawal-paid", input with { Amount = 200 }, default);
             await finance.SetWithdrawalStatusAsync(admin.Id, paidId, new("APPROVED"), default);
+            await finance.SaveWithdrawalProofAsync(admin.Id, paidId, Proof, default);
             await finance.SetWithdrawalStatusAsync(admin.Id, paidId, new("PAID", "USER-WALLET-PAYOUT"), default);
             snapshot = await service.GetAsync(seeded.User, default);
             Assert.Equal(300, snapshot.AvailableBalance); Assert.Equal(0, snapshot.PendingBalance);

@@ -22,9 +22,10 @@ public sealed partial class UserWalletFlowTests
             var pending = await service.WithdrawAsync(data.User, "unified-pending", new(300, "VCB", "0123456789", "NGUYEN VAN A", ExpectedConfigurationRevision: settings.Revision), default);
             var rejected = await service.WithdrawAsync(data.User, "unified-rejected", new(200, "VCB", "0123456789", "NGUYEN VAN A", ExpectedConfigurationRevision: settings.Revision), default);
             var finance = new FinanceService(new BCOBCA.DAL.Repositories.CommerceStore(db), Config);
-            await finance.SetWithdrawalStatusAsync(admin.Id, rejected, new("REJECTED"), default);
+            await finance.SetWithdrawalStatusAsync(admin.Id, rejected, new("REJECTED", RejectionReason: "Thông tin cần kiểm tra lại"), default);
             var paid = await service.WithdrawAsync(data.User, "unified-paid", new(200, "VCB", "0123456789", "NGUYEN VAN A", ExpectedConfigurationRevision: settings.Revision), default);
             await finance.SetWithdrawalStatusAsync(admin.Id, paid, new("APPROVED"), default);
+            await finance.SaveWithdrawalProofAsync(admin.Id, paid, Proof, default);
             await finance.SetWithdrawalStatusAsync(admin.Id, paid, new("PAID", "UNIFIED-BANK-PAID"), default);
             var ledgerCount = await db.Set<UserWalletTransaction>().CountAsync();
             var history = await service.HistoryAsync(data.User, new(PageSize: 20), default);

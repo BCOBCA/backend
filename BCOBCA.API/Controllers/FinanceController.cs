@@ -30,5 +30,9 @@ public sealed class FinanceController(IFinanceService finance, IAuthService auth
     [Authorize(Roles = "Admin,SuperAdmin"), HttpPut("admin/affiliate/withdrawals/{id:guid}/status"), HttpPut("admin/wallet/withdrawals/{id:guid}/status")]
     public async Task<IActionResult> WithdrawalStatus(Guid id, WithdrawalStatusRequest input, CancellationToken ct) { await finance.SetWithdrawalStatusAsync(AccountId, id, input, ct); return Ok(ApiResponse<object>.Ok(new { })); }
     [Authorize(Roles = "Admin,SuperAdmin"), HttpGet("admin/affiliate/withdrawals/{id:guid}/bank-details"), HttpGet("admin/wallet/withdrawals/{id:guid}/bank-details")]
-    public async Task<IActionResult> Bank(Guid id, CancellationToken ct) => Ok(ApiResponse<BankDetailsDto>.Ok(await finance.BankDetailsAsync(AccountId, id, ct)));
+    public async Task<IActionResult> Bank(Guid id, CancellationToken ct) { Response.Headers.CacheControl = "no-store"; return Ok(ApiResponse<BankDetailsDto>.Ok(await finance.BankDetailsAsync(AccountId, id, ct))); }
+    [Authorize(Roles = "Admin,SuperAdmin"), HttpPut("admin/wallet/withdrawals/{id:guid}/proof"), RequestSizeLimit(7200000)]
+    public async Task<IActionResult> SaveProof(Guid id, WithdrawalProofRequest input, CancellationToken ct) { await finance.SaveWithdrawalProofAsync(AccountId, id, input, ct); return Ok(ApiResponse<object>.Ok(new { })); }
+    [Authorize(Roles = "Admin,SuperAdmin"), HttpGet("admin/wallet/withdrawals/{id:guid}/proof")]
+    public async Task<IActionResult> Proof(Guid id, CancellationToken ct) { Response.Headers.CacheControl = "no-store"; return Ok(ApiResponse<WithdrawalProofDto>.Ok(await finance.WithdrawalProofAsync(AccountId, id, ct))); }
 }

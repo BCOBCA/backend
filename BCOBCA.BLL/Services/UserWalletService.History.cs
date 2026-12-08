@@ -25,13 +25,13 @@ public sealed partial class UserWalletService
             join refund in refunds on entry.ReferenceId equals refund.Id into matchedRefunds from refund in matchedRefunds.DefaultIfEmpty()
             select new { entry.Id, entry.Type, Direction = entry.Amount > 0 ? "IN" : "OUT", entry.Amount, Status = "SUCCESS", entry.CreatedAt,
                 ReferenceCode = entry.ReferenceType == "Order" && order != null ? order.OrderCode : entry.ReferenceType == "Refund" && refund.OrderCode != null ? refund.OrderCode : entry.ReferenceId.ToString(),
-                FeeAmount = 0m, NetAmount = 0m, BankName = "", AccountNumber = "" };
+                FeeAmount = 0m, NetAmount = 0m, BankName = "", AccountNumber = "", RejectionReason = "" };
         var requests = from withdrawal in withdrawals
             let refunded = withdrawal.Status == "REJECTED" && store.Set<UserWalletTransaction>().Any(t => t.WalletId == withdrawal.UserWalletId && t.ReferenceType == "Withdrawal" && t.ReferenceId == withdrawal.Id && t.Type == "WITHDRAWAL_RELEASE" && t.Amount == withdrawal.Amount)
             select new { withdrawal.Id, Type = "WITHDRAWAL", Direction = "OUT", Amount = -withdrawal.Amount,
                 Status = refunded ? "REFUNDED" : withdrawal.Status, CreatedAt = withdrawal.ProcessedAt ?? withdrawal.RequestedAt,
                 ReferenceCode = withdrawal.TransactionReference != "" ? withdrawal.TransactionReference : withdrawal.Id.ToString(),
-                withdrawal.FeeAmount, withdrawal.NetAmount, withdrawal.BankName, withdrawal.AccountNumber };
+                withdrawal.FeeAmount, withdrawal.NetAmount, withdrawal.BankName, withdrawal.AccountNumber, withdrawal.RejectionReason };
         var history = postings.Concat(requests);
         history = direction switch
         {
@@ -43,7 +43,7 @@ public sealed partial class UserWalletService
         if (search != "") history = history.Where(x => x.ReferenceCode.ToLower().Contains(search) || x.BankName.ToLower().Contains(search) || x.AccountNumber.Contains(search) || x.Id.ToString().Contains(search));
         var total = await history.CountAsync(ct);
         var items = await history.OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id).Skip((page - 1) * size).Take(size)
-            .Select(x => new UserWalletHistoryDto(x.Id, x.Type, x.Direction, x.Amount, x.Status, x.CreatedAt, x.ReferenceCode, x.Type == "WITHDRAWAL" ? x.FeeAmount : null, x.Type == "WITHDRAWAL" ? x.NetAmount : null, x.BankName, x.AccountNumber)).ToArrayAsync(ct);
+            .Select(x => new UserWalletHistoryDto(x.Id, x.Type, x.Direction, x.Amount, x.Status, x.CreatedAt, x.ReferenceCode, x.Type == "WITHDRAWAL" ? x.FeeAmount : null, x.Type == "WITHDRAWAL" ? x.NetAmount : null, x.BankName, x.AccountNumber, x.RejectionReason)).ToArrayAsync(ct);
         return new(items, page, size, total);
     }
 }

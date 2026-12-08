@@ -178,11 +178,12 @@ public sealed partial class FinanceService(ICommerceStore store, IConfiguration 
         await using var tx = await store.BeginTransactionAsync(ct); await RequireAdmin(accountId, ct);
         var withdrawal = await store.Set<AffiliateWithdrawal>().SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw new BusinessException("Không tìm thấy yêu cầu rút tiền", 404);
         if (withdrawal.Status == input.Status) { if (input.Status == "PAID" && withdrawal.TransactionReference != input.TransactionReference) throw new BusinessException("Mã giao dịch không khớp", 409); return; }
-        if (input.Status == "APPROVED" && withdrawal.Status == "PENDING") withdrawal.Status = "APPROVED";
+        if (input.Status == "APPROVED" && withdrawal.Status == "PENDING") { withdrawal.Status = "APPROVED"; withdrawal.ConfirmedAt = DateTimeOffset.UtcNow; withdrawal.ConfirmedByAccountId = accountId; }
         else if (input.Status == "PAID" && withdrawal.Status == "APPROVED")
         {
             if (withdrawal.UserWalletId is { } userWalletId)
             {
+                if (withdrawal.ProofImage is not { Length: > 0 } || withdrawal.ProofUploadedAt == null) throw new BusinessException("Cần tải ảnh chuyển khoản thành công trước khi hoàn thành.");
                 var owner = await store.Set<UserWallet>().Where(w => w.Id == userWalletId).Select(w => w.UserId).SingleAsync(ct);
                 if (await (from profile in store.Set<AffiliateProfile>() join affiliate in store.Set<AffiliateWallet>() on profile.Id equals affiliate.AffiliateProfileId where profile.UserId == owner && affiliate.DebtBalance > 0 select affiliate.Id).AnyAsync(ct))
                     throw new BusinessException("Cần đối soát hoa hồng bị thu hồi trước khi xác nhận chi.", 409);
@@ -208,6 +209,9 @@ public sealed partial class FinanceService(ICommerceStore store, IConfiguration 
         }
         else if (input.Status == "REJECTED" && withdrawal.Status is "PENDING" or "APPROVED")
         {
+            var reason = input.RejectionReason?.Trim() ?? "";
+            if (withdrawal.UserWalletId != null && (reason.Length == 0 || reason.Length > 1000)) throw new BusinessException("Nhập lý do từ chối từ 1 đến 1000 ký tự.");
+            withdrawal.RejectionReason = reason;
             if (withdrawal.UserWalletId is { } userWalletId)
             {
                 var wallet = await store.Set<UserWallet>().SingleAsync(w => w.Id == userWalletId, ct);
@@ -221,6 +225,8 @@ public sealed partial class FinanceService(ICommerceStore store, IConfiguration 
             withdrawal.Status = "REJECTED"; withdrawal.ProcessedAt = DateTimeOffset.UtcNow;
         }
         else throw new BusinessException("Chuyển trạng thái rút tiền không hợp lệ", 409);
+        withdrawal.ProcessedByAccountId = accountId;
+        await NotifyWithdrawalAsync(withdrawal, ct);
         Audit(accountId, "WITHDRAWAL_" + input.Status, "AffiliateWithdrawal", id); await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);
     }
 
