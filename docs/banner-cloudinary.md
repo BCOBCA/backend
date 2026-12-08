@@ -28,6 +28,8 @@ Cloudinary__ApiSecret=your-api-secret
 Missing settings return 503 only when uploading; the rest of the API can start normally. No Cloudinary credential goes into frontend `.env`.
 
 ## Upload, then save the returned URL
+
+Admin management is available in the admin app at `/banners`. `GET /api/admin/banners?page=1&pageSize=12` lists all schedules, including inactive and expired records. `DELETE /api/admin/banners/{id}` removes a banner and records an audit entry; it does not delete the shared remote image. Both endpoints require current Admin/SuperAdmin permissions. Public `GET /api/banners` picks up additions/deletions on the next fetch. See [management handoff](handoffs/admin-banner-management.md).
 `POST /api/admin/uploads/images` with `Authorization: Bearer <admin access token>` and multipart field `file`.
 
 Successful response:

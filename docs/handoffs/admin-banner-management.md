@@ -1,0 +1,11 @@
+# Admin banner management
+
+- Admin menu `/banners` lists all banner schedules with image previews, destination, status, server pagination and add/delete dialogs. Files: `admin/src/screens/BannersScreen.tsx`, `components/banners/BannerForm.tsx`, `features/banners.ts`.
+- Existing POST `/api/admin/banners` and POST `/api/admin/uploads/images` are reused. AdminApi now supports FormData with browser-generated multipart boundaries and the same session refresh/retry checks as JSON. Web supports JPG/PNG/WebP <=5 MiB files; image URLs work on all platforms. Image upload and banner creation remain separate operations.
+- New GET `/api/admin/banners` returns `PageResult<AdminBannerDto>` with id/image/link/start/end/active, including scheduled, expired and disabled records. Uses existing CatalogQuery paging limits (max 100) and stable start descending/id ordering.
+- New DELETE `/api/admin/banners/{id}` requires current Admin/SuperAdmin account permissions, returns 404 when missing and removes the record with an audit entry. Shared Cloudinary images are retained. No schema changes.
+- Form defaults to active, now through 30 days later. Enter/display schedule in Vietnam time; save UTC. Missing image, unsafe URL and invalid/reversed dates are blocked without discarding the draft. Mutation lock prevents duplicate clicks; delete requires confirmation and reloads the list.
+- Homepage already reads GET `/api/banners`, so no customer UI change was necessary. Active/current banners use the existing public ordering and 20-item limit. Refresh the homepage to pick up changes.
+- Verification: 118 admin node tests; admin TypeScript, ESLint and web export; 3 backend tests (AdminBannerTests + BannerContractTests) on isolated PostgreSQL port 55455. Browser fixture verified menu/list, blank-image validation, add via URL, confirmed deletion, preview presence and no horizontal overflow at 390px.
+- Browser file selection was blocked by the browser tool's filesystem root restriction. Multipart transport/401 retry and file constraints passed automated tests; live Cloudinary upload was not invoked. Existing backend upload signature/provider tests remain unchanged.
+- Deploy the backend endpoints and matching admin build together. No production records, remote image assets, migrations, deployments or commits were performed during implementation.

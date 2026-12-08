@@ -10,6 +10,8 @@ public interface IAdminCatalogService
     Task<Guid> SaveProductAsync(Guid accountId, Guid? id, ProductInput input, CancellationToken ct);
     Task<Guid> SaveServiceAsync(Guid accountId, Guid? id, ServiceInput input, CancellationToken ct);
     Task<Guid> SaveBannerAsync(Guid accountId, Guid? id, BannerInput input, CancellationToken ct);
+    Task<BCOBCA.BLL.Common.PageResult<AdminBannerDto>> BannersAsync(Guid accountId, CatalogQuery query, CancellationToken ct);
+    Task DeleteBannerAsync(Guid accountId, Guid id, CancellationToken ct);
     Task<Guid> SaveArticleAsync(Guid accountId, Guid? id, ArticleInput input, CancellationToken ct);
     Task<Guid> SaveVoucherAsync(Guid accountId, Guid? id, VoucherInput input, CancellationToken ct);
     Task<Guid> QuoteAsync(Guid accountId, QuotationInput input, CancellationToken ct);

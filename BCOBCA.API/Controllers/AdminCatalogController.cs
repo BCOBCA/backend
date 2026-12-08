@@ -22,6 +22,10 @@ public sealed class AdminCatalogController(IAdminCatalogService admin) : Control
     [HttpPost("services")] public async Task<IActionResult> AddService(ServiceInput input, CancellationToken ct) => Resource(await admin.SaveServiceAsync(AccountId, null, input, ct));
     [HttpPut("services/{id:guid}")] public async Task<IActionResult> PutService(Guid id, ServiceInput input, CancellationToken ct) => Resource(await admin.SaveServiceAsync(AccountId, id, input, ct));
     [HttpPost("banners")] public async Task<IActionResult> AddBanner(BannerInput input, CancellationToken ct) => Resource(await admin.SaveBannerAsync(AccountId, null, input, ct));
+    [Authorize(Roles = "Admin,SuperAdmin"), HttpGet("banners")]
+    public async Task<IActionResult> Banners([FromQuery] CatalogQuery query, CancellationToken ct) { Response.Headers.CacheControl = "no-store"; return Ok(ApiResponse<PageResult<AdminBannerDto>>.Ok(await admin.BannersAsync(AccountId, query, ct))); }
+    [Authorize(Roles = "Admin,SuperAdmin"), HttpDelete("banners/{id:guid}")]
+    public async Task<IActionResult> DeleteBanner(Guid id, CancellationToken ct) { await admin.DeleteBannerAsync(AccountId, id, ct); return Ok(ApiResponse<object>.Ok(new { })); }
     [HttpPut("banners/{id:guid}")] public async Task<IActionResult> PutBanner(Guid id, BannerInput input, CancellationToken ct) => Resource(await admin.SaveBannerAsync(AccountId, id, input, ct));
     [HttpPost("articles")] public async Task<IActionResult> AddArticle(ArticleInput input, CancellationToken ct) => Resource(await admin.SaveArticleAsync(AccountId, null, input, ct));
     [HttpPut("articles/{id:guid}")] public async Task<IActionResult> PutArticle(Guid id, ArticleInput input, CancellationToken ct) => Resource(await admin.SaveArticleAsync(AccountId, id, input, ct));

@@ -180,6 +180,27 @@ public sealed class AdminCatalogService(ICommerceStore store) : IAdminCatalogSer
         await Audit(accountId, id is null ? "CREATE" : "UPDATE", "Service", service.Id, ct); await tx.CommitAsync(ct); return service.Id;
     }
 
+    public async Task<PageResult<AdminBannerDto>> BannersAsync(Guid accountId, CatalogQuery query, CancellationToken ct)
+    {
+        await RequireAdmin(accountId, ct);
+        var (page, size) = CatalogService.Paging(query);
+        var source = store.Set<Banner>().AsNoTracking();
+        var total = await source.CountAsync(ct);
+        var items = await source.OrderByDescending(b => b.StartsAt).ThenBy(b => b.Id)
+            .Skip((page - 1) * size).Take(size)
+            .Select(b => new AdminBannerDto(b.Id, b.ImageUrl, b.TargetUrl, b.StartsAt, b.EndsAt, b.IsActive)).ToListAsync(ct);
+        return new(items, page, size, total);
+    }
+
+    public async Task DeleteBannerAsync(Guid accountId, Guid id, CancellationToken ct)
+    {
+        await RequireAdmin(accountId, ct);
+        var banner = await store.Set<Banner>().SingleOrDefaultAsync(b => b.Id == id, ct)
+            ?? throw new BusinessException("Không tìm thấy banner", 404);
+        store.Set<Banner>().Remove(banner);
+        await Audit(accountId, "DELETE", "Banner", id, ct);
+    }
+
     public async Task<Guid> SaveBannerAsync(Guid accountId, Guid? id, BannerInput input, CancellationToken ct)
     {
         await RequireAdmin(accountId, ct); Url(input.ImageUrl, true); Url(input.TargetUrl);
