@@ -42,6 +42,10 @@ builder.Services.AddHttpClient<IVerificationDocumentStorage, CloudinaryVerificat
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddScoped<IDealerCatalogService, DealerCatalogService>();
 builder.Services.AddScoped<IMemberService, MemberService>();
+builder.Services.AddScoped<ChatService>();
+builder.Services.AddHttpClient<CloudinaryChatMedia>(client => client.Timeout = TimeSpan.FromSeconds(90))
+    .RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddScoped<IChatMediaTokens>(provider => provider.GetRequiredService<CloudinaryChatMedia>());
 builder.Services.AddScoped<IVoucherManagementService, VoucherManagementService>();
 builder.Services.AddScoped<ILoyaltyConfigurationService, LoyaltyConfigurationService>();
 builder.Services.AddScoped<IPlatformFeeConfigurationService, PlatformFeeConfigurationService>();
@@ -135,6 +139,8 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("affiliate-tracking", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.AddPolicy("image-upload", context => RateLimitPartition.GetFixedWindowLimiter(context.User.FindFirst("sub")?.Value ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ =>
         new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("chat-send", context => RateLimitPartition.GetFixedWindowLimiter(context.User.FindFirst("sub")?.Value ?? "unknown", _ =>
+        new FixedWindowRateLimiterOptions { PermitLimit = 80, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ =>
         new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue<int>("Auth:RateLimitPermit"), Window = TimeSpan.FromSeconds(builder.Configuration.GetValue<int>("Auth:RateLimitWindowSeconds")), QueueLimit = 0 }));
     options.OnRejected = async (context, ct) => await context.HttpContext.Response.WriteAsJsonAsync(new ApiResponse<object>(false, "Quá nhiều yêu cầu. Vui lòng thử lại sau", null), ct);

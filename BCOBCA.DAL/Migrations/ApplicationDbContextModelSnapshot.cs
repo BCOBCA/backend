@@ -1865,6 +1865,92 @@ namespace BCOBCA.DAL.Migrations
                         });
                 });
 
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ChatConversation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("BuyerLastReadMessageId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BuyerUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ShopLastReadMessageId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("StoreId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BuyerLastReadMessageId");
+
+                    b.HasIndex("ShopLastReadMessageId");
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("BuyerUserId", "StoreId")
+                        .IsUnique();
+
+                    b.ToTable("ChatConversations", (string)null);
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ChatMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClientMessageId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ConversationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Data")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid>("SenderAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SenderSide")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SenderAccountId");
+
+                    b.HasIndex("ConversationId", "CreatedAt", "Id")
+                        .IsDescending(false, true, true);
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex("ConversationId", "CreatedAt", "Id"), new[] { "SenderSide" });
+
+                    b.HasIndex("ConversationId", "SenderAccountId", "ClientMessageId")
+                        .IsUnique();
+
+                    b.ToTable("ChatMessages", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ChatMessages_Data", "jsonb_typeof(\"Data\") = 'object' AND jsonb_typeof(\"Data\"->'attachments') = 'array'");
+
+                            t.HasCheckConstraint("CK_ChatMessages_SenderSide", "\"SenderSide\" IN ('BUYER', 'SHOP')");
+                        });
+                });
+
             modelBuilder.Entity("BCOBCA.DAL.Entities.CheckInRule", b =>
                 {
                     b.Property<Guid>("Id")
@@ -6243,6 +6329,46 @@ namespace BCOBCA.DAL.Migrations
                         .WithMany()
                         .HasForeignKey("ParentId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ChatConversation", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.ChatMessage", null)
+                        .WithMany()
+                        .HasForeignKey("BuyerLastReadMessageId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("BuyerUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.ChatMessage", null)
+                        .WithMany()
+                        .HasForeignKey("ShopLastReadMessageId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.Store", null)
+                        .WithMany()
+                        .HasForeignKey("StoreId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ChatMessage", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.ChatConversation", null)
+                        .WithMany()
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("SenderAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.ClosedFinancePeriod", b =>

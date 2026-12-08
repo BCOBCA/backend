@@ -25,4 +25,6 @@ public sealed class CommerceStore(ApplicationDbContext db) : ICommerceStore
     }
     public Task<IDbContextTransaction> BeginTransactionAsync(CancellationToken cancellationToken)
         => db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+    public Task<IDbContextTransaction> BeginTransactionAsync(IsolationLevel isolationLevel, CancellationToken cancellationToken)
+        => db.Database.BeginTransactionAsync(isolationLevel, cancellationToken);
 }
