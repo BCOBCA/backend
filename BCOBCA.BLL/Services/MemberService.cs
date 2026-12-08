@@ -63,10 +63,15 @@ public sealed class MemberService(ICommerceStore store, IConfiguration? configur
             .Select(x => new PointDto(x.Id, x.Type, x.Points, x.BalanceAfter, x.Description, x.CreatedAt)), query, ct);
     }
 
-    public async Task<PageResult<VoucherDto>> VouchersAsync(Guid? userId, CatalogQuery query, CancellationToken ct)
+    public async Task<PageResult<VoucherDto>> VouchersAsync(Guid? userId, CatalogQuery query, CancellationToken ct, string scope = "ALL")
     {
+        if (scope is not ("ALL" or "PLATFORM" or "SHOP")) throw new BusinessException("Phạm vi voucher không hợp lệ.", 400);
+        if (scope == "PLATFORM" && query.StoreId != null) throw new BusinessException("Voucher sàn không thể lọc theo cửa hàng.", 400);
         var now = DateTimeOffset.UtcNow;
-        return await PageAsync(store.Set<Voucher>().AsNoTracking().Where(x => x.RewardOwnerUserId == null && x.ReferralRewardGrantId == null && (x.Status == "ACTIVE" || x.Status == "MEMBER_OFFER" && (x.PointCost > 0 || x.MinLevel > 1 || x.DiscountType == "SHIPPING")) && x.StartsAt <= now && x.ExpiresAt > now
+        var source = store.Set<Voucher>().AsNoTracking();
+        if (scope == "PLATFORM") source = source.Where(voucher => voucher.StoreId == null);
+        else if (scope == "SHOP") source = source.Where(voucher => voucher.StoreId != null);
+        return await PageAsync(source.Where(x => x.RewardOwnerUserId == null && x.ReferralRewardGrantId == null && (x.Status == "ACTIVE" || x.Status == "MEMBER_OFFER" && (x.PointCost > 0 || x.MinLevel > 1 || x.DiscountType == "SHIPPING")) && x.StartsAt <= now && x.ExpiresAt > now
                 && (x.UsageLimit == null || (x.PointCost > 0 ? store.Set<UserVoucher>().Count(v => v.VoucherId == x.Id) : store.Set<VoucherUsage>().Count(u => u.VoucherId == x.Id && u.Status == "APPLIED")) < x.UsageLimit || store.Set<UserVoucher>().Any(v => v.UserId == userId && v.VoucherId == x.Id))
                 && store.Set<VoucherUsage>().Count(u => u.VoucherId == x.Id && u.UserId == userId && u.Status == "APPLIED") < x.PerUserLimit
                 && (query.Status != "UNCLAIMED" || !store.Set<UserVoucher>().Any(v => v.UserId == userId && v.VoucherId == x.Id))

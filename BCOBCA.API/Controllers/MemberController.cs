@@ -21,7 +21,7 @@ public sealed class MemberController(IMemberService member, IAuthService auth) :
     [HttpGet("membership/points")]
     public async Task<IActionResult> Points([FromQuery] CatalogQuery query, CancellationToken ct) => Ok(ApiResponse<PageResult<PointDto>>.Ok(await member.PointsAsync(await UserId(ct), query, ct)));
     [AllowAnonymous, HttpGet("vouchers")]
-    public async Task<IActionResult> Vouchers([FromQuery] CatalogQuery query, CancellationToken ct) => Ok(ApiResponse<PageResult<VoucherDto>>.Ok(await member.VouchersAsync(User.Identity?.IsAuthenticated == true ? await UserId(ct) : null, query, ct)));
+    public async Task<IActionResult> Vouchers([FromQuery] CatalogQuery query, CancellationToken ct, [FromQuery] string scope = "ALL") => Ok(ApiResponse<PageResult<VoucherDto>>.Ok(await member.VouchersAsync(User.Identity?.IsAuthenticated == true ? await UserId(ct) : null, query, ct, scope)));
     [HttpPost("vouchers/{id:guid}/claim")]
     public async Task<IActionResult> Claim(Guid id, CancellationToken ct) { await member.ClaimAsync(await UserId(ct), id, ct); return Ok(ApiResponse<object>.Ok(new { })); }
     [HttpGet("vouchers/mine")]

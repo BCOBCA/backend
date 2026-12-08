@@ -1,0 +1,8 @@
+# Public voucher scope before pagination
+
+- `GET /api/vouchers` accepts optional `scope=ALL|PLATFORM|SHOP`, default ALL. Controller passes the value to MemberService; the existing three-argument service calls keep their ALL behavior.
+- PLATFORM is `StoreId == null`; SHOP is non-null. Scope is part of the EF query before ordering, Count and Skip/Take. Existing lifecycle/private-reward/ownership/unclaimed/shop availability filters remain. Invalid scope or PLATFORM combined with storeId returns 400. No DTO/schema migration.
+- Frontend Promotions requests `scope=PLATFORM` on every page and uses `['vouchers', userIdOrGuest, 'platform']` to avoid previous mixed-source cache data. Removed UI shop-issuer filtering; ordinary claimed/category/point-cost display filters remain. Shop voucher calls retain storeId/default scope. Removed the requested level-details navigation button.
+- Regression demonstrated before fix: expected five platform rows, API returned fourteen mixed rows. Final isolated PostgreSQL integration tests: four passed. Fixture orders nine shop rows before five platform rows, checks all three pages, totals, empty fourth page, shipping vouchers, UNCLAIMED, private rewards, default ALL/shop compatibility and invalid scopes. Full backend project compilation passed.
+- Frontend TypeScript, focused lint and 17 promotion/shop voucher/category tests passed. No real voucher claim, application database changes, push or deployment.
+- Tests used a dedicated loopback PostgreSQL cluster on port 55455, random databases removed by test cleanup, independent of backend/.env. Deploy/restart backend with this scope support before the corresponding frontend; old backend versions ignore unknown query parameters. No migration required.
