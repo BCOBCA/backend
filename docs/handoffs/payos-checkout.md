@@ -1,0 +1,51 @@
+# PayOS QR checkout ? simplified storage
+
+## Current behavior
+One PayOS QR covers all shops in a checkout. After verified payment, normal order confirmation/delivery/settlement rules apply and GHN collects zero COD. User requested removal of the separate payment-session design.
+
+## Existing storage only
+- `Orders.CheckoutGroupId`: group of child orders.
+- `Payments.ProviderReference`: shared numeric PayOS merchant order code, committed before provider HTTP. No QR/link is stored here. COD keeps this field empty.
+- `Payments.Amount`, `PaymentMethod=PAYOS`, `Status`, `PaidAt`: existing per-order payment fields.
+- `PaymentTransactions`: authenticated successful payment allocations, actual bank reference in `TransactionCode`, unique event per payment.
+- `AuditLogs`: verified webhook references, unknown signed samples and amount-review evidence.
+
+Removed the unshipped session entity, configuration, migration/designer, FK/property and model-snapshot changes. DAL matches the pre-feature schema. No new table, column or migration is required. No live database was altered.
+
+## Flow
+1. Checkout creates ordinary unpaid PAYOS orders/payments, with the same checkout group. Inventory is held for 15 minutes; confirmation requires payment, unlike COD.
+2. Opening payment commits a shared provider reference under a root-payment lock, then creates or recovers the PayOS link using that reference. Multiple shops never require multiple QR payments. There are no local session counters, leases, QR records or dedicated PayOS background jobs.
+3. Signed webhook checks the reference maps to exactly one owner/checkout, verifies amount/currency/link and authenticated provider bank history. Full exact money marks all child payments paid atomically through existing online capture logic. Duplicate/concurrent events do not post twice.
+4. Partial money remains unpaid; excess requires existing finance review. Cancelled children paid late use the existing refund-to-user-wallet rules. Nothing invents COD collections, seller earnings before delivery or bank receipts.
+5. Frontend polls local payment status. QR/bank display fields remain only in memory and are discarded for other references/checkouts. Manual checking can query PayOS. On reopening without cached QR, the provider link is recovered and the genuine PayOS page remains available. No fake/reconstructed bank QR is generated.
+
+## API
+- GET `/api/payments/online/capabilities`.
+- POST `/api/payments/online/payos/orders/{orderId}/checkout` (owner).
+- GET `/api/payments/online/payos/orders/{orderId}` (owner, local status).
+- POST `/api/payments/online/payos/orders/{orderId}/refresh` (owner, verified provider check).
+- POST `/api/payments/online/PAYOS/webhook` (signed, limited request size/rate).
+- Legacy POST `/api/payments/online/PAYOS/{paymentId}/checkout` resolves the same checkout.
+
+## Activation
+Backend environment, with real merchant values:
+```dotenv
+Payments__PayOS__Enabled=true
+Payments__PayOS__ClientId=YOUR_CLIENT_ID
+Payments__PayOS__ApiKey=YOUR_API_KEY
+Payments__PayOS__ChecksumKey=YOUR_CHECKSUM_KEY
+App__PublicUrl=https://YOUR_CUSTOMER_WEB_ORIGIN
+```
+Use HTTPS for the frontend URL (loopback HTTP only for development). Register `https://YOUR_BACKEND_ORIGIN/api/payments/online/PAYOS/webhook` with PayOS, then restart/deploy backend and frontend. Return/cancel flags never establish payment. Keys must not go to the frontend. No migration is needed for this feature. Merchant keys/URL were absent when implementation began; no live PayOS request or payment was performed.
+
+## Verification
+- New schema regression first failed against the old session model, then passed after removal.
+- Simplified backend run: 18/18 passed. Broader regression: 144/144 passed, including same-reference recovery, concurrent webhooks, per-child refunds, actual bank references, schema absence, GHN/COD and affiliate regressions. Runs overlap.
+- Frontend: 724/724 tests passed; TypeScript, lint and web export passed. Tests cover local-only polling, in-memory QR retention, stale-reference rejection and paid/partial display.
+- EF reports no model changes since the last existing migration; `git diff -- BCOBCA.DAL` is empty.
+- Real browser/local mocks at 320px: five polls produced READ=5/CREATE=1/VERIFY=0 while retaining one QR. A simulated webhook update produced READ=6/CREATE=1/VERIFY=0, paid state and zero QR elements. No horizontal overflow or console errors. No production account was used.
+- Tests use disposable PostgreSQL 127.0.0.1:55433 and mocked provider HTTP; no production database or money movement.
+- No deployment performed.
+
+## Review
+No schema addition or alternative session storage remains. Provider identity is committed to existing payments before HTTP; duplicate callbacks are serialized through an existing payment row and guarded by existing unique payment events. Actual bank reference, amounts, owner and checkout mapping are verified before any paid status or wallet refund. Unrelated frontend work is preserved.

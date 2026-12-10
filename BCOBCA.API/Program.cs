@@ -78,7 +78,9 @@ builder.Services.AddScoped<ISellerWalletService, SellerWalletService>();
 builder.Services.AddScoped<MarketplaceLedgerService>();
 builder.Services.AddScoped<AfterSalesService>();
 builder.Services.AddScoped<AdminFinanceService>();
-builder.Services.AddSingleton<IOnlinePaymentGateway>(new UnavailableOnlineGateway("PAYOS"));
+builder.Services.AddHttpClient<PayOsClient>(client=>client.Timeout=TimeSpan.FromSeconds(15))
+    .ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler{AllowAutoRedirect=false});
+builder.Services.AddScoped<PayOsCheckoutService>();
 builder.Services.AddSingleton<IOnlinePaymentGateway>(new UnavailableOnlineGateway("MOMO"));
 builder.Services.AddScoped<OnlinePaymentService>();
 builder.Services.AddScoped<MarketplaceBankingService>();

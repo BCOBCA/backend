@@ -29,6 +29,8 @@ public sealed partial class SellerService
             throw new BusinessException("Đơn chưa có dữ liệu vận chuyển GHN đã lưu. Vui lòng liên hệ hỗ trợ.", 409);
         if (!CommerceRules.CanTransition(order.Status, "CONFIRMED"))
             throw new BusinessException("Trạng thái đơn đã thay đổi. Vui lòng tải lại đơn hàng.", 409);
+        if(await store.Set<Payment>().AnyAsync(p=>p.OrderId==id&&p.PaymentMethod=="PAYOS"&&p.Status!="PAID",ct))
+            throw new BusinessException("Đơn PayOS cần được thanh toán trước khi xác nhận.",409);
         var now = DateTimeOffset.UtcNow;
         store.Set<OrderStatusHistory>().Add(new OrderStatusHistory {
             OrderId = id, OldStatus = order.Status, NewStatus = "CONFIRMED",

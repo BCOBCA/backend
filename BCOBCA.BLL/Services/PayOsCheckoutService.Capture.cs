@@ -1,0 +1,85 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using BCOBCA.BLL.Common;
+using BCOBCA.BLL.DTOs;
+using BCOBCA.DAL.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace BCOBCA.BLL.Services;
+
+public sealed partial class PayOsCheckoutService
+{
+    public async Task<PayOsCheckoutDto> RefreshAsync(Guid userId,Guid orderId,CancellationToken ct)
+    {
+        var batch=await OwnedAsync(userId,orderId,ct);
+        if(batch.Code==0||batch.Paid)return Dto(batch);
+        var data=await client.GetAsync(batch.Code,ct);await ApplyFactsAsync(batch,data,null,ct);
+        return Dto(await OwnedAsync(userId,orderId,ct),data);
+    }
+    public async Task NotifyAsync(string body,CancellationToken ct)
+    {
+        var webhook=client.VerifyWebhook(body);
+        if(webhook.Amount<=0||webhook.At>DateTimeOffset.UtcNow.AddMinutes(5))throw new BusinessException("Giao d?ch PayOS kh?ng h?p l?.",409);
+        var reference=webhook.OrderCode.ToString(CultureInfo.InvariantCulture);
+        var matches=await(from p in store.Set<Payment>().AsNoTracking() join o in store.Set<Order>() on p.OrderId equals o.Id
+            where p.PaymentMethod=="PAYOS"&&p.ProviderReference==reference select new{o.UserId,o.Id,CheckoutId=o.CheckoutGroupId??o.Id}).ToArrayAsync(ct);
+        if(matches.Length==0){
+            store.Set<AuditLog>().Add(new(){Action="PAYOS_UNKNOWN_EVENT",EntityType="Payment",CreatedAt=DateTimeOffset.UtcNow,
+                Details=JsonSerializer.Serialize(new{webhook.OrderCode,webhook.LinkId,webhook.Reference,webhook.Amount})});await store.SaveChangesAsync(ct);return;
+        }
+        if(matches.Select(m=>new{m.UserId,m.CheckoutId}).Distinct().Count()!=1)throw new BusinessException("M? PayOS kh?ng kh?p m?t nh?m ??n h?ng.",409);
+        var batch=await OwnedAsync(matches[0].UserId,matches[0].Id,ct);
+        var key="payos-bank:"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(webhook.Reference)));
+        if(await SeenAsync(batch.Root.Id,key,ct))return;
+        var data=await client.GetAsync(batch.Code,ct);
+        if(LinkId(data)!=webhook.LinkId||data.GetProperty("amountPaid").GetDecimal()<webhook.Amount
+            ||!data.TryGetProperty("transactions",out var transactions)||transactions.ValueKind!=JsonValueKind.Array
+            ||!transactions.EnumerateArray().Any(t=>t.TryGetProperty("reference",out var bank)&&bank.ValueKind==JsonValueKind.String&&bank.GetString()==webhook.Reference
+                &&t.TryGetProperty("amount",out var amount)&&amount.ValueKind==JsonValueKind.Number&&amount.TryGetDecimal(out var value)&&value==webhook.Amount))
+            throw new BusinessException("Giao d?ch ch?a kh?p x?c nh?n PayOS.",409);
+        await ApplyFactsAsync(batch,data,webhook,ct,key);
+    }
+    private Task<bool> SeenAsync(Guid paymentId,string key,CancellationToken ct)=>store.Set<AuditLog>()
+        .AnyAsync(a=>a.EntityId==paymentId&&a.Action=="PAYOS_BANK_EVENT"&&a.Details!=null&&a.Details.Contains(key),ct);
+    private async Task ApplyFactsAsync(CheckoutPayments original,JsonElement data,PayOsWebhook? webhook,CancellationToken ct,string? key=null)
+    {
+        await using var tx=await store.BeginTransactionAsync(ct);
+        await store.Set<Payment>().Where(p=>p.Id==original.Root.Id).ExecuteUpdateAsync(x=>x.SetProperty(p=>p.ProviderReference,p=>p.ProviderReference),ct);
+        var batch=await OwnedAsync(original.UserId,original.RootOrderId,ct);CheckFacts(batch,data);
+        if(batch.Reference!=original.Reference)throw new BusinessException("M? ??i chi?u thanh to?n v?a thay ??i.",409);
+        if(key!=null&&await SeenAsync(batch.Root.Id,key,ct)){await tx.CommitAsync(ct);return;}
+        var received=data.GetProperty("amountPaid").GetDecimal();var status=PayOsClient.Text(data,"status",30);
+        if(received>batch.Total){
+            foreach(var order in await store.Set<Order>().Where(o=>batch.Orders.Select(x=>x.Id).Contains(o.Id)).ToArrayAsync(ct)){
+                await PlatformFeeRules.PreserveKnownFundingBeforeReviewAsync(store,order,ct);order.FinanceReviewRequired=true;
+            }
+            store.Set<AuditLog>().Add(new(){Action="PAYOS_AMOUNT_REVIEW",EntityType="Payment",EntityId=batch.Root.Id,CreatedAt=DateTimeOffset.UtcNow,
+                Details=JsonSerializer.Serialize(new{batch.Code,Expected=batch.Total,Received=received,BankReference=webhook?.Reference})});
+        }
+        else if(!batch.Paid&&status=="PAID"&&received==batch.Total){
+            var transfers=new List<(DateTimeOffset At,string Reference)>();
+            if(data.TryGetProperty("transactions",out var transactions)&&transactions.ValueKind==JsonValueKind.Array){
+                foreach(var transfer in transactions.EnumerateArray()){
+                    if(transfer.TryGetProperty("transactionDateTime",out var at)&&at.ValueKind==JsonValueKind.String
+                        &&transfer.TryGetProperty("reference",out var bank)&&bank.ValueKind==JsonValueKind.String)
+                        transfers.Add((PayOsClient.ParseTime(at.GetString()!),PayOsClient.Text(transfer,"reference",150)));
+                }
+            }
+            if(webhook!=null)transfers.Add((webhook.At,webhook.Reference));
+            if(transfers.Count==0)throw new BusinessException("PayOS ch?a cung c?p giao d?ch ng?n h?ng ?? x?c minh.",503);
+            var latest=transfers.OrderBy(t=>t.At).ThenBy(t=>t.Reference,StringComparer.Ordinal).Last();
+            foreach(var payment in batch.Payments.Where(p=>p.Amount>0))
+                await online.ApplyVerifiedAsync("PAYOS",new(payment.Id,batch.Reference,$"payos:{batch.Reference}:{payment.Id}:paid",latest.Reference,payment.Amount,"VND","CAPTURED",latest.At),ct);
+            foreach(var payment in batch.Payments.Where(p=>p.Amount==0&&p.Status=="PENDING")){
+                await store.Set<Payment>().Where(p=>p.Id==payment.Id).ExecuteUpdateAsync(x=>x.SetProperty(p=>p.Status,"PAID").SetProperty(p=>p.PaidAt,latest.At),ct);
+                (await store.Set<Order>().SingleAsync(o=>o.Id==payment.OrderId,ct)).PaymentStatus="PAID";
+            }
+        }
+        else if(status is not("PENDING" or "PROCESSING" or "PAID" or "CANCELLED" or "EXPIRED"))throw new BusinessException("Tr?ng th?i PayOS ch?a ???c h? tr?.",503);
+        if(webhook!=null)store.Set<AuditLog>().Add(new(){Action="PAYOS_BANK_EVENT",EntityType="Payment",EntityId=batch.Root.Id,CreatedAt=DateTimeOffset.UtcNow,
+            Details=JsonSerializer.Serialize(new{Event=key,webhook.Reference,webhook.Amount,ProviderAt=webhook.At})});
+        await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+    }
+}

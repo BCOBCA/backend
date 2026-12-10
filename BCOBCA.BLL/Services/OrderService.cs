@@ -66,7 +66,7 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
         CheckoutVoucherRules.NormalizeCodes(input.VoucherCode, input.VoucherCodes, false);
         if (input.AffiliateVisitToken is not null && input.AffiliateVisitToken.Length != 96) throw new BusinessException("Nguồn Affiliate không hợp lệ");
         if (string.IsNullOrWhiteSpace(idempotencyKey) || idempotencyKey.Length > 100 || input.Note.Length > 2000 || input.VoucherCode?.Length > 50 || input.ExpectedCartHash?.Length > 64) throw new BusinessException("Mã yêu cầu, voucher hoặc ghi chú không hợp lệ", 400);
-        if (input.PaymentMethod is not ("COD" or "WALLET")) throw new BusinessException("Phương thức thanh toán chưa được cấu hình", 409);
+        if (input.PaymentMethod is not ("COD" or "WALLET" or "PAYOS")) throw new BusinessException("Phương thức thanh toán chưa được cấu hình", 409);
         var requestHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(input))));
         await using var tx = await store.BeginTransactionAsync(ct);
         var existing = await store.Set<Order>().SingleOrDefaultAsync(x => x.UserId == userId && x.IdempotencyKey == idempotencyKey, ct);
@@ -75,6 +75,7 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
             if (existing.RequestHash != requestHash) throw new BusinessException("Mã yêu cầu đã được dùng cho nội dung khác", 409);
             return await CheckoutResultAsync(userId, existing, ct);
         }
+        if(input.PaymentMethod=="PAYOS"&&!PayOsClient.IsConfigured(config))throw new BusinessException("Thanh toán QR PayOS chưa được cấu hình.",409);
         var address = await store.Set<UserAddress>().SingleOrDefaultAsync(x => x.Id == input.AddressId && x.UserId == userId, ct) ?? throw new BusinessException("Địa chỉ giao hàng không hợp lệ", 404);
         if (input.ExpectedCartHash is not null && input.ExpectedCartHash != CartHash(await CartAsync(userId, ct))) throw new BusinessException("Giỏ hàng đã thay đổi. Vui lòng xem lại trước khi đặt hàng", 409);
         var cartId = await store.Set<Cart>().Where(x => x.UserId == userId).Select(x => x.Id).SingleAsync(ct);
@@ -100,6 +101,8 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
         var pricing = await ApplyVouchersAsync(order, lines, address, input.VoucherCode, input.VoucherCodes, false, ct);
         var voucherSelection = pricing.Vouchers;
         var totalAmount = order.Subtotal - order.DiscountAmount + order.ShippingFee - order.ShippingDiscountAmount;
+        if(input.PaymentMethod=="PAYOS"&&(totalAmount<=0||totalAmount>2000000000||decimal.Truncate(totalAmount)!=totalAmount))
+            throw new BusinessException("Tổng thanh toán PayOS phải là số nguyên đồng từ 1 đến 2 tỷ đồng.",409);
         if (input.ExpectedTotal is not null && input.ExpectedTotal != totalAmount) throw new BusinessException("Tổng tiền đã thay đổi. Vui lòng xem lại trước khi đặt hàng", 409);
         MarketplaceMoneyRules.Money(totalAmount);
         UserWallet? payingWallet = null;
@@ -128,7 +131,7 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
             foreach (var line in childLines)
             {
                 line.OrderId = child.Id;
-                store.Set<InventoryReservation>().Add(new InventoryReservation { OrderId = child.Id, VariantId = line.VariantId!.Value, Quantity = line.Quantity, Status = "HELD", ExpiresAt = now.AddHours(config.GetValue<int>("Checkout:ReservationHours")), CreatedAt = now });
+                store.Set<InventoryReservation>().Add(new InventoryReservation { OrderId = child.Id, VariantId = line.VariantId!.Value, Quantity = line.Quantity, Status = "HELD", ExpiresAt = input.PaymentMethod=="PAYOS"?now.AddMinutes(15):now.AddHours(config.GetValue<int>("Checkout:ReservationHours")), CreatedAt = now });
             }
             store.Set<Order>().Add(child);
             if (pricing.Rates[amounts.StoreId].Draft is { } draft)
@@ -155,7 +158,9 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
                 if (child.TotalAmount > 0) UserWalletLedger.Debit(store, payingWallet, child.TotalAmount, "ORDER_DEBIT", "Order", child.Id);
                 child.PaymentStatus = "PAID";
             }
-            store.Set<Payment>().Add(new Payment { OrderId = child.Id, PaymentMethod = input.PaymentMethod, Amount = child.TotalAmount, Currency = "VND", Status = payingWallet != null ? "PAID" : "PENDING", PaidAt = payingWallet != null ? now : null, CreatedAt = now });
+            var alreadyPaid=payingWallet!=null;
+            if(alreadyPaid)child.PaymentStatus="PAID";
+            store.Set<Payment>().Add(new Payment { OrderId = child.Id, PaymentMethod = input.PaymentMethod, Amount = child.TotalAmount, Currency = "VND", Status = alreadyPaid ? "PAID" : "PENDING", PaidAt = alreadyPaid ? now : null, CreatedAt = now });
             store.Set<OrderStatusHistory>().Add(new OrderStatusHistory { OrderId = child.Id, OldStatus = "", NewStatus = "PENDING", Note = "Tạo đơn hàng", CreatedAt = now });
             await UserNotifications.AddAsync(store, userId, "ORDER_CREATED", "Đã tạo đơn hàng " + child.OrderCode, "Đơn hàng của bạn đang chờ xác nhận.", "Order", child.Id, ct);
             var ownerAccountId = await store.Set<Store>().Where(s => s.Id == amounts.StoreId).Select(s => s.OwnerAccountId).SingleAsync(ct);
@@ -419,6 +424,8 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
         // Older clients may still submit DELIVERED; orders now complete on verified delivery.
         if (status == "DELIVERED") status = "COMPLETED";
         if (!CommerceRules.CanTransition(order.Status, status)) throw new BusinessException("Chuyển trạng thái không hợp lệ", 409);
+        if(status=="CONFIRMED"&&await store.Set<Payment>().AnyAsync(p=>p.OrderId==order.Id&&p.PaymentMethod=="PAYOS"&&p.Status!="PAID",ct))
+            throw new BusinessException("Đơn PayOS cần được thanh toán trước khi xác nhận.",409);
         await using var tx = store.HasTransaction ? null : await store.BeginTransactionAsync(ct);
         var now = DateTimeOffset.UtcNow;
         if (status == "CANCELLED") await PrepareCancellationAsync(order, accountId, now, ct);

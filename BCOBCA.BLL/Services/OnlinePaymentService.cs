@@ -45,36 +45,43 @@ public sealed class OnlinePaymentService(ICommerceStore store,IFinanceService fi
     {
         var gateway=Gateway(provider);if(!gateway.Available)throw new BusinessException("Cổng thanh toán chưa được kích hoạt.",503);
         var verified=await gateway.VerifyAsync(body,headers,ct)??throw new BusinessException("Không xác minh được nguồn thông báo thanh toán.",401);
+        return await ApplyVerifiedAsync(gateway.Provider,verified,ct);
+    }
+
+    // Internal callers must authenticate provider facts before entering this path.
+    // A checkout-wide transaction makes multi-store capture/refunds atomic.
+    internal async Task<OnlineNotificationResult> ApplyVerifiedAsync(string provider,VerifiedOnlinePayment verified,CancellationToken ct)
+    {
         if(verified.PaymentId==Guid.Empty||string.IsNullOrWhiteSpace(verified.EventId)||verified.EventId.Length>150||string.IsNullOrWhiteSpace(verified.TransactionCode)||verified.TransactionCode.Length>150
             ||verified.Status is not("CAPTURED" or "FAILED" or "PENDING")||verified.OccurredAt==default||verified.OccurredAt>DateTimeOffset.UtcNow.AddMinutes(5))
             throw new BusinessException("Kết quả xác minh thanh toán không hợp lệ.",409);
         var eventKey="online:"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(verified.EventId)));
-        await using var tx=await store.BeginTransactionAsync(ct);
+        await using var tx=store.HasTransaction?null:await store.BeginTransactionAsync(ct);
         await store.Set<Payment>().Where(p=>p.Id==verified.PaymentId).ExecuteUpdateAsync(s=>s.SetProperty(p=>p.ProviderReference,p=>p.ProviderReference),ct);
         var payment=await store.Set<Payment>().AsNoTracking().SingleOrDefaultAsync(p=>p.Id==verified.PaymentId,ct)??throw new BusinessException("Không tìm thấy thanh toán.",404);
         var order=await store.Set<Order>().SingleAsync(o=>o.Id==payment.OrderId,ct);
         MarketplaceMoneyRules.Money(verified.Amount);
-        if(payment.PaymentMethod!=gateway.Provider||payment.ProviderReference==""||payment.ProviderReference!=verified.ProviderReference
+        if(payment.PaymentMethod!=provider||payment.ProviderReference==""||payment.ProviderReference!=verified.ProviderReference
             ||verified.Amount!=payment.Amount||verified.Currency!=payment.Currency||verified.OccurredAt<payment.CreatedAt.AddMinutes(-5))
             throw new BusinessException("Số tiền, tiền tệ hoặc giao dịch không khớp đơn hàng.",409);
-        var previous=await store.Set<PaymentTransaction>().SingleOrDefaultAsync(t=>t.Provider==gateway.Provider&&t.EventId==eventKey,ct);
+        var previous=await store.Set<PaymentTransaction>().SingleOrDefaultAsync(t=>t.Provider==provider&&t.EventId==eventKey,ct);
         if(previous!=null){if(previous.PaymentId!=payment.Id||previous.Amount!=verified.Amount||previous.TransactionCode!=verified.TransactionCode)throw new BusinessException("Thông báo lặp có nội dung khác.",409);return new(payment.Id,payment.Status,false);}
         if(payment.Status is "PAID" or "PARTIALLY_REFUNDED" or "REFUNDED")
         {
-            if(verified.Status!="CAPTURED"||await store.Set<PaymentTransaction>().AnyAsync(t=>t.PaymentId==payment.Id&&t.Provider==gateway.Provider&&t.TransactionCode==verified.TransactionCode&&t.Status=="SUCCESS",ct))return new(payment.Id,payment.Status,false);
+            if(verified.Status!="CAPTURED"||await store.Set<PaymentTransaction>().AnyAsync(t=>t.PaymentId==payment.Id&&t.Provider==provider&&t.TransactionCode==verified.TransactionCode&&t.Status=="SUCCESS",ct))return new(payment.Id,payment.Status,false);
             await PlatformFeeRules.PreserveKnownFundingBeforeReviewAsync(store,order,ct);
-            order.FinanceReviewRequired=true;Event(payment.Id,"DUPLICATE_CAPTURE_REVIEW",eventKey,verified);await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);return new(payment.Id,payment.Status,false,true);
+            order.FinanceReviewRequired=true;Event(payment.Id,"DUPLICATE_CAPTURE_REVIEW",eventKey,verified);await store.SaveChangesAsync(ct);if(tx!=null)await tx.CommitAsync(ct);return new(payment.Id,payment.Status,false,true);
         }
         if(verified.Status!="CAPTURED")
         {
             if(verified.Status=="FAILED"){payment.Status="FAILED";await store.Set<Payment>().Where(p=>p.Id==payment.Id).ExecuteUpdateAsync(s=>s.SetProperty(p=>p.Status,"FAILED"),ct);}
             if(!await store.Set<AuditLog>().AnyAsync(a=>a.EntityId==payment.Id&&a.Action=="ONLINE_"+verified.Status&&a.Details!=null&&a.Details.Contains(eventKey),ct))Event(payment.Id,verified.Status,eventKey,verified);
-            await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);return new(payment.Id,payment.Status,false);
+            await store.SaveChangesAsync(ct);if(tx!=null)await tx.CommitAsync(ct);return new(payment.Id,payment.Status,false);
         }
         if(payment.Amount<=0)throw new BusinessException("Đơn không phát sinh thanh toán online.",409);
         payment.Status="PAID";payment.PaidAt=verified.OccurredAt.ToUniversalTime();order.PaymentStatus="PAID";
         await store.Set<Payment>().Where(p=>p.Id==payment.Id).ExecuteUpdateAsync(s=>s.SetProperty(p=>p.Status,"PAID").SetProperty(p=>p.PaidAt,payment.PaidAt),ct);
-        store.Set<PaymentTransaction>().Add(new(){PaymentId=payment.Id,Provider=gateway.Provider,TransactionCode=verified.TransactionCode,EventId=eventKey,Amount=payment.Amount,Status="SUCCESS",ResponseData=JsonSerializer.Serialize(new{verified.ProviderReference,verified.EventId}),CreatedAt=payment.PaidAt.Value});
+        store.Set<PaymentTransaction>().Add(new(){PaymentId=payment.Id,Provider=provider,TransactionCode=verified.TransactionCode,EventId=eventKey,Amount=payment.Amount,Status="SUCCESS",ResponseData=JsonSerializer.Serialize(new{verified.ProviderReference,verified.EventId}),CreatedAt=payment.PaidAt.Value});
         if(order.Status=="CANCELLED"&&!await store.Set<Refund>().AnyAsync(r=>r.PaymentId==payment.Id&&r.Status!="REJECTED",ct))
         {
             var refund = new Refund { Destination="USER_WALLET",PaymentId=payment.Id,Amount=payment.Amount,ShippingRefundAmount=Math.Min(payment.Amount,Math.Max(0,order.ShippingFee-order.ShippingDiscountAmount)),Reason="Cổng thanh toán xác nhận tiền sau khi đơn đã hủy; hoàn về ví người dùng.",Mode="CANCELLATION",Status="APPROVED",ReturnStage="APPROVED_REFUND",IdempotencyKey="late-online:"+payment.Id,RequestHash=eventKey["online:".Length..],CreatedAt=DateTimeOffset.UtcNow };
@@ -91,7 +98,7 @@ public sealed class OnlinePaymentService(ICommerceStore store,IFinanceService fi
         }
         Event(payment.Id,"CAPTURED",eventKey,verified);await store.SaveChangesAsync(ct);
         if(order.Status is "DELIVERED" or "COMPLETED")await finance.AccrueOrderAsync(order.Id,ct);
-        await tx.CommitAsync(ct);return new(payment.Id,payment.Status,true);
+        if(tx!=null)await tx.CommitAsync(ct);return new(payment.Id,payment.Status,true);
     }
 
     public async Task<OnlineRefundResult> RefundAsync(Guid actor,Guid id,bool restock,CancellationToken ct)
