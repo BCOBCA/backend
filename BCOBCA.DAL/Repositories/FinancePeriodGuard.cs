@@ -78,12 +78,29 @@ internal static class FinancePeriodGuard
             else if(e.Entity is Order changedOrder&&(Changed(e,"DeliveredAt","PlatformFeeRateSnapshot","ShippingFee","ShippingDiscountAmount")
                 ||e.State==EntityState.Modified&&e.Property("FinanceReviewRequired").IsModified&&!changedOrder.FinanceReviewRequired))
             {CheckBoth(e,"DeliveredAt",closed);foreach(var date in await db.Set<Shipment>().Where(s=>s.OrderId==changedOrder.Id).Select(s=>s.ShippedAt).ToArrayAsync(ct))Check(closed,date);}
-            else if(e.Entity is Shipment&&Changed(e,"ShippedAt","DeliveredAt","CollectedCodAmount","OrderId","Carrier")){CheckBoth(e,"ShippedAt",closed);CheckBoth(e,"DeliveredAt",closed);}
+            else if(e.Entity is Shipment&&Changed(e,"ShippedAt","DeliveredAt","CollectedCodAmount","OrderId","Carrier")){
+                if(!await IsJournalBackedCollectionUpdateAsync(db,e,ct)){CheckBoth(e,"ShippedAt",closed);CheckBoth(e,"DeliveredAt",closed);}
+            }
             else if(e.Entity is ShipmentEvent&&Changed(e,"OccurredAt","Type","Status","ShipmentId"))CheckBoth(e,"OccurredAt",closed);
             else if(e.Entity is SellerSettlement settlement&&Changed(e,"FeeAmount","GrossAmount","NetAmount","PlatformVoucherSubsidy"))
             {
                 var at=await (from seller in db.Set<SellerOrder>() join order in db.Set<Order>() on seller.OrderId equals order.Id
                     where seller.Id==settlement.SellerOrderId select order.DeliveredAt).SingleOrDefaultAsync(ct);
+                // An unpaid COD delivery has not earned a seller settlement yet.
+                // Only a new settlement may use the immutable collection threshold;
+                // existing settlements remain bound to their historical delivery.
+                if(e.State==EntityState.Added){
+                    var payment=await (from seller in db.Set<SellerOrder>() join p in db.Set<Payment>() on seller.OrderId equals p.OrderId
+                        where seller.Id==settlement.SellerOrderId&&p.PaymentMethod=="COD"&&p.PaidAt!=null
+                            &&(p.Status=="PAID"||p.Status=="PARTIALLY_REFUNDED"||p.Status=="REFUNDED") select p).SingleOrDefaultAsync(ct);
+                    if(payment!=null){
+                        var collections=from c in db.Set<CarrierCodCollection>() join s in db.Set<Shipment>() on c.ShipmentId equals s.Id
+                            where s.OrderId==payment.OrderId&&s.Carrier=="GHN" select c;
+                        var earned=await collections.Where(c=>collections.Where(prior=>prior.CollectedAt<=c.CollectedAt).Sum(prior=>prior.Amount)>=payment.Amount)
+                            .MinAsync(c=>(DateTimeOffset?)c.CollectedAt,ct);
+                        if(earned>at)at=earned;
+                    }
+                }
                 Check(closed,at);CheckBoth(e,"CreatedAt",closed);
             }
             else if(e.Entity is ShippingCharge charge&&Changed(e,"ActualAmount","ActualConfirmedAt","EstimatedAmount","Payer","Kind","Reference","CreatedAt","ShipmentId","StoreId"))
@@ -92,6 +109,19 @@ internal static class FinancePeriodGuard
                 {CheckBoth(e,"ActualConfirmedAt",closed);CheckBoth(e,"CreatedAt",closed);}
             }
         }
+    }
+
+    private static async Task<bool> IsJournalBackedCollectionUpdateAsync(ApplicationDbContext db,EntityEntry e,CancellationToken ct)
+    {
+        if(e.State!=EntityState.Modified||!e.Property("CollectedCodAmount").IsModified
+            ||Changed(e,"ShippedAt","DeliveredAt","OrderId","Carrier"))return false;
+        var shipment=(Shipment)e.Entity;
+        var previous=e.OriginalValues.GetValue<decimal>("CollectedCodAmount");
+        if(shipment.Carrier!="GHN"||shipment.CollectedCodAmount<=previous
+            ||!await db.Set<Payment>().AnyAsync(p=>p.OrderId==shipment.OrderId&&p.PaymentMethod=="COD",ct))return false;
+        var persisted=await db.Set<CarrierCodCollection>().Where(c=>c.ShipmentId==shipment.Id).SumAsync(c=>c.Amount,ct);
+        var appended=db.ChangeTracker.Entries<CarrierCodCollection>().Where(c=>c.State==EntityState.Added&&c.Entity.ShipmentId==shipment.Id).Sum(c=>c.Entity.Amount);
+        return persisted+appended==shipment.CollectedCodAmount;
     }
 
     private static bool Changed(EntityEntry e,params string[] fields)=>e.State!=EntityState.Modified||fields.Any(f=>e.Property(f).IsModified);

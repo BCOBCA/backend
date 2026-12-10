@@ -11,6 +11,33 @@ namespace BCOBCA.Tests;
 public sealed class GhnQuoteClientTests
 {
     [Theory]
+    [InlineData(400,"Đơn hàng không tồn tại",true)]
+    [InlineData(400,"CLIENT_NOT_OWNER_OF_SHOP",false)]
+    [InlineData(403,"Permission denied",false)]
+    [InlineData(500,"SERVER_ERROR_COMMON",false)]
+    public async Task RecoveryLookupOnlyTreatsExplicitMissingOrderAsAbsent(int status,string message,bool absent)
+    {
+        using var http=new HttpClient(new Handler(request=>{
+            Assert.Equal(HttpMethod.Get,request.Method);
+            Assert.Equal("123",request.Headers.GetValues("ShopId").Single());
+            Assert.Contains("detail-by-client-code?client_order_code=BCA-TEST",request.RequestUri!.AbsoluteUri);
+            return Task.FromResult(new HttpResponseMessage((HttpStatusCode)status){Content=new StringContent(JsonSerializer.Serialize(new{code=status,message}))});
+        }));
+        var client=new GhnQuoteClient(http,Config());
+        if(absent)Assert.Null(await client.FindShipmentByClientCodeAsync(123,"BCA-TEST",default));
+        else await Assert.ThrowsAsync<BusinessException>(()=>client.FindShipmentByClientCodeAsync(123,"BCA-TEST",default));
+    }
+
+    [Theory]
+    [InlineData(124,"BCA-TEST")]
+    [InlineData(123,"OTHER")]
+    public async Task RecoveryLookupRejectsAnotherShopOrClientOrder(int shop,string code)
+    {
+        using var http=new HttpClient(new Handler(_=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new{code=200,data=new{order_code="GHN-OTHER",shop_id=shop,client_order_code=code,status="ready_to_pick",cod_amount=100000}}))})));
+        await Assert.ThrowsAsync<BusinessException>(()=>new GhnQuoteClient(http,Config()).FindShipmentByClientCodeAsync(123,"BCA-TEST",default));
+    }
+
+    [Theory]
     [InlineData("{\"code\":200,\"data\":[{\"order_code\":\"CANCEL1\",\"result\":true}]}", true)]
     [InlineData("{\"code\":200,\"data\":[{\"order_code\":\"CANCEL1\",\"result\":false}]}", false)]
     [InlineData("{\"code\":200,\"data\":[{\"order_code\":\"OTHER\",\"result\":true}]}", false)]

@@ -52,12 +52,18 @@ public static class AffiliateSponsorshipBudget
         Entry(store, sponsor, await store.Set<OrderItem>().SingleAsync(i => i.Id == commission.OrderItemId, ct), settled ? "REVERSAL" : "RELEASE", key, amount);
     }
 
-    // Called from cancellation and the worker; original placements can be cancelled before commissions exist.
+    // Close unaccrued commitments for cancellations and unpaid COD returns.
+    // Keep the existing unique CANCEL_RELEASE marker for both terminal paths,
+    // so retries or a subsequent status change cannot release the same line twice.
     public static async Task<bool> ReleaseCancelledOneAsync(ICommerceStore store, CancellationToken ct)
     {
         await using var tx = await store.BeginTransactionAsync(ct);
         var line = await (from item in store.Set<OrderItem>() join order in store.Set<Order>() on item.OrderId equals order.Id
-            where item.AffiliateSponsorshipIdSnapshot != null && item.AffiliatePlatformAmountSnapshot > 0 && order.Status == "CANCELLED"
+            where item.AffiliateSponsorshipIdSnapshot != null && item.AffiliatePlatformAmountSnapshot > 0
+                && (order.Status == "CANCELLED" || order.Status == "RETURNED"
+                    && store.Set<Payment>().Any(p=>p.OrderId==order.Id&&p.PaymentMethod=="COD"&&p.Status=="PENDING"&&p.PaidAt==null)
+                    && store.Set<Shipment>().Any(s=>s.OrderId==order.Id&&s.Status=="returned")
+                    && !store.Set<AffiliateCommission>().Any(c=>c.OrderItemId==item.Id))
                 && !store.Set<AffiliateBudgetEntry>().Any(e => e.OrderItemId == item.Id && e.Type == "CANCEL_RELEASE")
             orderby item.Id select item).FirstOrDefaultAsync(ct);
         if (line is null) return false;

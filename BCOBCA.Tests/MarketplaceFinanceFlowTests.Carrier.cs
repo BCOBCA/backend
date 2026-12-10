@@ -76,7 +76,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options => {
             await using var db = new ApplicationDbContext(options);var f = new Fixture(db);await f.Initialize();var online = await f.Add("ONLINE-SHIP",0,"ONLINE",earnings:false);
-            var o = await db.Orders.SingleAsync();o.Status = "CONFIRMED";var s = await db.Shipments.SingleAsync();s.Status = "PENDING";s.RequestJson = "{\"cod_amount\":100000,\"payment_type_id\":2}";await db.SaveChangesAsync();db.ChangeTracker.Clear();
+            var o = await db.Orders.SingleAsync();o.Status = "CONFIRMED";var s = await db.Shipments.SingleAsync();s.Status = "PENDING";s.TrackingCode = "";s.RequestJson = "{\"cod_amount\":100000,\"payment_type_id\":2}";await db.SaveChangesAsync();db.ChangeTracker.Clear();
             using var http = new HttpClient(new Handler(async r => {
                 var json = System.Text.Json.JsonDocument.Parse(await r.Content!.ReadAsStringAsync()).RootElement;
                 Assert.Equal(0,json.GetProperty("cod_amount").GetInt32());Assert.Equal(1,json.GetProperty("payment_type_id").GetInt32());

@@ -9,40 +9,6 @@ namespace BCOBCA.BLL.Services;
 public sealed record GhnCallback(int ShopID, string OrderCode, string ClientOrderCode, string Type, string Status, DateTimeOffset Time,string? ReasonCode=null);
 public sealed partial class GhnFulfillmentService(ICommerceStore store, GhnQuoteClient client, IOrderService orders, MarketplaceLedgerService ledger)
 {
-    public async Task<bool> CreateOneAsync(CancellationToken ct)
-    {
-        await using var tx = await store.BeginTransactionAsync(ct);
-        var now = DateTimeOffset.UtcNow;
-        var shipment = await store.Set<Shipment>().Where(s => s.Carrier == "GHN" && s.Status == "PENDING" && s.RequestJson != null
-            && (s.NextAttemptAt == null || s.NextAttemptAt <= now)
-            && store.Set<Order>().Any(o => o.Id == s.OrderId && (o.Status == "CONFIRMED" || o.Status == "READY")))
-            .Where(s => store.Set<Payment>().Any(p => p.OrderId == s.OrderId && (p.PaymentMethod == "COD" || p.Status == "PAID")))
-            .OrderBy(s => s.NextAttemptAt).ThenBy(s => s.Id).FirstOrDefaultAsync(ct);
-        if (shipment is null) return false;
-        try
-        {
-            var payment = await store.Set<Payment>().SingleAsync(p => p.OrderId == shipment.OrderId,ct);
-            var body = System.Text.Json.Nodes.JsonNode.Parse(shipment.RequestJson!)!.AsObject();
-            body["cod_amount"] = payment.PaymentMethod == "COD" ? payment.Amount : 0m;
-            body["payment_type_id"] = 1;
-            shipment.RequestJson = body.ToJsonString();
-            shipment.TrackingCode = await client.CreateShipmentAsync(shipment.GhnShopId!.Value, shipment.RequestJson!, ct);
-            shipment.Status = "ready_to_pick";
-            var order = await store.Set<Order>().SingleAsync(o => o.Id == shipment.OrderId, ct);
-            store.Set<OrderStatusHistory>().Add(new OrderStatusHistory { OrderId = order.Id, OldStatus = order.Status,
-                NewStatus = "GHN:ready_to_pick", Note = "Đã tạo vận đơn GHN, chờ lấy hàng", CreatedAt = now });
-            await UserNotifications.AddAsync(store, order.UserId, "ORDER_SHIPMENT", "Đơn hàng " + order.OrderCode,
-                "Đã tạo vận đơn GHN, chờ lấy hàng.", "Order", order.Id, ct);
-        }
-        catch (BusinessException)
-        {
-            shipment.CreationAttempts++;
-            shipment.NextAttemptAt = now.AddSeconds(Math.Min(300, 5 * Math.Pow(2, Math.Min(shipment.CreationAttempts, 6))));
-        }
-        await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-        return true;
-    }
-
     public async Task CallbackAsync(GhnCallback input, CancellationToken ct)
     {
         await ApplyCallbackAsync(input,ct);
@@ -97,8 +63,14 @@ public sealed partial class GhnFulfillmentService(ICommerceStore store, GhnQuote
                 }
                 if(verified.CodAmount>recordedAmount){
                     var collectedAt=verified.UpdatedAt??DateTimeOffset.UtcNow;
-                    if(await CarrierMonthlyRules.IsClosedAsync(store,collectedAt,ct))collectedAt=DateTimeOffset.UtcNow;
-                    store.Set<CarrierCodCollection>().Add(new(){ShipmentId=shipment.Id,Amount=verified.CodAmount-recordedAmount,CollectedAt=collectedAt});
+                    var month=CarrierMonthlyRules.CurrentMonth(collectedAt);
+                    if(await CarrierMonthlyRules.IsClosedAsync(store,collectedAt,ct)
+                        ||await store.Set<ClosedFinancePeriod>().AnyAsync(p=>p.Month==month,ct))collectedAt=DateTimeOffset.UtcNow;
+                    var collection=new CarrierCodCollection{ShipmentId=shipment.Id,Amount=verified.CodAmount-recordedAmount,CollectedAt=collectedAt};
+                    store.Set<CarrierCodCollection>().Add(collection);
+                    if(collectedAt!=verified.UpdatedAt&&verified.UpdatedAt!=null)
+                        store.Set<AuditLog>().Add(new(){Action="LATE_COD_POSTED",EntityType="CarrierCodCollection",EntityId=collection.Id,CreatedAt=collectedAt,
+                            Details=System.Text.Json.JsonSerializer.Serialize(new{shipment.Id,shipment.TrackingCode,ProviderCollectedAt=verified.UpdatedAt,PostedAt=collectedAt,collection.Amount})});
                 }
                 if(verified.CodAmount>=recordedAmount)shipment.CollectedCodAmount = verified.CodAmount;
             }
@@ -109,7 +81,13 @@ public sealed partial class GhnFulfillmentService(ICommerceStore store, GhnQuote
         if(!changed&&shipment.ProviderUpdatedAt==input.Time&&previousCollected==shipment.CollectedCodAmount)return;
         var recorded=await store.Set<ShipmentEvent>().AnyAsync(e=>e.ShipmentId==shipment.Id&&e.Type==type&&e.Status==input.Status&&e.OccurredAt==verifiedTime,ct);
         if(recorded&&previousCollected==shipment.CollectedCodAmount)return;
-        if(!recorded)store.Set<ShipmentEvent>().Add(new ShipmentEvent { ShipmentId = shipment.Id, Type = type!, Status = input.Status, OccurredAt = verifiedTime });
+        // A late collection is posted now; provider time remains on the shipment.
+        // Do not append a new financial event into a locked historical month.
+        var eventTime=verifiedTime;
+        var eventMonth=CarrierMonthlyRules.CurrentMonth(eventTime);
+        if(!changed&&previousCollected!=shipment.CollectedCodAmount
+            &&await store.Set<ClosedFinancePeriod>().AnyAsync(p=>p.Month==eventMonth,ct))eventTime=DateTimeOffset.UtcNow;
+        if(!recorded)store.Set<ShipmentEvent>().Add(new ShipmentEvent { ShipmentId = shipment.Id, Type = type!, Status = input.Status, OccurredAt = eventTime });
         shipment.Status = input.Status; shipment.ProviderUpdatedAt = input.Time;
         if (GhnLifecycleRules.HasPickedUp(input.Status)) shipment.ShippedAt ??= input.Time;
         if (input.Status == "delivered") shipment.DeliveredAt ??= verifiedTime;
