@@ -19,6 +19,7 @@ public sealed class CarrierCodTransferConfiguration : IEntityTypeConfiguration<C
     {
         b.ToTable("CarrierCodTransfers",t => t.HasCheckConstraint("CK_CarrierCodTransfer","\"Amount\" > 0 AND \"From\" <= \"To\" AND \"Status\" IN ('PENDING','CONFIRMED','CANCELLED')"));
         b.HasKey(x=>x.Id);FinanceColumns.Amounts(b);b.Property(x=>x.Code).HasMaxLength(25);b.HasIndex(x=>x.Code).IsUnique();
+        b.Property(x=>x.IsPeriodReceipt).HasDefaultValue(false);
         b.Property(x=>x.Revision).IsConcurrencyToken();b.Property(x=>x.BankReference).HasMaxLength(150);
         b.HasIndex(x=>x.BankReference).IsUnique().HasFilter("\"BankReference\" <> ''");b.HasIndex(x=>x.CreatedAt);
         b.HasOne<Account>().WithMany().HasForeignKey(x=>x.CreatedBy).OnDelete(DeleteBehavior.Restrict);

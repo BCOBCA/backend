@@ -34,6 +34,16 @@ public sealed partial class AdminFinanceService
         var charged=await fees.Where(c=>c.At>=from&&c.At<end).SumAsync(c=>c.Amount-c.CarrierCost,ct);
         var cash=-await paid.Where(c=>c.CreatedAt>=from&&c.CreatedAt<end).SumAsync(c=>c.CashAmount,ct);
         var legacyFees=await offsets.Where(c=>c.OccurredAt>=from&&c.OccurredAt<end).SumAsync(c=>c.Amount,ct);
+        if(q.StoreId==null&&q.PaymentMethod is null or "" or "ALL" or "COD"){
+            var periodReceipts=CarrierPeriodCashRules.CodReceipts(store);
+            openingCod-=await periodReceipts.Where(r=>r.ReceivedAt<from).SumAsync(r=>r.Amount,ct);
+            received+=await periodReceipts.Where(r=>r.ReceivedAt>=from&&r.ReceivedAt<end).SumAsync(r=>r.Amount,ct);
+        }
+        if(q.StoreId==null&&q.PaymentMethod is null or "" or "ALL"){
+            var periodPayments=CarrierPeriodCashRules.FeePayments(store);
+            openingFees-=await periodPayments.Where(p=>p.PaidAt<from).SumAsync(p=>p.Amount,ct);
+            cash+=await periodPayments.Where(p=>p.PaidAt>=from&&p.PaidAt<end).SumAsync(p=>p.Amount,ct);
+        }
         await tx.CommitAsync(ct);
         return new(openingCod,collected,received,legacyCod,openingCod+collected-received-legacyCod,openingFees,charged,cash,legacyFees,openingFees+charged-cash-legacyFees);
     }

@@ -2,6 +2,7 @@ namespace BCOBCA.DAL.Entities;
 
 public sealed class CarrierFeePayment
 {
+    public bool IsPeriodPayment { get; set; }
     public Guid Id { get; set; }
     public string RequestHash { get; set; } = "";
     public DateOnly From { get; set; }

@@ -23,7 +23,7 @@ internal static class FinancePeriodGuard
     private static readonly HashSet<Type> MutableFinancial=new()
     {
         typeof(Payment),typeof(Refund),typeof(MarketplaceTransfer),typeof(CarrierCompensation),typeof(AffiliateWithdrawal),
-        typeof(SellerSettlement),typeof(ShippingCharge),typeof(Order),typeof(Shipment),typeof(ShipmentEvent),typeof(ShopWithdrawal),typeof(ClosedFinancePeriod)
+        typeof(SellerSettlement),typeof(ShippingCharge),typeof(Order),typeof(Shipment),typeof(ShipmentEvent),typeof(ShopWithdrawal),typeof(ClosedFinancePeriod),typeof(CarrierCodTransfer)
     };
 
     public static bool HasWrites(ApplicationDbContext db)
@@ -47,6 +47,10 @@ internal static class FinancePeriodGuard
             var type=e.Metadata.ClrType;
             if(e.State==EntityState.Deleted&&MutableFinancial.Contains(type))throw new FinancePeriodClosedException();
             if(type==typeof(ClosedFinancePeriod)&&e.State!=EntityState.Added)throw new FinancePeriodClosedException();
+            if(e.Entity is CarrierCodTransfer transfer&&(transfer.IsPeriodReceipt||e.State!=EntityState.Added&&e.OriginalValues.GetValue<bool>("IsPeriodReceipt"))){
+                if(e.State!=EntityState.Added||transfer.Status!="CONFIRMED"||transfer.ReceivedAt==null)throw new FinancePeriodClosedException();
+                Check(closed,transfer.ReceivedAt.Value);continue;
+            }
             if(Movements.TryGetValue(type,out var field))
             {
                 if(e.State!=EntityState.Added)throw new FinancePeriodClosedException();

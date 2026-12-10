@@ -40,6 +40,7 @@ public sealed partial class MarketplaceLedgerService
             || await store.Set<ShopLedgerEntry>().AnyAsync(e=>e.Reference=="carrier-cash:"+reference,ct))
             throw new BusinessException("Mã chuyển khoản phí đã được ghi nhận.",409);
         var paidAt=input.PaidAt.ToUniversalTime();
+        await EnsureCarrierCashAvailableAsync(false,input.Amount,paidAt,ct,true);
         var lines=new List<CarrierFeeLine>();
         foreach(var line in input.Allocations.OrderBy(a=>a.ChargeId))
         {

@@ -159,7 +159,10 @@ public sealed partial class AdminFinanceService
             Direction="OUT",
             PaymentMethod="BANK_TRANSFER",
             CreatedAt=s.PaidAt!.Value,Category="CASH"};
-        return receipts.Concat(withdrawals).Concat(feePayments).Concat(legacyFees).Concat(refunds).Concat(affiliate).Concat(compensation).Concat(legacyShop);
+        var periodReceipts=BCOBCA.BLL.Common.CarrierPeriodCashRules.CodReceipts(store).Select(t=>new FinanceRecordDto{
+            Id=t.Id,Type="COD_RECEIPT",Code=t.Code,OrderId=null,StoreId=null,StoreName="GHN",Amount=t.Amount,FeeAmount=0m,SecondaryAmount=0m,Status="CONFIRMED",Reference=t.BankReference,
+            Reason=t.Note,Direction="IN",PaymentMethod="BANK_TRANSFER",CreatedAt=t.ReceivedAt!.Value,Category="CASH"});
+        return receipts.Concat(periodReceipts).Concat(withdrawals).Concat(feePayments).Concat(legacyFees).Concat(refunds).Concat(affiliate).Concat(compensation).Concat(legacyShop);
     }
 
     public async Task<FinanceCashSummary> CashSummaryAsync(Guid actor,FinancePeriod query,CancellationToken ct)

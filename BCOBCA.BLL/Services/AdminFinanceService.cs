@@ -174,6 +174,21 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
         balances["openingCodReceivable"]=Math.Max(0,await collectionSource.Where(c=>c.At<from).SumAsync(c=>c.Amount,ct)-await receipts.Where(r=>r.Source=="COD"&&r.ReceivedAt<from).SumAsync(r=>r.Amount,ct));
         balances["openingCarrierPayable"]=await openingFees.Where(b=>b.Outstanding>0).SumAsync(b=>b.Outstanding,ct);
         balances["openingCarrierFeeRefundReceivable"]=-await openingFees.Where(b=>b.Outstanding<0).SumAsync(b=>b.Outstanding,ct);
+        if(q.StoreId==null&&q.PaymentMethod is null or "" or "ALL" or "COD"){
+            var periodReceipts=CarrierPeriodCashRules.CodReceipts(store);
+            balances["codReceivable"]=Math.Max(0,codPaid-codMatched-await periodReceipts.Where(r=>r.ReceivedAt<at).SumAsync(r=>r.Amount,ct));
+            balances["openingCodReceivable"]=Math.Max(0,balances["openingCodReceivable"]-await periodReceipts.Where(r=>r.ReceivedAt<from).SumAsync(r=>r.Amount,ct));
+        }
+        if(q.StoreId==null&&q.PaymentMethod is null or "" or "ALL"){
+            var periodPayments=CarrierPeriodCashRules.FeePayments(store);
+            var paidByPeriod=await periodPayments.Where(p=>p.PaidAt<at).SumAsync(p=>p.Amount,ct);
+            var openingPaidByPeriod=await periodPayments.Where(p=>p.PaidAt<from).SumAsync(p=>p.Amount,ct);
+            // A later invoice credit can turn a paid balance into a refund receivable.
+            var net=balances["carrierPayable"]-balances["carrierFeeRefundReceivable"]-paidByPeriod;
+            var openingNet=balances["openingCarrierPayable"]-balances["openingCarrierFeeRefundReceivable"]-openingPaidByPeriod;
+            if(paidByPeriod>0){balances["carrierPayable"]=Math.Max(0,net);balances["carrierFeeRefundReceivable"]=Math.Max(0,-net);}
+            if(openingPaidByPeriod>0){balances["openingCarrierPayable"]=Math.Max(0,openingNet);balances["openingCarrierFeeRefundReceivable"]=Math.Max(0,-openingNet);}
+        }
         balances["shippingInvoicePendingCount"]=await Filter("SHIPPING_QUOTES",q with{Search=null,Status="ALL",Page=1}).CountAsync(ct);
         balances["compensationPending"] = await store.Set<CarrierCompensation>().Where(c => c.CreatedAt<at && (c.ResolvedAt==null || c.ResolvedAt>=at || c.Status=="APPROVED" || c.ReceivedAt>=at)).SumAsync(c => c.ResolvedAt < at ? c.ApprovedAmount ?? c.ClaimedAmount : c.ClaimedAmount,ct);
         balances["financialReviewCount"] = await FinancialReviewOrders(at).CountAsync(ct);

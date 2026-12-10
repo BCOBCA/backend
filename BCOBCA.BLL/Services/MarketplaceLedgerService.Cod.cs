@@ -138,6 +138,7 @@ public sealed partial class MarketplaceLedgerService
         var reference=input.BankReference.Trim();
         if(await store.Set<CarrierReconciliation>().AnyAsync(b=>b.BankReference==reference&&b.Status=="CONFIRMED",ct)
             || await store.Set<PlatformReceipt>().AnyAsync(r=>r.Reference==reference,ct))throw new BusinessException("Mã giao dịch ngân hàng đã được ghi nhận.",409);
+        await EnsureCarrierCashAvailableAsync(true,input.Amount,input.ReceivedAt,ct,true);
         var lines=await store.Set<CarrierCodLine>().Where(l=>l.TransferId==id).OrderBy(l=>l.ShipmentId).ToArrayAsync(ct);
         var batch=new CarrierReconciliation{Reference=t.Code,BankReference=reference,CodAmount=t.Amount,CashReceived=t.Amount,OccurredAt=receivedAt,ActorAccountId=actor,Note=input.Reason.Trim(),
             DetailsJson=JsonSerializer.Serialize(new CarrierBatchInput(t.Code,reference,input.ReceivedAt,t.Amount,lines.Select(l=>new CarrierAllocation(l.ShipmentId,l.Amount)).ToArray(),[],input.Reason))};

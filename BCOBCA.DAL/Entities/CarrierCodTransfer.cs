@@ -10,6 +10,7 @@ public sealed class CarrierCodCollection
 
 public sealed class CarrierCodTransfer
 {
+    public bool IsPeriodReceipt { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public string RequestHash { get; set; } = "";
     public string Code { get; set; } = "";
