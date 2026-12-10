@@ -114,6 +114,10 @@ public sealed partial class MarketplaceLedgerService(ICommerceStore store,IConfi
         store.Set<CarrierReconciliation>().Add(batch);
         if (batch.Status == "CONFIRMED")
         {
+            if(batch.CodAmount>0)await EnsureCarrierCashAvailableAsync(true,batch.CodAmount,batch.OccurredAt,ct,true);
+            if(batch.CodAmount>0&&(await store.Set<CarrierCodTransfer>().AnyAsync(t=>t.BankReference==batch.BankReference,ct)
+                ||await store.Set<CarrierReconciliation>().AnyAsync(t=>t.BankReference==batch.BankReference&&t.Status=="CONFIRMED",ct)))
+                throw new BusinessException("Mã giao dịch ngân hàng đã được ghi nhận.",409);
             var offset = amounts.Offset;
             foreach (var charge in charges)
             {
@@ -142,11 +146,13 @@ public sealed partial class MarketplaceLedgerService(ICommerceStore store,IConfi
     public async Task PayChargeAsync(Guid actor,Guid id,ChargePaymentInput input,CancellationToken ct)
     {
         Reference(input.Reference);Reason(input.Reason);MarketplaceMoneyRules.Money(input.Amount);
+        input=input with{Reference=input.Reference.Trim()};
         await using var tx = await store.BeginTransactionAsync(ct);await RequireAdminAsync(actor,ct);
-        if (await store.Set<ShopLedgerEntry>().AnyAsync(e => e.Reference == "carrier-cash:"+input.Reference,ct)) throw new BusinessException("Mã chi phí đã được ghi nhận.",409);
+        if (await store.Set<ShopLedgerEntry>().AnyAsync(e => e.Reference == "carrier-cash:"+input.Reference,ct)||await store.Set<CarrierFeePayment>().AnyAsync(p=>p.BankReference==input.Reference,ct)) throw new BusinessException("Mã chi phí đã được ghi nhận.",409);
         var charge = await store.Set<ShippingCharge>().SingleOrDefaultAsync(c => c.Id == id,ct) ?? throw new BusinessException("Không tìm thấy khoản phí.",404);
         var fee = await ShippingChargeRules.Fees(store).AsNoTracking().SingleAsync(f=>f.Charge.Id==id,ct);
         if (charge.Payer is "CARRIER" || fee.At == null || input.Amount <= 0 || input.Amount > fee.Amount-charge.OffsetAmount-charge.CashPaidAmount || charge.StoreId == null) throw new BusinessException("Khoản phí chưa phát sinh, không thuộc trách nhiệm sàn hoặc số tiền vượt phí còn phải trả.",409);
+        await EnsureCarrierCashAvailableAsync(false,input.Amount,DateTimeOffset.UtcNow,ct,true);
         await MarketplaceLedger.CoordinateAsync(store,charge.StoreId.Value,ct);charge.ActualAmount??=fee.Amount;charge.ActualConfirmedAt??=fee.At;charge.CashPaidAmount += input.Amount;
         MarketplaceLedger.Post(store,charge.StoreId.Value,"CARRIER_CASH",0,"carrier-cash:"+input.Reference,input.Reason,cash: -input.Amount,actor: actor,sourceId: id);
         Audit(actor,"PAY_CARRIER_CHARGE",id);await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);

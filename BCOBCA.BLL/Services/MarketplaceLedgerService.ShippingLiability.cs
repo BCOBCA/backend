@@ -67,6 +67,8 @@ public sealed partial class MarketplaceLedgerService
     private async Task ShippingMovementAsync(Guid? actor,ShippingCharge charge,Order order,ShippingChargeEvent previous,string kind,string reference,decimal amount,
         ShippingAllocation before,ShippingAllocation after,DateTimeOffset at,string cause,string evidence,string details,string reason,CancellationToken ct,Guid? caseId=null,string caseType="")
     {
+        if(await CarrierMonthlyRules.IsClosedAsync(store,at,ct)&&await store.Set<Shipment>().AnyAsync(s=>s.Id==charge.ShipmentId&&s.Carrier=="GHN",ct))
+            throw new BusinessException("Kỳ GHN đã chốt. Ghi điều chỉnh phí vào kỳ đang mở và giữ chứng từ gốc để đối chiếu.",409);
         var entry=new ShippingChargeEvent{ShippingChargeId=charge.Id,PreviousEventId=previous.Id,Kind=kind,Reference=reference,Amount=amount,
             PlatformCost=after.Platform-before.Platform,ShopLiability=after.Shop-before.Shop,CustomerLiability=after.Customer-before.Customer,
             UnassignedLiability=after.Unassigned-before.Unassigned,CarrierLiability=after.Carrier-before.Carrier,OccurredAt=at,ActorAccountId=actor,

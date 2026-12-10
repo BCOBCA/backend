@@ -33,7 +33,7 @@ public sealed partial class MarketplaceLedgerService
             await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);return;
         }
         var day=CommerceRules.VietnamDate(deliveredAt);var month=new DateOnly(day.Year,day.Month,1);
-        var adjusted=await store.Set<ClosedFinancePeriod>().AnyAsync(p=>p.Month==month,ct);
+        var adjusted=await store.Set<ClosedFinancePeriod>().AnyAsync(p=>p.Month==month,ct)||await CarrierMonthlyRules.IsClosedAsync(store,deliveredAt,ct);
         var at=adjusted?now:deliveredAt;
         await FinancialPeriodRules.RequireOpenAsync(store,at,ct);
         var cause=decision?.Cause;

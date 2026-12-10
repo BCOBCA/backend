@@ -1,5 +1,7 @@
 # GHN aggregate period receipts/payments — 10 December 2026
 
+Current monthly closing behavior is documented in [carrier-monthly-closing.md](carrier-monthly-closing.md). Aggregate bank payments now require the latest closed calendar month; this document retains the underlying cash/report and retry design. New migration `AddCarrierMonthlyClosings` follows `AddCarrierPeriodPayments`.
+
 - Admin `/ghn-reconciliation` now records total cash for a settlement period. Both forms have no shipment/charge search, selection, allocation or sum-matching step. Keep From/To, total actual amount, actual Vietnam bank date, reference, reason, verification and fee proof. Partial payments can be recorded as separate bank transactions.
 - New writes call `carrier-period-receipts` and `carrier-period-fee-payments`. `CarrierAttempt.mode=period` selects these endpoints; old persisted attempts with allocation arrays retain their exact UUID/body and old endpoints for safe retry. Account/API-scoped persistence, duplicate-click guard and ambiguous-failure replay remain.
 - Backend adds explicit `IsPeriodReceipt` on CarrierCodTransfer and `IsPeriodPayment` on CarrierFeePayment; existing rows default false through migration `20261210025742_AddCarrierPeriodPayments`. New COD documents have no CarrierCodLine or PlatformReceipt; new fee documents have no charge allocation or per-shop cash posting.

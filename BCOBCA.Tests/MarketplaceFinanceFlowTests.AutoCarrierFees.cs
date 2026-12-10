@@ -95,8 +95,10 @@ public sealed partial class MarketplaceFinanceFlowTests
         });
     }
 
-    [Fact]
-    public async Task LateActualFeePostsInOpenMonthAndLeavesClosedMonthUnchanged()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LateActualFeePostsInOpenMonthAndLeavesClosedMonthUnchanged(bool carrierOnly)
     {
         await SellerVerificationTests.WithDatabase(async options=>{
             await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();
@@ -104,7 +106,8 @@ public sealed partial class MarketplaceFinanceFlowTests
             var order=await db.Orders.SingleAsync();order.ShippingFee=32000;order.TotalAmount=132000;(await db.Payments.SingleAsync()).Amount=132000;
             var oldDay=CommerceRules.VietnamDate(order.DeliveredAt!.Value);var month=new DateOnly(oldDay.Year,oldDay.Month,1);
             db.Add(new ShippingCharge{ShipmentId=data.Shipment.Id,StoreId=f.Shop.Id,EstimatedAmount=32000,Reference="estimate:"+data.Shipment.Id,CreatedAt=order.CreatedAt});
-            db.Add(new ClosedFinancePeriod{Month=month,ClosedByAccountId=f.Admin.Id,Reference="CLOSE-FEE-TEST",Reason="Closed month test"});
+            if(carrierOnly)db.Add(new CarrierMonthlyClosing{Month=month,ClosedByAccountId=f.Admin.Id});
+            else db.Add(new ClosedFinancePeriod{Month=month,ClosedByAccountId=f.Admin.Id,Reference="CLOSE-FEE-TEST",Reason="Closed month test"});
             await db.SaveChangesAsync();db.ChangeTracker.Clear();
             using var http=new HttpClient(new Handler(r=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(
                 r.RequestUri!.AbsolutePath.EndsWith("/soc")
@@ -118,6 +121,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             var oldEnd=new DateTimeOffset(month.AddMonths(1).ToDateTime(TimeOnly.MinValue),TimeSpan.FromHours(7)).ToUniversalTime();
             Assert.Equal(0,await ShippingChargeRules.Movements(f.Repo).Where(e=>e.At<oldEnd).SumAsync(e=>e.Amount));
             Assert.Equal(32000,(await ShippingChargeRules.Fees(f.Repo).SingleAsync()).Amount);
+            if(carrierOnly){var position=await f.Reports.CarrierMonthlyPositionAsync(f.Admin.Id,default);Assert.Equal(0,position.ClosedFees);Assert.Equal(32000,position.CurrentFees);}
         });
     }
 

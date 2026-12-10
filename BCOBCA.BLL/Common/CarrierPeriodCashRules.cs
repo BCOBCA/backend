@@ -6,6 +6,8 @@ namespace BCOBCA.BLL.Common;
 
 public static class CarrierPeriodCashRules
 {
+    public static IQueryable<ShippingChargeRules.RecordedFee> Charges(ICommerceStore store)=>ShippingChargeRules.Movements(store)
+        .Where(f=>store.Set<Shipment>().Any(s=>s.Id==f.Charge.ShipmentId&&s.Carrier=="GHN"));
     public static IQueryable<CarrierCodTransfer> CodReceipts(ICommerceStore store)
         =>store.Set<CarrierCodTransfer>().Where(t=>t.IsPeriodReceipt&&t.Status=="CONFIRMED"&&t.ReceivedAt!=null);
     public static IQueryable<CarrierFeePayment> FeePayments(ICommerceStore store)
@@ -19,7 +21,7 @@ public static class CarrierPeriodCashRules
         if(cod)return await CarrierCollectionRules.Rows(store).Where(c=>c.At<=at).SumAsync(c=>c.Amount,ct)
             -await store.Set<PlatformReceipt>().Where(r=>r.Source=="COD"&&r.ReceivedAt<=at).SumAsync(r=>r.Amount,ct)
             -await CodReceipts(store).Where(r=>r.ReceivedAt<=at).SumAsync(r=>r.Amount,ct);
-        return await ShippingChargeRules.Movements(store).Where(f=>f.At!=null&&f.At<=at).SumAsync(f=>f.Amount-f.CarrierCost,ct)
+        return await Charges(store).Where(f=>f.At!=null&&f.At<=at).SumAsync(f=>f.Amount-f.CarrierCost,ct)
             +await store.Set<ShopLedgerEntry>().Where(e=>e.Type=="CARRIER_CASH"&&e.CreatedAt<=at).SumAsync(e=>e.CashAmount,ct)
             -await store.Set<CarrierChargeAllocation>().Where(e=>e.OccurredAt<=at).SumAsync(e=>e.Amount,ct)
             -await FeePayments(store).Where(p=>p.PaidAt<=at).SumAsync(p=>p.Amount,ct);

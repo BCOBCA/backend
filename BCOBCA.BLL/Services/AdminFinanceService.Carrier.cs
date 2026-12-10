@@ -7,13 +7,18 @@ namespace BCOBCA.BLL.Services;
 
 public sealed partial class AdminFinanceService
 {
+    public async Task<CarrierMonthlyPositionDto> CarrierMonthlyPositionAsync(Guid actor,CancellationToken ct)
+    {
+        await using var tx=await store.BeginTransactionAsync(ct);await ledger.RequireAdminAsync(actor,ct);
+        var result=await CarrierMonthlyRules.PositionAsync(store,DateTimeOffset.UtcNow,ct);await tx.CommitAsync(ct);return result;
+    }
     private IQueryable<CarrierCollectionRules.CollectionRow> CarrierCollections()=>CarrierCollectionRules.Rows(store);
 
     public async Task<CarrierPeriodDto> CarrierPeriodAsync(Guid actor,FinancePeriod q,CancellationToken ct)
     {
         var (from,_,end)=Range(q);await using var tx=await store.BeginTransactionAsync(ct);await ledger.RequireAdminAsync(actor,ct);
         var collections=CarrierCollections();var receipts=store.Set<PlatformReceipt>().Where(r=>r.Source=="COD");
-        var fees=ShippingChargeRules.Movements(store).Where(c=>c.At!=null);
+        var fees=CarrierPeriodCashRules.Charges(store).Where(c=>c.At!=null);
         var paid=store.Set<ShopLedgerEntry>().Where(e=>e.Type=="CARRIER_CASH");var offsets=store.Set<CarrierChargeAllocation>().AsQueryable();
         if(q.StoreId!=null||q.PaymentMethod is not(null or "" or "ALL")){
             var orders=store.Set<Order>().Where(o=>(q.StoreId==null||store.Set<OrderItem>().Any(i=>i.OrderId==o.Id&&i.StoreId==q.StoreId))

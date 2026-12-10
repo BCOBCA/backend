@@ -20,7 +20,15 @@ public sealed partial class MarketplaceLedgerService
     }
     private async Task EnsureCarrierCashAvailableAsync(bool cod,decimal amount,DateTimeOffset at,CancellationToken ct,bool onlyWithPeriodCash=false)
     {
-        if(onlyWithPeriodCash&&!(cod?await CarrierPeriodCashRules.CodReceipts(store).AnyAsync(ct):await CarrierPeriodCashRules.FeePayments(store).AnyAsync(ct)))return;
+        if(onlyWithPeriodCash){
+            var closing=await CarrierMonthlyRules.LatestAsync(store,ct);
+            if(closing!=null){
+                if(at<CarrierMonthlyRules.Start(closing.Month.AddMonths(1))
+                    ||amount>Math.Min(await CarrierMonthlyRules.ClosedDebtAsync(store,closing,cod,at,ct),await CarrierMonthlyRules.ClosedDebtAsync(store,closing,cod,DateTimeOffset.UtcNow.AddMinutes(5),ct)))
+                    throw new BusinessException("Giao dịch vượt nợ GHN đã chốt hoặc có ngày ngân hàng trước kỳ thanh toán.",409);
+            }
+            else if(!(cod?await CarrierPeriodCashRules.CodReceipts(store).AnyAsync(ct):await CarrierPeriodCashRules.FeePayments(store).AnyAsync(ct)))return;
+        }
         var remaining=await CarrierPeriodCashRules.OutstandingAsync(store,cod,at,ct);
         var current=await CarrierPeriodCashRules.OutstandingAsync(store,cod,DateTimeOffset.UtcNow.AddMinutes(5),ct);
         if(amount>Math.Min(remaining,current))throw new BusinessException(cod?"Số tiền nhận vượt COD còn phải thu GHN. Tải lại công nợ để kiểm tra.":"Số tiền trả vượt phí còn phải trả GHN. Tải lại công nợ để kiểm tra.",409);
@@ -36,7 +44,7 @@ public sealed partial class MarketplaceLedgerService
         if(await store.Set<CarrierCodTransfer>().AnyAsync(t=>t.BankReference==reference,ct)
             ||await store.Set<CarrierReconciliation>().AnyAsync(t=>t.BankReference==reference&&t.Status=="CONFIRMED",ct)
             ||await store.Set<PlatformReceipt>().AnyAsync(t=>t.Reference==reference,ct))throw new BusinessException("Mã giao dịch ngân hàng đã được ghi nhận.",409);
-        await EnsureCarrierCashAvailableAsync(true,input.Amount,input.ReceivedAt,ct);
+        await EnsureClosedCarrierCashAsync(true,input.From,input.To,input.Amount,input.ReceivedAt,ct);
         var transfer=new CarrierCodTransfer{Id=input.Id,IsPeriodReceipt=true,RequestHash=hash,Code="COD"+input.Id.ToString("N")[..20].ToUpperInvariant(),
             From=input.From,To=input.To,Amount=input.Amount,BankReference=reference,ReceivedAt=input.ReceivedAt.ToUniversalTime(),Status="CONFIRMED",Note=input.Note.Trim(),CreatedBy=actor};
         store.Set<CarrierCodTransfer>().Add(transfer);CodEvent(actor,input.Id,"PERIOD_RECEIPT_RECORDED",input.Note.Trim());
@@ -54,7 +62,7 @@ public sealed partial class MarketplaceLedgerService
         if(old!=null){if(!old.IsPeriodPayment||old.RequestHash!=hash)throw new BusinessException("Mã thanh toán đã dùng cho nội dung khác.",409);return old.Id;}
         var reference=input.BankReference.Trim();
         if(await store.Set<CarrierFeePayment>().AnyAsync(p=>p.BankReference==reference,ct)||await store.Set<ShopLedgerEntry>().AnyAsync(p=>p.Reference=="carrier-cash:"+reference,ct))throw new BusinessException("Mã chuyển khoản phí đã được ghi nhận.",409);
-        await EnsureCarrierCashAvailableAsync(false,input.Amount,input.PaidAt,ct);
+        await EnsureClosedCarrierCashAsync(false,input.From,input.To,input.Amount,input.PaidAt,ct);
         store.Set<CarrierFeePayment>().Add(new(){Id=input.Id,IsPeriodPayment=true,RequestHash=hash,From=input.From,To=input.To,Amount=input.Amount,
             BankReference=reference,PaidAt=input.PaidAt.ToUniversalTime(),Reason=input.Reason.Trim(),AllocationsJson="[]",FileName=Path.GetFileName(input.Evidence.FileName),
             ContentType=input.Evidence.ContentType,Content=input.Evidence.Content,ActorAccountId=actor});

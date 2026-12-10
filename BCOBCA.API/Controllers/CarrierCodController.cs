@@ -11,6 +11,10 @@ namespace BCOBCA.API.Controllers;
 public sealed class CarrierCodController(MarketplaceLedgerService ledger,AdminFinanceService reports) : ControllerBase
 {
     private Guid Actor=>Guid.Parse(User.FindFirst("sub")!.Value);
+    [HttpGet("carrier-monthly-position")]
+    public async Task<IActionResult> MonthlyPosition(CancellationToken ct)=>Ok(ApiResponse<CarrierMonthlyPositionDto>.Ok(await reports.CarrierMonthlyPositionAsync(Actor,ct)));
+    [HttpPost("carrier-monthly-closings")]
+    public async Task<IActionResult> CloseMonth(CloseCarrierMonthInput input,CancellationToken ct){await ledger.CloseCarrierMonthAsync(Actor,input,ct);return Ok(ApiResponse<object>.Ok(new{input.Month}));}
     [HttpPost("carrier-period-receipts")]
     public async Task<IActionResult> PeriodReceipt(CarrierPeriodReceiptInput input,CancellationToken ct)=>StatusCode(201,ApiResponse<ResourceIdDto>.Ok(new(await ledger.RecordPeriodCodReceiptAsync(Actor,input,ct))));
     [HttpPost("carrier-period-fee-payments"),RequestSizeLimit(8*1024*1024)]

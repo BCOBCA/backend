@@ -64,7 +64,7 @@ public sealed partial class MarketplaceLedgerService
             if(state.Fee.ActualInvoice&&state.Fee.Amount==item.Amount)continue;
             var now=DateTimeOffset.UtcNow;
             var day=CommerceRules.VietnamDate(providerAt);var month=new DateOnly(day.Year,day.Month,1);
-            var adjusted=state.Fee.ActualInvoice||await store.Set<ClosedFinancePeriod>().AnyAsync(p=>p.Month==month,ct);
+            var adjusted=state.Fee.ActualInvoice||await store.Set<ClosedFinancePeriod>().AnyAsync(p=>p.Month==month,ct)||await CarrierMonthlyRules.IsClosedAsync(store,providerAt,ct);
             var at=adjusted?now:providerAt;await FinancialPeriodRules.RequireOpenAsync(store,at,ct);
             var before=Allocation(state.Fee);
             var lastDecision=await store.Set<ShippingChargeEvent>().Where(e=>e.ShippingChargeId==item.Charge.Id&&e.Kind=="LIABILITY")

@@ -95,7 +95,11 @@ public sealed partial class GhnFulfillmentService(ICommerceStore store, GhnQuote
                     var original=await CarrierCollectionRules.Rows(store).SingleOrDefaultAsync(c=>c.Id==shipment.Id,ct);
                     if(original!=null){store.Set<CarrierCodCollection>().Add(new(){ShipmentId=shipment.Id,Amount=original.Amount,CollectedAt=original.At});recordedAmount=original.Amount;}
                 }
-                if(verified.CodAmount>recordedAmount)store.Set<CarrierCodCollection>().Add(new(){ShipmentId=shipment.Id,Amount=verified.CodAmount-recordedAmount,CollectedAt=verified.UpdatedAt??DateTimeOffset.UtcNow});
+                if(verified.CodAmount>recordedAmount){
+                    var collectedAt=verified.UpdatedAt??DateTimeOffset.UtcNow;
+                    if(await CarrierMonthlyRules.IsClosedAsync(store,collectedAt,ct))collectedAt=DateTimeOffset.UtcNow;
+                    store.Set<CarrierCodCollection>().Add(new(){ShipmentId=shipment.Id,Amount=verified.CodAmount-recordedAmount,CollectedAt=collectedAt});
+                }
                 if(verified.CodAmount>=recordedAmount)shipment.CollectedCodAmount = verified.CodAmount;
             }
             var siblings = await store.Set<Shipment>().Where(s => s.OrderId == order.Id).ToArrayAsync(ct);

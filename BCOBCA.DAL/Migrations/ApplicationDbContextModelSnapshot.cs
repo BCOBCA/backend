@@ -1697,6 +1697,35 @@ namespace BCOBCA.DAL.Migrations
                         });
                 });
 
+            modelBuilder.Entity("BCOBCA.DAL.Entities.CarrierMonthlyClosing", b =>
+                {
+                    b.Property<DateOnly>("Month")
+                        .HasColumnType("date");
+
+                    b.Property<DateTimeOffset>("ClosedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ClosedByAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("CodBalance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("FeeBalance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.HasKey("Month");
+
+                    b.HasIndex("ClosedByAccountId");
+
+                    b.ToTable("CarrierMonthlyClosings", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CarrierMonthlyClosing_Month", "EXTRACT(DAY FROM \"Month\") = 1");
+                        });
+                });
+
             modelBuilder.Entity("BCOBCA.DAL.Entities.CarrierReconciliation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -6291,6 +6320,15 @@ namespace BCOBCA.DAL.Migrations
                     b.HasOne("BCOBCA.DAL.Entities.Account", null)
                         .WithMany()
                         .HasForeignKey("ActorAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.CarrierMonthlyClosing", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("ClosedByAccountId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

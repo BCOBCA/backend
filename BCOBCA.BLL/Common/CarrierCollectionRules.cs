@@ -21,10 +21,10 @@ public static class CarrierCollectionRules
 
     public static IQueryable<CollectionRow> Rows(ICommerceStore store)=>
         (from c in store.Set<CarrierCodCollection>() join s in store.Set<Shipment>() on c.ShipmentId equals s.Id
-         where store.Set<Payment>().Any(p=>p.OrderId==s.OrderId&&p.PaymentMethod=="COD")
+         where s.Carrier=="GHN"&&store.Set<Payment>().Any(p=>p.OrderId==s.OrderId&&p.PaymentMethod=="COD")
          select new CollectionRow{Id=c.Id,OrderId=s.OrderId,Amount=c.Amount,At=c.CollectedAt})
-        .Concat(from s in store.Set<Shipment>() join p in store.Set<Payment>() on s.OrderId equals p.OrderId
-            where s.Carrier=="GHN"&&p.PaymentMethod=="COD"&&s.CollectedCodAmount>0
+        .Concat(from s in store.Set<Shipment>()
+            where s.Carrier=="GHN"&&store.Set<Payment>().Any(p=>p.OrderId==s.OrderId&&p.PaymentMethod=="COD")&&s.CollectedCodAmount>0
                 &&!store.Set<CarrierCodCollection>().Any(c=>c.ShipmentId==s.Id)
             let collectedAt=store.Set<ShipmentEvent>().Where(e=>e.ShipmentId==s.Id
                 &&(e.Status=="delivered"||e.Status=="DELIVERED")
