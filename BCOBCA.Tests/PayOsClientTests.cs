@@ -5,6 +5,8 @@ using System.Text.Json;
 using BCOBCA.BLL.Common;
 using BCOBCA.BLL.Services;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using BCOBCA.DAL.Context;
 using BCOBCA.DAL.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -14,6 +16,45 @@ namespace BCOBCA.Tests;
 
 public sealed class PayOsClientTests
 {
+    [Theory]
+    [InlineData(false, "success")]
+    [InlineData(true, "data.orderCode")]
+    public void MalformedWebhookLogsOnlyFailingFieldAndExceptionType(bool malformedOrderCode, string expectedField)
+    {
+        var logger = new WebhookLogger();
+        using var services = new ServiceCollection().AddSingleton<ILogger<PayOsClient>>(logger).BuildServiceProvider();
+        using var http = new HttpClient(new Handler(_ => throw new InvalidOperationException("No provider request expected")));
+        var client = ActivatorUtilities.CreateInstance<PayOsClient>(services, http, Config());
+        var data = JsonSerializer.SerializeToElement(new {
+            orderCode = malformedOrderCode ? (object)"private-order" : 123,
+            amount = 3000, currency = "VND", code = "00", paymentLinkId = "private-link",
+            reference = "private-reference", transactionDateTime = "2023-02-04 18:25:00"
+        });
+        var signature = Signature(data);
+        var body = malformedOrderCode
+            ? JsonSerializer.Serialize(new { code = "00", success = true, data, signature })
+            : JsonSerializer.Serialize(new { code = "00", data, signature });
+
+        var error = Assert.Throws<BusinessException>(() => client.VerifyWebhook(body));
+
+        Assert.Equal(400, error.StatusCode);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Contains(expectedField, entry);
+        Assert.Contains(malformedOrderCode ? "InvalidOperationException" : "KeyNotFoundException", entry);
+        Assert.DoesNotContain("private", entry);
+        Assert.DoesNotContain(signature, entry);
+        Assert.DoesNotContain("test-checksum", entry);
+    }
+
+    private sealed class WebhookLogger : ILogger<PayOsClient>
+    {
+        public List<string> Entries { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel level) => true;
+        public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Entries.Add(formatter(state, exception));
+    }
+
     [Fact]
     public void PayOsUsesExistingPaymentsWithoutSessionTableOrNewColumns()
     {

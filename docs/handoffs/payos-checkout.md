@@ -49,3 +49,10 @@ Use HTTPS for the frontend URL (loopback HTTP only for development). Register `h
 
 ## Review
 No schema addition or alternative session storage remains. Provider identity is committed to existing payments before HTTP; duplicate callbacks are serialized through an existing payment row and guarded by existing unique payment events. Actual bank reference, amounts, owner and checkout mapping are verified before any paid status or wallet refund. Unrelated frontend work is preserved.
+
+## Webhook activation diagnostics
+ExceptionMiddleware logs each PayOS webhook request's method, HTTP status, exception type and trace ID, including 4xx rejections. It does not log payloads, headers, query strings or exception messages. A PayOS dashboard confirmation error 400 alone does not identify the downstream webhook status. Search Render logs for `PayOS webhook` after retrying confirmation. No signature verification has been relaxed; deployment and the actual failing PayOS callback remain necessary to diagnose production activation.
+
+The PayOS client now logs fixed parser field paths and exception types when malformed callbacks produce HTTP 400 (for example, `success` or `data.orderCode`). No payload values, signatures, keys or exception messages enter these logs; public error responses and verification rules remain unchanged. Regression tests cover signed malformed payloads and log redaction.
+
+Live investigation: merchant `confirm-webhook` returned HTTP 200/code `00` for channel BCA/MBBank and the configured Render URL, while the dashboard returned code `222`/HTTP 400 for the same submitted URL. The dashboard failure is still unresolved. Reported Render logs contain GHN calls only; deploy the diagnostics and correlate a new dashboard attempt before changing payload validation. Never treat the successful merchant confirmation alone as proof that the dashboard failure is fixed.

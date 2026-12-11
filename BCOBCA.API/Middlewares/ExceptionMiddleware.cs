@@ -9,9 +9,11 @@ public sealed class ExceptionMiddleware(RequestDelegate next, ILogger<ExceptionM
 {
     public async Task InvokeAsync(HttpContext context)
     {
+        var failureType = "none";
         try { await next(context); }
         catch (Exception ex)
         {
+            failureType = ex.GetType().Name;
             if (context.Response.HasStarted) throw;
             var (status, message, errors) = ex switch
             {
@@ -27,6 +29,13 @@ public sealed class ExceptionMiddleware(RequestDelegate next, ILogger<ExceptionM
             if (status >= 500) logger.LogError("Request {TraceId} failed: {ExceptionType}", context.TraceIdentifier, ex.GetType().Name);
             context.Response.StatusCode = status;
             await context.Response.WriteAsJsonAsync(new ApiResponse<object>(false, message, null, errors));
+        }
+        finally
+        {
+            if (string.Equals(context.Request.Path.Value?.TrimEnd('/'), "/api/payments/online/PAYOS/webhook", StringComparison.OrdinalIgnoreCase))
+                logger.Log(context.Response.StatusCode >= 400 ? LogLevel.Warning : LogLevel.Information,
+                    "PayOS webhook {Method} completed with HTTP {StatusCode}; failure {ExceptionType}; trace {TraceId}",
+                    context.Request.Method, context.Response.StatusCode, failureType, context.TraceIdentifier);
         }
     }
 }

@@ -6,12 +6,13 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using BCOBCA.BLL.Common;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 
 namespace BCOBCA.BLL.Services;
 
 public sealed record PayOsWebhook(long OrderCode,string LinkId,decimal Amount,string Reference,DateTimeOffset At);
 
-public sealed class PayOsClient(HttpClient http,IConfiguration config)
+public sealed class PayOsClient(HttpClient http,IConfiguration config,ILogger<PayOsClient>? logger=null)
 {
     private const string Endpoint="https://api-merchant.payos.vn/v2/payment-requests";
     private string? Setting(string key)=>config["Payments:PayOS:"+key];
@@ -74,14 +75,22 @@ public sealed class PayOsClient(HttpClient http,IConfiguration config)
     public PayOsWebhook VerifyWebhook(string body)
     {
         RequireAvailable();
+        var field="json";
+        JsonElement Read(JsonElement parent,string name,string path){field=path;return parent.GetProperty(name);}
+        string ReadText(JsonElement data,string name,int max){field="data."+name;return Text(data,name,max);}
         try{
-            using var doc=JsonDocument.Parse(body);var root=doc.RootElement;var data=root.GetProperty("data");
-            ValidateSignature(data,root.GetProperty("signature").GetString());
-            if(root.GetProperty("code").GetString()!="00"||root.GetProperty("success").ValueKind!=JsonValueKind.True
-                ||data.GetProperty("code").GetString()!="00"||data.GetProperty("currency").GetString()!="VND")throw new BusinessException("Thông báo PayOS chưa xác nhận thanh toán thành công.",409);
-            return new(data.GetProperty("orderCode").GetInt64(),Text(data,"paymentLinkId",150),data.GetProperty("amount").GetDecimal(),Text(data,"reference",150),ParseTime(Text(data,"transactionDateTime",100)));
+            using var doc=JsonDocument.Parse(body);var root=doc.RootElement;var data=Read(root,"data","data");
+            var signature=Read(root,"signature","signature").GetString();field="data";
+            ValidateSignature(data,signature);
+            if(Read(root,"code","code").GetString()!="00"||Read(root,"success","success").ValueKind!=JsonValueKind.True
+                ||Read(data,"code","data.code").GetString()!="00"||Read(data,"currency","data.currency").GetString()!="VND")throw new BusinessException("Thông báo PayOS chưa xác nhận thanh toán thành công.",409);
+            return new(Read(data,"orderCode","data.orderCode").GetInt64(),ReadText(data,"paymentLinkId",150),Read(data,"amount","data.amount").GetDecimal(),ReadText(data,"reference",150),ParseTime(ReadText(data,"transactionDateTime",100)));
         }
-        catch(Exception ex)when(ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException){throw new BusinessException("Thông báo PayOS không hợp lệ.",400);}
+        catch(Exception ex)when(ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException){
+            // Field paths are fixed by this parser; never include payload values or exception messages.
+            logger?.LogWarning("PayOS webhook malformed at {Field}; failure {ExceptionType}",field,ex.GetType().Name);
+            throw new BusinessException("Thông báo PayOS không hợp lệ.",400);
+        }
     }
 
     internal static string Text(JsonElement data,string name,int max)
