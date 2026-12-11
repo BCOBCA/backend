@@ -111,7 +111,8 @@ public sealed partial class MarketplaceFinanceFlowTests
             db.ChangeTracker.Clear();Assert.True(await f.Ledger.SettleOneAsync(default));db.ChangeTracker.Clear();
             var summary=await f.Reports.InsightsAsync(f.Admin.Id,CurrentPeriod() with{From=CommerceRules.VietnamDate(order.DeliveredAt!.Value)},default);
             Assert.Equal(90000,summary.Performance.RevenueNet);Assert.Equal(50000,summary.Performance.VoucherCost);Assert.Equal(40000,summary.Performance.OperatingResult);
-            var settlementPeriod=await f.Reports.InsightsAsync(f.Admin.Id,CurrentPeriod(),default);Assert.Equal(0,settlementPeriod.Performance.RevenueNet);Assert.Equal(0,settlementPeriod.Performance.VoucherCost);
+            // Fees now follow actual settlement; voucher accrual stays in its original period.
+            var settlementPeriod=await f.Reports.InsightsAsync(f.Admin.Id,CurrentPeriod(),default);Assert.Equal(90000,settlementPeriod.Performance.RevenueNet);Assert.Equal(0,settlementPeriod.Performance.VoucherCost);
             var shops=await f.Reports.PortfolioAsync(f.Admin.Id,CurrentPeriod() with{From=CurrentPeriod().To.AddDays(-10),StoreId=f.Shop.Id},default);var shop=Assert.Single(shops.Items);
             Assert.Equal(810000,shop.Available);Assert.Equal(100000,shop.ShopDiscount);Assert.Equal(90000,shop.PlatformFee);
             Assert.Empty((await f.Reports.PortfolioAsync(f.Admin.Id,CurrentPeriod() with{StoreId=Guid.NewGuid()},default)).Items);

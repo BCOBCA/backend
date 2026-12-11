@@ -2,7 +2,7 @@ using BCOBCA.BLL.Common;
 
 namespace BCOBCA.BLL.DTOs;
 
-public sealed record FinancePeriod(DateOnly From,DateOnly To,int Page = 1,int PageSize = 10,string? Search = null,string? Status = null,Guid? StoreId = null,string? Direction = null,string? TransactionType = null,string? PaymentMethod = null);
+public sealed record FinancePeriod(DateOnly From,DateOnly To,int Page = 1,int PageSize = 10,string? Search = null,string? Status = null,Guid? StoreId = null,string? Direction = null,string? TransactionType = null,string? PaymentMethod = null,bool SettledFeesOnly = false,DateTimeOffset? AsOf = null);
 public sealed record FinanceCashSummary(decimal Incoming,decimal Outgoing,decimal Net,int Count);
 public sealed record CarrierAllocation(Guid ShipmentId,decimal CodAmount);
 public sealed record CarrierBatchInput(string Reference,string BankReference,DateTimeOffset OccurredAt,decimal CashReceived,CarrierAllocation[] Allocations,Guid[] ChargeIds,string Note);
@@ -40,6 +40,9 @@ public sealed record FinanceSettingsInput(int ShopResponseHours,decimal MinimumW
 public sealed record FinanceDayDto(string Date,decimal CustomerPaid,decimal CashReceived,decimal ShopPaid,decimal ShippingPaid,decimal Refunded,decimal CashOutgoing = 0,decimal AffiliatePaid = 0);
 public sealed record FinanceRecordDto
 {
+    public string CustomerName { get; init; } = "";
+    public decimal RefundedAmount { get; init; }
+    public string PaymentStatus { get; init; } = "";
     public Guid Id { get; init; }
     public string Type { get; init; } = "";
     public string Code { get; init; } = "";

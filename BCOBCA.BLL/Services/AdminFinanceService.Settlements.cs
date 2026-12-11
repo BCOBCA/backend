@@ -7,10 +7,11 @@ namespace BCOBCA.BLL.Services;
 
 public sealed partial class AdminFinanceService
 {
-    private IQueryable<FinanceRecordDto> SettlementRecords()
+    private IQueryable<FinanceRecordDto> SettlementRecords(DateTimeOffset? asOf = null)
     {
-        var now=DateTimeOffset.UtcNow;
-        var disputed=MarketplaceLedger.DisputedOrderIds(store);
+        var now=asOf??DateTimeOffset.UtcNow;
+        var disputed=(from refund in OpenRefundsAt(store.Set<Refund>(),now) join payment in store.Set<Payment>() on refund.PaymentId equals payment.Id select payment.OrderId)
+            .Concat(store.Set<OrderComplaint>().Where(c=>c.CreatedAt<now&&(c.ResolvedAt==null||c.ResolvedAt>=now)).Select(c=>c.OrderId));
         var eligiblePayments=CarrierCollectionRules.EarnedPayments(store);
         var provisionalFunding=PlatformFeeRules.ProvisionalFundingOrderIds(store);
         var names=store.Set<Store>().IgnoreQueryFilters();
@@ -18,26 +19,26 @@ public sealed partial class AdminFinanceService
         // This is a read-only preview, never a credit or a synthetic payment record.
         return from seller in store.Set<SellerOrder>()
                join order in store.Set<Order>() on seller.OrderId equals order.Id
-               join settlement in store.Set<SellerSettlement>() on seller.Id equals settlement.SellerOrderId into settlements
+               join settlement in store.Set<SellerSettlement>().Where(s=>s.CreatedAt<now) on seller.Id equals settlement.SellerOrderId into settlements
                from settlement in settlements.DefaultIfEmpty()
-               where settlement!=null || order.Status=="COMPLETED" || order.Status=="DELIVERED"
+               where settlement!=null || (order.DeliveredAt??order.CompletedAt)<now
                let preview=settlement==null
                let storeId=preview?seller.StoreId:settlement!.StoreId
-               let gross=preview?seller.TotalAmount+seller.PlatformVoucherSubsidy:settlement!.GrossAmount-settlement.RefundedGross
-               let fee=preview?gross*(order.PlatformFeeRateSnapshot??0):settlement!.FeeAmount-settlement.RefundedFee
+               let gross=preview?seller.TotalAmount+seller.PlatformVoucherSubsidy:settlement!.GrossAmount-(store.Set<SettlementRefundAllocation>().Where(a=>a.SettlementId==settlement.Id&&a.CreatedAt<now).Sum(a=>(decimal?)a.GrossAmount)??0)
+               let fee=preview?gross*(order.PlatformFeeRateSnapshot??0):settlement!.FeeAmount-(store.Set<SettlementRefundAllocation>().Where(a=>a.SettlementId==settlement.Id&&a.CreatedAt<now).Sum(a=>(decimal?)a.FeeAmount)??0)
                select new FinanceRecordDto
                {
                    Id=preview?seller.Id:settlement!.Id,Type=preview?"SETTLEMENT_PREVIEW":"SETTLEMENT",Code=order.OrderCode,OrderId=order.Id,
                    StoreId=storeId,StoreName=names.Where(n=>n.Id==storeId).Select(n=>n.Name).FirstOrDefault()??"Cửa hàng cũ",
-                   Amount=preview?gross-fee:settlement!.NetAmount-settlement.RefundedNet,FeeAmount=fee,SecondaryAmount=gross,
-                   Status=!preview&&settlement!.Status=="PAID"?"PAID"
-                       :!preview&&settlement!.Status=="CANCELLED"?"CANCELLED"
+                   Amount=preview?gross-fee:settlement!.NetAmount-(store.Set<SettlementRefundAllocation>().Where(a=>a.SettlementId==settlement.Id&&a.CreatedAt<now).Sum(a=>(decimal?)a.NetAmount)??0),FeeAmount=fee,SecondaryAmount=gross,
+                   Status=!preview&&settlement!.Status=="PAID"&&settlement.PaidAt<now?"PAID"
+                       :!preview&&settlement!.Status=="CANCELLED"&&gross<=0?"CANCELLED"
                        :preview&&gross==0?"NO_SETTLEMENT"
                        :order.FinanceReviewRequired||provisionalFunding.Contains(order.Id)||preview&&order.PlatformFeeRateSnapshot==null?"FINANCE_REVIEW"
                        :disputed.Contains(order.Id)?"RETURN_HOLD"
-                       :!preview&&settlement!.SettledAt!=null?"SETTLED"
+                       :!preview&&settlement!.SettledAt<now?"SETTLED"
                        :order.ProtectionExpiresAt==null||order.ProtectionExpiresAt>now?"PROTECTION"
-                       :order.PaymentStatus!="PAID"&&order.PaymentStatus!="PARTIALLY_REFUNDED"||!eligiblePayments.Any(e=>e.Payment.OrderId==order.Id)?"WAITING_PAYMENT":"READY_TO_SETTLE",
+                       :!eligiblePayments.Any(e=>e.Payment.OrderId==order.Id&&e.Payment.PaidAt<now&&(e.CollectedAt==null||e.CollectedAt<now))?"WAITING_PAYMENT":"READY_TO_SETTLE",
                    Reference=preview?"":settlement!.TransactionReference,
                    Reason=preview&&order.PlatformFeeRateSnapshot==null&&gross>0?"Thiếu tỷ lệ phí sàn gốc; cần rà soát, không áp dụng tỷ lệ hiện tại cho đơn cũ."
                        :preview?"Khoản dự kiến từ đơn giao thành công, chưa ghi sổ quyết toán. Chờ hết 7 ngày và xác nhận khách đã thanh toán; không chờ GHN chuyển COD."

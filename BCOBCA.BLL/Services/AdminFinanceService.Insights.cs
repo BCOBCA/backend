@@ -10,7 +10,7 @@ public sealed partial class AdminFinanceService
     public async Task<FinanceInsightsDto> InsightsAsync(Guid actor,FinancePeriod q,CancellationToken ct)
     {
         // Overview owns a serializable snapshot. Enrich inside that same transaction.
-        return await OverviewWithInsightsAsync(actor,q,ct);
+        return await OverviewWithInsightsAsync(actor,q with {SettledFeesOnly=true},ct);
     }
 
     private async Task<FinanceInsightsDto> BuildInsightsAsync(FinanceOverviewDto overview,FinancePeriod q,CancellationToken ct)
@@ -34,7 +34,7 @@ public sealed partial class AdminFinanceService
         var outstanding=await collections.Where(c=>c.At<from).SumAsync(c=>c.Amount,ct)-await receipts.Where(r=>r.ReceivedAt<from).SumAsync(r=>r.Amount,ct);
         var codDays=await collections.Where(c=>c.At>=from&&c.At<end).GroupBy(c=>c.At.AddHours(7).Date).Select(g=>new{Day=g.Key,Amount=g.Sum(c=>c.Amount)}).ToArrayAsync(ct);
         var remittanceDays=await receipts.Where(r=>r.ReceivedAt>=from&&r.ReceivedAt<end).GroupBy(r=>r.ReceivedAt.AddHours(7).Date).Select(g=>new{Day=g.Key,Amount=g.Sum(r=>r.Amount)}).ToArrayAsync(ct);
-        var onlineDays=await Filter("PAYMENT_EVENTS",q).Where(r=>r.Type=="ONLINE_CAPTURE").GroupBy(r=>r.CreatedAt.AddHours(7).Date).Select(g=>new{Day=g.Key,Amount=g.Sum(r=>r.Amount)}).ToArrayAsync(ct);
+        var onlineDays=await Filter("ONLINE_PAYMENTS",q).GroupBy(r=>r.CreatedAt.AddHours(7).Date).Select(g=>new{Day=g.Key,Amount=g.Sum(r=>r.Amount)}).ToArrayAsync(ct);
         var days=overview.Daily.Select(day=>{
             var date=DateOnly.ParseExact(day.Date,"yyyy-MM-dd").ToDateTime(TimeOnly.MinValue);var c=codDays.FirstOrDefault(d=>d.Day==date)?.Amount??0;
             outstanding+=c-(remittanceDays.FirstOrDefault(d=>d.Day==date)?.Amount??0);var econ=economicsDays.FirstOrDefault(d=>d.Day==date);
@@ -65,6 +65,7 @@ public sealed partial class AdminFinanceService
             "Tiền online chờ cổng chuyển: chưa có dữ liệu quyết toán cổng đầy đủ, không suy từ trạng thái khách đã trả.",
             "Chưa có số dư ngân hàng đầu kỳ và hạn đối soát/thanh toán theo hợp đồng; không tự kết luận thiếu nguồn tiền hoặc quá hạn.",
             "Phí cổng thanh toán và chi phí vận hành khác chưa có sổ ghi nhận riêng; kết quả tạm tính chỉ trừ các chi phí đã ghi nhận.",
+            "Bản ghi cũ thiếu mốc đóng/duyệt hoặc lịch sử phân bổ không đủ để tái dựng toàn bộ trạng thái trong quá khứ; không suy trạng thái cũ từ trạng thái hiện tại.",
         ]);
     }
 
@@ -88,6 +89,10 @@ public sealed partial class AdminFinanceService
             items.Where(i=>i.StoreId==s.StoreId).Sum(i=>(decimal?)(i.DiscountAmount-i.PlatformVoucherSubsidy))??0,
             economics.Where(e=>e.StoreId==s.StoreId&&e.Category=="REVENUE").Sum(e=>(decimal?)e.Amount)??0,
             earnings.Where(e=>e.StoreId==s.StoreId&&e.CreatedAt>=from&&e.CreatedAt<end).Sum(e=>(decimal?)e.Net)??0,
-            s.Pending,s.Available,s.Disputed,s.Reserved,s.Paid,s.Debt,at));
+            s.Pending,s.Available,s.Disputed,s.Reserved,s.Paid,s.Debt,at){
+                SettledInPeriod=store.Set<ShopLedgerEntry>().Where(l=>l.StoreId==s.StoreId&&l.Type=="SETTLEMENT_CREDIT"&&l.CreatedAt>=from&&l.CreatedAt<end).Sum(l=>(decimal?)l.Amount)??0,
+                PaidInPeriod=(store.Set<ShopWithdrawal>().Where(w=>w.StoreId==s.StoreId&&w.Status=="PAID"&&w.CompletedAt>=from&&w.CompletedAt<end).Sum(w=>(decimal?)(w.ActualCashAmount??w.Amount))??0)
+                    +(store.Set<SellerSettlement>().Where(settlement=>settlement.StoreId==s.StoreId&&settlement.Status=="PAID"&&settlement.PaidAt>=from&&settlement.PaidAt<end).Sum(settlement=>(decimal?)settlement.PaidAmount)??0)
+            });
     }
 }

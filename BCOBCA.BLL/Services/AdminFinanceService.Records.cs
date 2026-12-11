@@ -8,7 +8,7 @@ namespace BCOBCA.BLL.Services;
 
 public sealed partial class AdminFinanceService
 {
-    private IQueryable<FinanceRecordDto> RecordsSource(string section,DateTimeOffset at)
+    private IQueryable<FinanceRecordDto> RecordsSource(string section,DateTimeOffset at,bool settledFeesOnly = false)
     {
         var names = store.Set<Store>().IgnoreQueryFilters();
         switch (section)
@@ -19,15 +19,28 @@ public sealed partial class AdminFinanceService
             case "CASH":return CashRecords();
             case "EVENTS":return AllEvents();
             case "PAYMENT_EVENTS":return PaymentEvents();
-            case "ONLINE_PAYMENTS":return PaymentEvents().Where(r=>r.Type=="ONLINE_CAPTURE");
+            case "ONLINE_PAYMENTS":return PaymentEvents().Where(r=>r.Type=="ONLINE_CAPTURE"||r.Type=="WALLET_PAYMENT");
+            case "COMPLETED_REFUNDS":
+                return from r in store.Set<Refund>() join p in store.Set<Payment>() on r.PaymentId equals p.Id
+                       join o in store.Set<Order>() on p.OrderId equals o.Id where r.Status=="COMPLETED"&&r.CompletedAt!=null
+                       select new FinanceRecordDto {Id=r.Id,Type="REFUND_COMPLETED",Category="REFUND",Code=o.OrderCode,OrderId=o.Id,
+                           StoreId=store.Set<OrderItem>().Where(i=>i.OrderId==o.Id).Select(i=>i.StoreId).FirstOrDefault(),StoreName="Hoàn khách",
+                           Amount=r.Amount-r.ShippingDeductionAmount,Status="COMPLETED",Reference=r.ProviderRefundCode,Reason=r.Reason,
+                           PaymentMethod=p.PaymentMethod,CreatedAt=r.CompletedAt!.Value};
             case "COD_PAYMENTS":return PaymentEvents().Where(r=>r.Type=="COD_COLLECTION");
             case "INTERNAL":return InternalEvents();
             case "ADJUSTMENTS":return InternalEvents().Where(r=>r.Category=="ADJUSTMENT");
-            case "ECONOMICS":return EconomicEvents();
-            case "REVENUE":return EconomicEvents().Where(r=>r.Category=="REVENUE");
-            case "COSTS":return EconomicEvents().Where(r=>r.Category=="COST");
-            case "VOUCHER_COST":return EconomicEvents().Where(r=>r.Type=="PLATFORM_VOUCHER_COST"||r.Type=="VOUCHER_COST_REVERSAL");
+            case "ECONOMICS":return EconomicEvents(settledFeesOnly);
+            case "REVENUE":return EconomicEvents(settledFeesOnly).Where(r=>r.Category=="REVENUE");
+            case "COSTS":return EconomicEvents(settledFeesOnly).Where(r=>r.Category=="COST");
+            case "VOUCHER_COST":return EconomicEvents(settledFeesOnly).Where(r=>r.Type=="PLATFORM_VOUCHER_COST"||r.Type=="VOUCHER_COST_REVERSAL");
             case "SHOP_PAYMENTS":return CashRecords().Where(r=>r.Type=="WITHDRAW_PAID"||r.Type=="LEGACY_SHOP_PAID");
+            case "SHOP_HISTORY":
+                return from e in store.Set<ShopLedgerEntry>()
+                       select new FinanceRecordDto {Id=e.Id,Type=e.Type,Code=e.Reference,OrderId=e.OrderId,StoreId=e.StoreId,
+                           StoreName=names.Where(s=>s.Id==e.StoreId).Select(s=>s.Name).FirstOrDefault()??"Cửa hàng cũ",Amount=e.Amount,
+                           SecondaryAmount=e.CashAmount,FeeAmount=e.OffsetAmount,Status="POSTED",Reference=e.Reference,Reason=e.Reason,
+                           CreatedAt=e.CreatedAt,Category="INTERNAL"};
             case "FEE_PAYMENTS":
                 return store.Set<CarrierFeePayment>().Select(p=>new FinanceRecordDto{Id=p.Id,Type="CARRIER_FEE_PAYMENT",Code=p.BankReference,StoreName="GHN",Amount=p.Amount,Status="PAID",Reference=p.BankReference,Reason=p.Reason,CreatedAt=p.PaidAt});
             case "COD_TRANSFERS":
@@ -45,7 +58,7 @@ public sealed partial class AdminFinanceService
                 var shops = ShopBalances(at);if (section == "DEBTS") shops = shops.Where(s => s.Debt > 0);
                 return shops.Select(s => new FinanceRecordDto { Id = s.StoreId, Type = "SHOP_BALANCE", Code = s.StoreName, OrderId = null, StoreId = s.StoreId, StoreName = s.StoreName, Amount = s.Available, FeeAmount = s.Debt, SecondaryAmount = s.Pending, Status = s.Debt > 0 ? "DEBT" : "AVAILABLE", Reference = "", Reason = "Tiền chờ gồm khoản tạm giữ do tranh chấp.", CreatedAt = at });
             case "SETTLEMENTS":
-                return SettlementRecords();
+                return SettlementRecords(at);
             case "CARRIER":
                 return store.Set<CarrierReconciliation>().Select(b => new FinanceRecordDto { Id = b.Id, Type = "CARRIER_BATCH", Code = b.Reference, OrderId = null, StoreId = null, StoreName = b.Carrier, Amount = b.CashReceived, FeeAmount = b.FeeOffset, SecondaryAmount = b.Difference, Status = b.Status, Reference = b.BankReference, Reason = b.Note, CreatedAt = b.OccurredAt });
             case "SHIPPING_QUOTES":
@@ -77,11 +90,11 @@ public sealed partial class AdminFinanceService
                        join shipment in store.Set<Shipment>() on c.ShipmentId equals shipment.Id join o in store.Set<Order>() on shipment.OrderId equals o.Id
                        select new FinanceRecordDto { Id = c.Id, Type = c.Kind, Code = shipment.TrackingCode, OrderId = o.Id, StoreId = c.StoreId, StoreName = names.Where(n => n.Id == c.StoreId).Select(n => n.Name).FirstOrDefault() ?? "", Amount = section=="UNASSIGNED_SHIPPING"?f.UnassignedCost:balance.Outstanding, FeeAmount = balance.Paid+balance.Offset, SecondaryAmount = f.Amount, Status = section=="UNASSIGNED_SHIPPING"?"UNASSIGNED":f.CarrierCost>0&&f.CarrierCost==f.Amount ? "CARRIER_ABSORBED" : f.At == null ? "NOT_SHIPPED" : balance.Outstanding<0?"CREDIT_RECEIVABLE":balance.Outstanding==0 ? "PAID" : "PAYABLE", Reference = c.Reference, Reason = c.Payer+": "+c.Reason, PaymentMethod=store.Set<Payment>().Where(p=>p.OrderId==o.Id).Select(p=>p.PaymentMethod).FirstOrDefault()??"", CreatedAt = f.At??c.CreatedAt };
             case "WITHDRAWALS":
-                return store.Set<ShopWithdrawal>().Select(w => new FinanceRecordDto { Id = w.Id, Type = "SHOP_WITHDRAWAL", Code = "RUT-"+w.Id.ToString().Substring(0,8), OrderId = null, StoreId = w.StoreId, StoreName = names.Where(n => n.Id == w.StoreId).Select(n => n.Name).FirstOrDefault() ?? "", Amount = w.Amount, FeeAmount = 0, SecondaryAmount = w.ActualCashAmount??w.Amount, Status = w.Status, Reference = w.TransferReference, Reason = w.BankName+" "+w.MaskedAccountNumber+" | "+w.Reason, PaymentMethod="BANK_TRANSFER", CreatedAt = w.CreatedAt });
+                return store.Set<ShopWithdrawal>().Select(w => new FinanceRecordDto { Id = w.Id, Type = "SHOP_WITHDRAWAL", Code = "RUT-"+w.Id.ToString().Substring(0,8), OrderId = null, StoreId = w.StoreId, StoreName = names.Where(n => n.Id == w.StoreId).Select(n => n.Name).FirstOrDefault() ?? "", Amount = w.Amount, FeeAmount = 0, SecondaryAmount = w.ActualCashAmount??w.Amount, Status = w.CompletedAt>=at||w.Status=="REJECTED"&&w.ReviewedAt>=at?"PENDING_AT_CUTOFF":w.Status, Reference = w.TransferReference, Reason = w.BankName+" "+w.MaskedAccountNumber+" | "+w.Reason, PaymentMethod="BANK_TRANSFER", CreatedAt = w.CreatedAt });
             case "REFUNDS":
                 return from r in store.Set<Refund>() join p in store.Set<Payment>() on r.PaymentId equals p.Id join o in store.Set<Order>() on p.OrderId equals o.Id
                        let shop = store.Set<OrderItem>().Where(i => i.OrderId == o.Id).Select(i => i.StoreId).FirstOrDefault()
-                       select new FinanceRecordDto { Id = r.Id, Type = r.ReturnStage, Code = o.OrderCode, OrderId = o.Id, StoreId = shop, StoreName = names.Where(n => n.Id == shop).Select(n => n.Name).FirstOrDefault() ?? "", Amount = r.Amount-r.ShippingDeductionAmount, FeeAmount = r.FeeReversal, SecondaryAmount = r.SellerNetReversal, Status = r.Status, Reference = r.ProviderRefundCode, Reason = r.Reason, PaymentMethod=p.PaymentMethod, CreatedAt = r.CreatedAt };
+                       select new FinanceRecordDto { Id = r.Id, Type = r.ReturnStage, Code = o.OrderCode, OrderId = o.Id, StoreId = shop, StoreName = names.Where(n => n.Id == shop).Select(n => n.Name).FirstOrDefault() ?? "", Amount = r.Amount-r.ShippingDeductionAmount, FeeAmount = r.FeeReversal, SecondaryAmount = r.SellerNetReversal, Status = r.ClosedAt>=at||r.CompletedAt>=at?"PENDING_AT_CUTOFF":r.Status, Reference = r.ProviderRefundCode, Reason = r.Reason, PaymentMethod=p.PaymentMethod, CreatedAt = r.CreatedAt };
             case "COMPLAINTS":
                 return from c in store.Set<OrderComplaint>() join o in store.Set<Order>() on c.OrderId equals o.Id
                        let shop = store.Set<OrderItem>().Where(i => i.OrderId == o.Id).Select(i => i.StoreId).FirstOrDefault()
@@ -116,14 +129,21 @@ public sealed partial class AdminFinanceService
     private IQueryable<FinanceRecordDto> Filter(string section,FinancePeriod q)
     {
         var (from,end,at) = Range(q);var review=section=="SETTLEMENTS"&&q.Status=="FINANCE_REVIEW";
-        var source = review?FinancialReviewRecords(at):RecordsSource(section,at);
+        var source = review?FinancialReviewRecords(at):RecordsSource(section,at,q.SettledFeesOnly);
         if(section=="COD_SHIPMENTS")source=source.Where(r=>r.SecondaryAmount>0);
         if (section is "COD_SHIPMENTS" or "COD_DEBTS" or "CARRIER_FEES" or "CARRIER_DEBTS" or "CARRIER_FEE_CREDITS" or "UNASSIGNED_SHIPPING" or "SHIPPING_QUOTES" || section=="SETTLEMENTS"&&q.Status=="UNSETTLED" || (section is "WITHDRAWALS" or "REFUNDS")&&(q.Status is "ACTIVE" or "PROCESSING" or "FAILED_OR_UNKNOWN")) source=source.Where(r=>r.CreatedAt<end);
         else if (!review&&section is not ("STORES" or "DEBTS")) source = source.Where(r => r.CreatedAt >= from && r.CreatedAt < end);
-        if (!string.IsNullOrWhiteSpace(q.Search)) { var search = q.Search.Trim();source = source.Where(r => r.Code.Contains(search) || r.StoreName.Contains(search) || r.Reference.Contains(search) || r.Reason.Contains(search)); }
-        if (q.StoreId != null) source = source.Where(r => r.StoreId == q.StoreId);
+        if (!string.IsNullOrWhiteSpace(q.Search)) {
+            var search = q.Search.Trim();
+            source = source.Where(r => r.Code.Contains(search) || r.StoreName.Contains(search) || r.Reference.Contains(search) || r.Reason.Contains(search)
+                ||store.Set<Order>().Any(o=>o.Id==r.OrderId&&(o.RecipientName.Contains(search)||store.Set<User>().Any(u=>u.Id==o.UserId&&u.FullName.Contains(search))))
+                ||store.Set<OrderItem>().Any(i=>i.OrderId==r.OrderId&&store.Set<Store>().IgnoreQueryFilters().Any(s=>s.Id==i.StoreId&&s.Name.Contains(search))));
+        }
+        if (q.StoreId != null) source = section is "PAYMENT_EVENTS" or "ONLINE_PAYMENTS" or "COD_PAYMENTS" or "COMPLETED_REFUNDS"
+            ? source.Where(r=>store.Set<OrderItem>().Any(i=>i.OrderId==r.OrderId&&i.StoreId==q.StoreId))
+            : source.Where(r => r.StoreId == q.StoreId);
         if(q.Status=="UNSETTLED")source=source.Where(r=>r.Status=="PROTECTION"||r.Status=="RETURN_HOLD"||r.Status=="READY_TO_SETTLE"||r.Status=="WAITING_PAYMENT"||r.Status=="FINANCE_REVIEW");
-        else if(q.Status=="ACTIVE")source=source.Where(r=>r.Status=="PENDING"||r.Status=="APPROVED");
+        else if(q.Status=="ACTIVE")source=source.Where(r=>r.Status=="PENDING"||r.Status=="APPROVED"||r.Status=="PENDING_AT_CUTOFF");
         else if(q.Status=="FAILED_OR_UNKNOWN")source=source.Where(r=>r.Status=="REJECTED"||r.Status=="FAILED"||r.Status=="UNKNOWN"||r.Status!="PAID"&&r.Status!="COMPLETED"&&store.Set<MarketplaceTransfer>().Any(t=>t.SubjectId==r.Id&&(t.Status=="VERIFIED_FAILED"||t.Status=="FAILED"||t.Status=="UNKNOWN")));
         else if(q.Status=="PROCESSING")source=source.Where(r=>r.Status=="APPROVED"||store.Set<MarketplaceTransfer>().Any(t=>t.SubjectId==r.Id&&(t.Status=="PROCESSING"||t.Status=="UNKNOWN")));
         else if (q.Status is not (null or "" or "ALL")) source = source.Where(r => r.Status == q.Status);
@@ -136,6 +156,7 @@ public sealed partial class AdminFinanceService
     {
         await ledger.RequireAdminAsync(actor,ct);var source = Filter(section,q);var total = await source.CountAsync(ct);
         var rows=await source.OrderByDescending(r => r.CreatedAt).ThenBy(r => r.Id).ThenBy(r=>r.Type).Skip((q.Page-1)*q.PageSize).Take(q.PageSize).ToArrayAsync(ct);
+        rows=await EnrichPaymentRecordsAsync(rows,Range(q).AsOf,ct);
         return new(rows.Select(NormalizeSettlementPreview).ToArray(),q.Page,q.PageSize,total);
     }
     public async Task<FinanceShopBalanceDto> ShopAsync(Guid actor,Guid id,FinancePeriod q,CancellationToken ct)

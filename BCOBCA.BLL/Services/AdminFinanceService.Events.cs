@@ -24,26 +24,28 @@ public sealed partial class AdminFinanceService
         return online.Concat(cod);
     }
 
-    private IQueryable<FinanceRecordDto> EconomicEvents()
+    private IQueryable<FinanceRecordDto> EconomicEvents(bool settledFeesOnly = false)
     {
         var eligiblePayments=CarrierCollectionRules.EarnedPayments(store);
         var provisionalFunding=PlatformFeeRules.ProvisionalFundingOrderIds(store);
         var accrued=from s in store.Set<SellerSettlement>() join seller in store.Set<SellerOrder>() on s.SellerOrderId equals seller.Id
             join o in store.Set<Order>() on seller.OrderId equals o.Id join eligibility in eligiblePayments on o.Id equals eligibility.Payment.OrderId
             where o.DeliveredAt!=null&&o.PlatformFeeRateSnapshot!=null&&!provisionalFunding.Contains(o.Id)
+                &&(!settledFeesOnly||s.SettledAt!=null||s.Status=="PAID"&&s.PaidAt!=null)
             let payment=eligibility.Payment
             let paidDelivery=payment.PaidAt>o.DeliveredAt?payment.PaidAt!.Value:o.DeliveredAt!.Value
             let collectionAt=eligibility.CollectedAt
             select new FinanceRecordDto{Id=s.Id,Type="PLATFORM_FEE",Category="REVENUE",Code=o.OrderCode,OrderId=o.Id,StoreId=s.StoreId,
                 StoreName="Phí sàn",Amount=s.FeeAmount,Status="POSTED",Reference="fee:"+s.Id,Reason="Phí theo snapshot đơn hàng; tách riêng trợ giá voucher sàn.",
-                PaymentMethod=payment.PaymentMethod,CreatedAt=payment.PaymentMethod=="COD"&&collectionAt>paidDelivery?collectionAt.Value:paidDelivery,FeeAmount=0m,SecondaryAmount=0m,Direction=""};
+                PaymentMethod=payment.PaymentMethod,CreatedAt=settledFeesOnly?(s.SettledAt??s.PaidAt)!.Value:payment.PaymentMethod=="COD"&&collectionAt>paidDelivery?collectionAt.Value:paidDelivery,FeeAmount=0m,SecondaryAmount=0m,Direction=""};
         var feeReversals=from a in store.Set<SettlementRefundAllocation>() join s in store.Set<SellerSettlement>() on a.SettlementId equals s.Id
             join seller in store.Set<SellerOrder>() on s.SellerOrderId equals seller.Id join o in store.Set<Order>() on seller.OrderId equals o.Id
             join eligibility in eligiblePayments on o.Id equals eligibility.Payment.OrderId
             where o.DeliveredAt!=null&&o.PlatformFeeRateSnapshot!=null&&!provisionalFunding.Contains(o.Id)
+                &&(!settledFeesOnly||s.SettledAt!=null||s.Status=="PAID"&&s.PaidAt!=null)
             select new FinanceRecordDto{Id=a.Id,Type="FEE_REVERSAL",Category="REVENUE",Code=o.OrderCode,OrderId=o.Id,StoreId=s.StoreId,StoreName="Điều chỉnh phí sàn",
                 Amount=-a.FeeAmount,Status="POSTED",Reference="fee-reversal:"+a.Id,Reason="Điều chỉnh riêng phí sàn khi hoàn tiền.",
-                PaymentMethod=store.Set<Payment>().Where(p=>p.OrderId==o.Id).Select(p=>p.PaymentMethod).FirstOrDefault()??"",CreatedAt=a.CreatedAt,FeeAmount=0m,SecondaryAmount=0m,Direction=""};
+                PaymentMethod=store.Set<Payment>().Where(p=>p.OrderId==o.Id).Select(p=>p.PaymentMethod).FirstOrDefault()??"",CreatedAt=settledFeesOnly&&(s.SettledAt??s.PaidAt)>a.CreatedAt?(s.SettledAt??s.PaidAt)!.Value:a.CreatedAt,FeeAmount=0m,SecondaryAmount=0m,Direction=""};
         var vouchers=from s in store.Set<SellerSettlement>() join seller in store.Set<SellerOrder>() on s.SellerOrderId equals seller.Id
             join o in store.Set<Order>() on seller.OrderId equals o.Id join eligibility in eligiblePayments on o.Id equals eligibility.Payment.OrderId
             where o.DeliveredAt!=null&&o.PlatformFeeRateSnapshot!=null&&!provisionalFunding.Contains(o.Id)

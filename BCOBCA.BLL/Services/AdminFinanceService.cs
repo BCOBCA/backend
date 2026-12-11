@@ -8,6 +8,9 @@ namespace BCOBCA.BLL.Services;
 
 public sealed partial class AdminFinanceService(ICommerceStore store,MarketplaceLedgerService ledger)
 {
+    private static IQueryable<Refund> OpenRefundsAt(IQueryable<Refund> refunds,DateTimeOffset at) => refunds
+        .Where(r=>r.CreatedAt<at&&((r.ClosedAt??r.CompletedAt)==null||(r.ClosedAt??r.CompletedAt)>=at)
+            &&(r.Status!="REJECTED"||r.ClosedAt>=at));
     private static (DateTimeOffset From,DateTimeOffset End,DateTimeOffset AsOf) Range(FinancePeriod q)
     {
         var now = DateTimeOffset.UtcNow;
@@ -17,7 +20,9 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
             throw new BusinessException("Khoảng ngày tối đa một năm và bộ lọc/phân trang không hợp lệ.");
         var from = new DateTimeOffset(q.From.ToDateTime(TimeOnly.MinValue),TimeSpan.FromHours(7)).ToUniversalTime();
         var end = new DateTimeOffset(q.To.AddDays(1).ToDateTime(TimeOnly.MinValue),TimeSpan.FromHours(7)).ToUniversalTime();
-        return (from,end,end < now ? end : now);
+        var at=q.AsOf??(end<now?end:now);
+        if(at>now||at>end||at<from)throw new BusinessException("Thời điểm báo cáo không hợp lệ.");
+        return (from,at,at);
     }
     private sealed class EarningAt
     {
@@ -32,17 +37,27 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
     {
         var eligiblePayments=CarrierCollectionRules.EarnedPayments(store);
         var provisionalFunding=PlatformFeeRules.ProvisionalFundingOrderIds(store);
-        var disputed = (from r in store.Set<Refund>() join p in store.Set<Payment>() on r.PaymentId equals p.Id
-                        where r.CreatedAt < at && (r.ClosedAt == null || r.ClosedAt >= at) select p.OrderId)
+        var disputed = (from r in OpenRefundsAt(store.Set<Refund>(),at) join p in store.Set<Payment>() on r.PaymentId equals p.Id select p.OrderId)
             .Concat(store.Set<OrderComplaint>().Where(c => c.CreatedAt < at && (c.ResolvedAt == null || c.ResolvedAt >= at)).Select(c => c.OrderId));
-        return from s in store.Set<SellerSettlement>() join o in store.Set<SellerOrder>() on s.SellerOrderId equals o.Id
+        var recorded = from s in store.Set<SellerSettlement>() join o in store.Set<SellerOrder>() on s.SellerOrderId equals o.Id
                where s.StoreId != null && s.CreatedAt < at&&!provisionalFunding.Contains(o.OrderId)
+                   &&store.Set<Order>().Any(order=>order.Id==o.OrderId&&order.DeliveredAt!=null&&order.DeliveredAt<at)
                    &&eligiblePayments.Any(e=>e.Payment.OrderId==o.OrderId&&e.Payment.PaidAt<at&&(e.CollectedAt==null||e.CollectedAt<at))
                let reversed = store.Set<SettlementRefundAllocation>().Where(a => a.SettlementId == s.Id && a.CreatedAt < at).Sum(a => (decimal?)a.NetAmount) ?? 0
                let legacyCancelled = s.Status == "CANCELLED" && !store.Set<SettlementRefundAllocation>().Any(a => a.SettlementId == s.Id)
                     && (from r in store.Set<Refund>() join p in store.Set<Payment>() on r.PaymentId equals p.Id where p.OrderId == o.OrderId && r.CompletedAt < at select r.Id).Any()
                select new EarningAt { StoreId = s.StoreId!.Value,OrderId = o.OrderId,CreatedAt=s.CreatedAt,Net = legacyCancelled ? 0 : s.NetAmount-reversed,
                    Pending = (s.SettledAt == null || s.SettledAt >= at) && !(s.Status == "PAID" && s.PaidAt < at),Disputed = disputed.Contains(o.OrderId) };
+        // Same snapshot-based preview as SettlementRecords; never creates an accrual or wallet credit.
+        var previews = from seller in store.Set<SellerOrder>() join order in store.Set<Order>() on seller.OrderId equals order.Id
+                       where seller.StoreId!=null&&order.DeliveredAt!=null&&order.DeliveredAt<at&&order.PlatformFeeRateSnapshot!=null
+                           &&!provisionalFunding.Contains(order.Id)
+                           &&!store.Set<SellerSettlement>().Any(s=>s.SellerOrderId==seller.Id&&s.CreatedAt<at)
+                           &&eligiblePayments.Any(e=>e.Payment.OrderId==order.Id&&e.Payment.PaidAt<at&&(e.CollectedAt==null||e.CollectedAt<at))
+                       let gross=seller.TotalAmount+seller.PlatformVoucherSubsidy
+                       select new EarningAt {StoreId=seller.StoreId!.Value,OrderId=order.Id,CreatedAt=order.DeliveredAt!.Value,
+                           Net=gross-Math.Round(gross*order.PlatformFeeRateSnapshot!.Value,2),Pending=true,Disputed=disputed.Contains(order.Id)};
+        return recorded.Concat(previews);
     }
     private IQueryable<FinanceShopBalanceDto> ShopBalances(DateTimeOffset at)
     {
@@ -55,18 +70,21 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
                                      - (store.Set<SellerSettlementRecovery>().Where(r => r.AdjustmentId == a.Id && r.CreatedAt < at).Sum(r => (decimal?)r.Amount) ?? 0)).Sum() ?? 0
                let net = posted-legacyDebt
                let returnHolds = store.Set<ShopLedgerEntry>().Where(l => l.StoreId == shop.Id && l.CreatedAt < at && (l.Type == "RETURN_HOLD" || l.Type == "RETURN_RELEASE")).Sum(l => (decimal?)-l.Amount) ?? 0
-               let reserved = store.Set<ShopWithdrawal>().Where(w => w.StoreId == shop.Id && w.CreatedAt < at && (w.CompletedAt == null || w.CompletedAt >= at)).Sum(w => (decimal?)w.Amount) ?? 0
+               let reserved = store.Set<ShopWithdrawal>().Where(w => w.StoreId == shop.Id && w.CreatedAt < at && (w.CompletedAt == null || w.CompletedAt >= at)
+                   &&!(w.Status=="REJECTED"&&w.ReviewedAt<at)).Sum(w => (decimal?)w.Amount) ?? 0
                select new FinanceShopBalanceDto { StoreId = shop.Id, StoreName = shop.Name, Available = net > 0 ? net : 0, Pending = earnings.Where(e => e.StoreId == shop.Id && e.Pending).Sum(e => (decimal?)e.Net) ?? 0, Disputed = (earnings.Where(e => e.StoreId == shop.Id && e.Pending && e.Disputed).Sum(e => (decimal?)e.Net) ?? 0)+returnHolds, Reserved = reserved, Paid = (store.Set<ShopWithdrawal>().Where(w => w.StoreId == shop.Id && w.Status == "PAID" && w.CompletedAt < at).Sum(w => (decimal?)(w.ActualCashAmount??w.Amount)) ?? 0)
                     + (store.Set<SellerSettlement>().Where(s => s.StoreId == shop.Id && s.Status == "PAID" && s.PaidAt < at).Sum(s => (decimal?)s.PaidAmount) ?? 0), Debt = net+returnHolds+reserved < 0 ? -(net+returnHolds+reserved) : 0 };
     }
     public async Task<FinanceOverviewDto> OverviewAsync(Guid actor,FinancePeriod q,CancellationToken ct)
     {
         await using var tx=await store.BeginTransactionAsync(ct);await ledger.RequireAdminAsync(actor,ct);
+        q=q with {AsOf=Range(q).AsOf};
         var result=await ReadOverviewAsync(q,ct);await tx.CommitAsync(ct);return result;
     }
     private async Task<FinanceInsightsDto> OverviewWithInsightsAsync(Guid actor,FinancePeriod q,CancellationToken ct)
     {
         await using var tx=await store.BeginTransactionAsync(ct);await ledger.RequireAdminAsync(actor,ct);
+        q=q with {AsOf=Range(q).AsOf};
         var overview=await ReadOverviewAsync(q,ct);var result=await BuildInsightsAsync(overview,q,ct);await tx.CommitAsync(ct);return result;
     }
     private async Task<FinanceOverviewDto> ReadOverviewAsync(FinancePeriod q,CancellationToken ct)
@@ -98,7 +116,8 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
         var period = new Dictionary<string,decimal>
         {
             ["customerPaid"] = await customerPayments.SumAsync(p=>p.Amount,ct),
-            ["onlinePaid"] = await customerPayments.Where(p=>p.Type=="ONLINE_CAPTURE").SumAsync(p=>p.Amount,ct),
+            ["onlinePaid"] = await customerPayments.Where(p=>p.Type=="ONLINE_CAPTURE"||p.Type=="WALLET_PAYMENT").SumAsync(p=>p.Amount,ct),
+            ["walletPaid"] = await customerPayments.Where(p=>p.Type=="WALLET_PAYMENT").SumAsync(p=>p.Amount,ct),
             ["codCollected"] = await customerPayments.Where(p=>p.Type=="COD_COLLECTION").SumAsync(p=>p.Amount,ct),
             ["onlineCashReceived"] = await receipts.Where(r => r.Source == "ONLINE" && r.ReceivedAt >= from && r.ReceivedAt < end).SumAsync(r => r.CashAmount,ct),
             ["codCashReceived"] = await receipts.Where(r => r.Source == "COD" && r.ReceivedAt >= from && r.ReceivedAt < end).SumAsync(r => r.CashAmount,ct),
@@ -115,6 +134,7 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
             ["customerReturnFees"] = await actualFees.Where(c => c.Charge.Kind == "CUSTOMER_RETURN").SumAsync(c => c.Amount,ct),
             ["otherShippingFees"] = await actualFees.Where(c => c.Charge.Kind != "OUTBOUND" && c.Charge.Kind != "RETURN_TO_SENDER" && c.Charge.Kind != "CUSTOMER_RETURN").SumAsync(c => c.Amount,ct),
             ["platformShippingCost"] = await actualFees.SumAsync(c => c.PlatformCost,ct),
+            ["platformReturnShippingCost"] = await actualFees.Where(c=>c.Charge.Kind=="CUSTOMER_RETURN"||c.Charge.Kind=="RETURN_TO_SENDER").SumAsync(c=>c.PlatformCost,ct),
             ["shopShippingCost"] = await actualFees.SumAsync(c => c.ShopCost,ct),
             ["unassignedShippingCost"] = await actualFees.SumAsync(c=>c.UnassignedCost,ct),
             ["customerShippingCost"] = await actualFees.SumAsync(c => c.CustomerCost,ct),
@@ -168,7 +188,7 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
             ["carrierPayable"] = await feeBalances.Where(b=>b.Outstanding>0).SumAsync(b=>b.Outstanding,ct),
             ["carrierFeeRefundReceivable"] = -await feeBalances.Where(b=>b.Outstanding<0).SumAsync(b=>b.Outstanding,ct),
             ["unassignedShippingFees"] = await feeBalances.SumAsync(b=>b.Fee.UnassignedCost,ct),
-            ["refundPending"] = await refunds.Where(r => r.CreatedAt < at && (r.ClosedAt == null || r.ClosedAt >= at)).SumAsync(r => r.Amount-r.ShippingDeductionAmount,ct),
+            ["refundPending"] = await OpenRefundsAt(refunds,at).SumAsync(r => r.Amount-r.ShippingDeductionAmount,ct),
             ["unverifiedShippingFees"] = 0m
         };
         balances["openingCodReceivable"]=Math.Max(0,await collectionSource.Where(c=>c.At<from).SumAsync(c=>c.Amount,ct)-await receipts.Where(r=>r.Source=="COD"&&r.ReceivedAt<from).SumAsync(r=>r.Amount,ct));
