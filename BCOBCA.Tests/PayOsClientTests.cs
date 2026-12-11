@@ -16,35 +16,78 @@ namespace BCOBCA.Tests;
 
 public sealed class PayOsClientTests
 {
-    [Theory]
-    [InlineData(false, "success")]
-    [InlineData(true, "data.orderCode")]
-    public void MalformedWebhookLogsOnlyFailingFieldAndExceptionType(bool malformedOrderCode, string expectedField)
+    [Fact]
+    public void MalformedWebhookLogsOnlyFailingFieldAndExceptionType()
     {
         var logger = new WebhookLogger();
         using var services = new ServiceCollection().AddSingleton<ILogger<PayOsClient>>(logger).BuildServiceProvider();
         using var http = new HttpClient(new Handler(_ => throw new InvalidOperationException("No provider request expected")));
         var client = ActivatorUtilities.CreateInstance<PayOsClient>(services, http, Config());
         var data = JsonSerializer.SerializeToElement(new {
-            orderCode = malformedOrderCode ? (object)"private-order" : 123,
+            orderCode = "private-order",
             amount = 3000, currency = "VND", code = "00", paymentLinkId = "private-link",
             reference = "private-reference", transactionDateTime = "2023-02-04 18:25:00"
         });
         var signature = Signature(data);
-        var body = malformedOrderCode
-            ? JsonSerializer.Serialize(new { code = "00", success = true, data, signature })
-            : JsonSerializer.Serialize(new { code = "00", data, signature });
+        var body = JsonSerializer.Serialize(new { code = "00", success = true, data, signature });
 
         var error = Assert.Throws<BusinessException>(() => client.VerifyWebhook(body));
 
         Assert.Equal(400, error.StatusCode);
         var entry = Assert.Single(logger.Entries);
-        Assert.Contains(expectedField, entry);
-        Assert.Contains(malformedOrderCode ? "InvalidOperationException" : "KeyNotFoundException", entry);
+        Assert.Contains("data.orderCode", entry);
+        Assert.Contains("InvalidOperationException", entry);
         Assert.DoesNotContain("private", entry);
         Assert.DoesNotContain(signature, entry);
         Assert.DoesNotContain("test-checksum", entry);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SignedWebhookAcceptsMissingOrTrueSuccess(bool includeSuccess)
+    {
+        using var http = new HttpClient(new Handler(_ => throw new InvalidOperationException("No provider request expected")));
+        var data = WebhookData();
+        var envelope = new Dictionary<string, object?> { ["code"] = "00", ["data"] = data, ["signature"] = Signature(data) };
+        if (includeSuccess) envelope["success"] = true;
+
+        var result = new PayOsClient(http, Config()).VerifyWebhook(JsonSerializer.Serialize(envelope));
+
+        Assert.Equal(123, result.OrderCode);
+        Assert.Equal(3000m, result.Amount);
+        Assert.Equal("bank-ref", result.Reference);
+    }
+
+    [Theory]
+    [InlineData("false")]
+    [InlineData("null")]
+    [InlineData("\"true\"")]
+    [InlineData("1")]
+    public void SignedWebhookRejectsExplicitUnsuccessfulOrMalformedSuccess(string successJson)
+    {
+        using var http = new HttpClient(new Handler(_ => throw new InvalidOperationException("No provider request expected")));
+        var data = WebhookData();
+        var body = JsonSerializer.Serialize(new { code = "00", data, signature = Signature(data), success = JsonSerializer.Deserialize<JsonElement>(successJson) });
+        Assert.Equal(409, Assert.Throws<BusinessException>(() => new PayOsClient(http, Config()).VerifyWebhook(body)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(false, "00", "00", "VND")]
+    [InlineData(true, "01", "00", "VND")]
+    [InlineData(true, "00", "01", "VND")]
+    [InlineData(true, "00", "00", "USD")]
+    public void MissingSuccessNeverBypassesSignatureOrSuccessfulVndPayment(bool validSignature, string code, string dataCode, string currency)
+    {
+        using var http = new HttpClient(new Handler(_ => throw new InvalidOperationException("No provider request expected")));
+        var data = WebhookData(dataCode, currency);
+        var body = JsonSerializer.Serialize(new { code, data, signature = validSignature ? Signature(data) : new string('0', 64) });
+        Assert.Equal(validSignature ? 409 : 401, Assert.Throws<BusinessException>(() => new PayOsClient(http, Config()).VerifyWebhook(body)).StatusCode);
+    }
+
+    private static JsonElement WebhookData(string code = "00", string currency = "VND") => JsonSerializer.SerializeToElement(new {
+        orderCode = 123, amount = 3000, currency, code, paymentLinkId = "link", reference = "bank-ref", transactionDateTime = "2023-02-04 18:25:00"
+    });
 
     private sealed class WebhookLogger : ILogger<PayOsClient>
     {

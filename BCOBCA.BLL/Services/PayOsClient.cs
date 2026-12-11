@@ -82,7 +82,8 @@ public sealed class PayOsClient(HttpClient http,IConfiguration config,ILogger<Pa
             using var doc=JsonDocument.Parse(body);var root=doc.RootElement;var data=Read(root,"data","data");
             var signature=Read(root,"signature","signature").GetString();field="data";
             ValidateSignature(data,signature);
-            if(Read(root,"code","code").GetString()!="00"||Read(root,"success","success").ValueKind!=JsonValueKind.True
+            // Dashboard webhook checks omit success; signed transaction data remains mandatory.
+            if(Read(root,"code","code").GetString()!="00"||(root.TryGetProperty("success",out var success)&&success.ValueKind!=JsonValueKind.True)
                 ||Read(data,"code","data.code").GetString()!="00"||Read(data,"currency","data.currency").GetString()!="VND")throw new BusinessException("Thông báo PayOS chưa xác nhận thanh toán thành công.",409);
             return new(Read(data,"orderCode","data.orderCode").GetInt64(),ReadText(data,"paymentLinkId",150),Read(data,"amount","data.amount").GetDecimal(),ReadText(data,"reference",150),ParseTime(ReadText(data,"transactionDateTime",100)));
         }
