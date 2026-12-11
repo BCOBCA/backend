@@ -52,7 +52,9 @@ public sealed partial class SellerService(ICommerceStore store, GhnQuoteClient? 
 
     // Historical mixed-store orders cannot expose another seller's lines or financial totals.
     private IQueryable<Order> Orders(Guid storeId) => store.Set<Order>().AsNoTracking()
-        .Where(o => store.Set<OrderItem>().Any(i => i.OrderId == o.Id && i.StoreId == storeId)
+        .Where(o => o.Status != "AWAITING_PAYMENT"
+            && !(o.Status == "CANCELLED" && o.PaymentStatus == "UNPAID" && store.Set<Payment>().Any(p => p.OrderId == o.Id && p.PaymentMethod == "PAYOS"))
+            && store.Set<OrderItem>().Any(i => i.OrderId == o.Id && i.StoreId == storeId)
             && !store.Set<OrderItem>().Any(i => i.OrderId == o.Id && (i.StoreId == null || i.StoreId != storeId)));
 
     private IQueryable<SellerOrderDto> ProjectOrders(IQueryable<Order> source) => source.Select(o => new SellerOrderDto(

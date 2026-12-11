@@ -4,13 +4,14 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using BCOBCA.BLL.Common;
 using BCOBCA.BLL.DTOs;
+using BCOBCA.BLL.Interfaces;
 using BCOBCA.DAL.Entities;
 using BCOBCA.DAL.Interfaces;
 using Microsoft.EntityFrameworkCore;
 
 namespace BCOBCA.BLL.Services;
 
-public sealed partial class PayOsCheckoutService(ICommerceStore store,PayOsClient client,OnlinePaymentService online)
+public sealed partial class PayOsCheckoutService(ICommerceStore store,PayOsClient client,OnlinePaymentService online,IOrderService orders)
 {
     public bool Available=>client.Available;
     // Query result only. No extra entity, QR cache, or payment-session table.
@@ -22,7 +23,7 @@ public sealed partial class PayOsCheckoutService(ICommerceStore store,PayOsClien
         public decimal Total=>Payments.Sum(p=>p.Amount);
         public DateTimeOffset ExpiresAt=>Orders.Min(o=>o.CreatedAt).AddMinutes(15);
         public bool Paid=>Payments.All(p=>p.PaidAt!=null&&(p.Status is "PAID" or "PARTIALLY_REFUNDED" or "REFUNDED"));
-        public string Status=>Orders.Any(o=>o.FinanceReviewRequired)?"REVIEW":Paid?"PAID":Orders.All(o=>o.Status=="CANCELLED")?"CANCELLED":ExpiresAt<=DateTimeOffset.UtcNow?"EXPIRED":"PENDING";
+        public string Status=>Orders.Any(o=>o.FinanceReviewRequired)?"REVIEW":Orders.All(o=>o.Status=="CANCELLED")?(Paid?"REFUNDED":"CANCELLED"):Paid?"PAID":ExpiresAt<=DateTimeOffset.UtcNow?"EXPIRED":"PENDING";
     }
     private async Task<CheckoutPayments> OwnedAsync(Guid userId,Guid orderId,CancellationToken ct)
     {
@@ -62,7 +63,7 @@ public sealed partial class PayOsCheckoutService(ICommerceStore store,PayOsClien
         var status=batch.Status;
         if(status=="PENDING"&&data is { } provider&&provider.GetProperty("status").GetString() is "CANCELLED" or "EXPIRED")status=provider.GetProperty("status").GetString()!;
         var received=data is { } state&&state.TryGetProperty("amountPaid",out var amount)?amount.GetDecimal():batch.Paid?batch.Total:0;
-        var canPay=Available&&status=="PENDING"&&batch.Code>0&&batch.Orders.All(o=>o.Status is "PENDING" or "CONFIRMED" or "READY")
+        var canPay=Available&&status=="PENDING"&&batch.Code>0&&batch.Orders.All(o=>o.Status is "AWAITING_PAYMENT" or "PENDING" or "CONFIRMED" or "READY")
             &&!(data is { } paid&&paid.GetProperty("status").GetString()=="PAID");
         return new(batch.RootOrderId,batch.CheckoutId,batch.Code,batch.Total,received,status,url,qr,
             Optional("bin",20),Optional("accountNumber",100),Optional("accountName",250),qr==""?"":Optional("description",100),batch.ExpiresAt,canPay,
@@ -84,7 +85,7 @@ public sealed partial class PayOsCheckoutService(ICommerceStore store,PayOsClien
             batch=await OwnedAsync(userId,orderId,ct);
             await store.Set<Payment>().Where(p=>p.Id==batch.Root.Id).ExecuteUpdateAsync(x=>x.SetProperty(p=>p.ProviderReference,p=>p.ProviderReference),ct);
             batch=await OwnedAsync(userId,orderId,ct);
-            if(batch.Status!="PENDING"||batch.Orders.Any(o=>o.Status is not("PENDING" or "CONFIRMED" or "READY"))){await tx.CommitAsync(ct);return Dto(batch);}
+            if(batch.Status!="PENDING"||batch.Orders.Any(o=>o.Status is not("AWAITING_PAYMENT" or "PENDING" or "CONFIRMED" or "READY"))){await tx.CommitAsync(ct);return Dto(batch);}
             if(batch.Total<=0||batch.Total>2000000000||decimal.Truncate(batch.Total)!=batch.Total)throw new BusinessException("T?ng thanh to?n PayOS ph?i l? s? nguy?n ??ng t? 1 ??n 2 t? ??ng.",409);
             if(batch.Reference==""){
                 string reference;

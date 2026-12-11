@@ -31,12 +31,15 @@ public sealed partial class MarketplaceFinanceFlowTests
             var orders=TestOrders.Create(f.Repo,config,new FinanceService(f.Repo,config));var input=new CheckoutRequest(address.Id,"PAYOS",null,"");
             if(!enabled){await Assert.ThrowsAsync<BusinessException>(()=>orders.CheckoutAsync(f.Buyer.Id,"payos-checkout",input,default));Assert.Empty(await db.Orders.ToArrayAsync());return;}
             var result=await orders.CheckoutAsync(f.Buyer.Id,"payos-checkout",input,default);db.ChangeTracker.Clear();
+            Assert.All(await db.Orders.ToArrayAsync(),o=>Assert.Equal("AWAITING_PAYMENT",o.Status));
+            Assert.Equal(2,await db.Set<CartItem>().CountAsync());
+            Assert.Empty((await orders.OrdersAsync(f.Buyer.Id,new(),default)).Items);
             Assert.Equal("PAYOS",result.PaymentMethod);Assert.Equal(2,result.CheckoutOrders!.Count);Assert.All(await db.Payments.ToArrayAsync(),p=>Assert.Equal("PENDING",p.Status));
             foreach(var held in await db.Set<InventoryReservation>().ToArrayAsync())Assert.InRange(held.ExpiresAt-DateTimeOffset.UtcNow,TimeSpan.FromMinutes(14),TimeSpan.FromMinutes(16));
             var replay=await orders.CheckoutAsync(f.Buyer.Id,"payos-checkout",input,default);Assert.Equal(result.Id,replay.Id);db.ChangeTracker.Clear();
             await Assert.ThrowsAsync<BusinessException>(()=>orders.TransitionAsync(f.Admin.Id,result.Id,new("CONFIRMED"),default));db.ChangeTracker.Clear();
             foreach(var held in await db.Set<InventoryReservation>().ToArrayAsync())held.ExpiresAt=DateTimeOffset.UtcNow.AddSeconds(-1);await db.SaveChangesAsync();db.ChangeTracker.Clear();
-            Assert.Equal(1,await orders.ExpireOneReservationAsync(default));db.ChangeTracker.Clear();Assert.Equal(1,await orders.ExpireOneReservationAsync(default));db.ChangeTracker.Clear();
+            Assert.Equal(1,await orders.ExpireOneReservationAsync(default));db.ChangeTracker.Clear();Assert.Equal(0,await orders.ExpireOneReservationAsync(default));db.ChangeTracker.Clear();
             Assert.All(await db.Orders.ToArrayAsync(),o=>Assert.Equal("CANCELLED",o.Status));Assert.All(await db.Set<InventoryReservation>().ToArrayAsync(),r=>Assert.Equal("RELEASED",r.Status));
             Assert.Empty(await db.PaymentTransactions.ToArrayAsync());Assert.Empty(await db.SellerSettlements.ToArrayAsync());
         });

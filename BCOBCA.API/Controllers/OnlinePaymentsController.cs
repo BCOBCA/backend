@@ -36,6 +36,13 @@ public sealed class OnlinePaymentsController(OnlinePaymentService payments,IAuth
     [Authorize,HttpPost("payos/orders/{orderId:guid}/refresh"),EnableRateLimiting("payment-webhook")]
     public async Task<IActionResult> PayOsRefresh(Guid orderId,CancellationToken ct)=>Ok(ApiResponse<PayOsCheckoutDto>.Ok(await payos.RefreshAsync(await UserId(ct),orderId,ct)));
     private Task<Guid> UserId(CancellationToken ct)=>auth.GetUserIdAsync(Guid.Parse(User.FindFirst("sub")!.Value),ct);
+    [Authorize,HttpPost("payos/orders/{orderId:guid}/abandon")]
+    public async Task<IActionResult> AbandonPayOs(Guid orderId,[FromServices] IOrderService orders,CancellationToken ct)
+    {
+        var user=await UserId(ct);
+        await orders.AbandonPayOsCheckoutAsync(user,orderId,ct);
+        return Ok(ApiResponse<PayOsCheckoutDto>.Ok(await payos.ReadAsync(user,orderId,ct)));
+    }
     [Authorize(Roles="Admin,SuperAdmin"),HttpPost("refunds/{id:guid}/execute")]
     public async Task<IActionResult> Refund(Guid id,OnlineRefundExecution input,CancellationToken ct)
         =>Ok(ApiResponse<OnlineRefundResult>.Ok(await payments.RefundAsync(Guid.Parse(User.FindFirst("sub")!.Value),id,input.RestockReturnedItems,ct)));

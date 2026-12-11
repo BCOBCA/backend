@@ -19,6 +19,7 @@ public static class CommerceRules
 
     public static bool CanTransition(string from, string to) => (from, to) switch
     {
+        ("AWAITING_PAYMENT", "CANCELLED") => true,
         ("PENDING", "CONFIRMED" or "CANCELLED") => true,
         ("CONFIRMED", "READY" or "CANCELLED") => true,
         ("READY", "SHIPPING" or "CANCELLED") => true,

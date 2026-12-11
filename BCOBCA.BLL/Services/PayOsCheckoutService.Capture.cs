@@ -48,6 +48,10 @@ public sealed partial class PayOsCheckoutService
         await using var tx=await store.BeginTransactionAsync(ct);
         await store.Set<Payment>().Where(p=>p.Id==original.Root.Id).ExecuteUpdateAsync(x=>x.SetProperty(p=>p.ProviderReference,p=>p.ProviderReference),ct);
         var batch=await OwnedAsync(original.UserId,original.RootOrderId,ct);CheckFacts(batch,data);
+        if(batch.ExpiresAt<=DateTimeOffset.UtcNow&&batch.Orders.Any(o=>o.Status=="AWAITING_PAYMENT")){
+            await orders.AbandonPayOsCheckoutAsync(batch.UserId,batch.RootOrderId,ct);
+            batch=await OwnedAsync(original.UserId,original.RootOrderId,ct);
+        }
         if(batch.Reference!=original.Reference)throw new BusinessException("M? ??i chi?u thanh to?n v?a thay ??i.",409);
         if(key!=null&&await SeenAsync(batch.Root.Id,key,ct)){await tx.CommitAsync(ct);return;}
         var received=data.GetProperty("amountPaid").GetDecimal();var status=PayOsClient.Text(data,"status",30);
@@ -76,10 +80,31 @@ public sealed partial class PayOsCheckoutService
                 await store.Set<Payment>().Where(p=>p.Id==payment.Id).ExecuteUpdateAsync(x=>x.SetProperty(p=>p.Status,"PAID").SetProperty(p=>p.PaidAt,latest.At),ct);
                 (await store.Set<Order>().SingleAsync(o=>o.Id==payment.OrderId,ct)).PaymentStatus="PAID";
             }
+            await PlacePaidDraftsAsync(batch,ct);
         }
         else if(status is not("PENDING" or "PROCESSING" or "PAID" or "CANCELLED" or "EXPIRED"))throw new BusinessException("Tr?ng th?i PayOS ch?a ???c h? tr?.",503);
         if(webhook!=null)store.Set<AuditLog>().Add(new(){Action="PAYOS_BANK_EVENT",EntityType="Payment",EntityId=batch.Root.Id,CreatedAt=DateTimeOffset.UtcNow,
             Details=JsonSerializer.Serialize(new{Event=key,webhook.Reference,webhook.Amount,ProviderAt=webhook.At})});
         await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+    }
+
+    private async Task PlacePaidDraftsAsync(CheckoutPayments batch,CancellationToken ct)
+    {
+        var ids=batch.Orders.Select(o=>o.Id).ToArray();
+        var drafts=await store.Set<Order>().Where(o=>ids.Contains(o.Id)&&o.Status=="AWAITING_PAYMENT"&&o.PaymentStatus=="PAID").ToArrayAsync(ct);
+        if(drafts.Length==0)return;
+        var placedIds=drafts.Select(o=>o.Id).ToArray();
+        foreach(var draft in drafts){
+            draft.Status="PENDING";
+            store.Set<OrderStatusHistory>().Add(new(){OrderId=draft.Id,OldStatus="AWAITING_PAYMENT",NewStatus="PENDING",Note="Đã xác minh thanh toán QR; đặt hàng thành công.",CreatedAt=DateTimeOffset.UtcNow});
+            foreach(var seller in await store.Set<SellerOrder>().Where(s=>s.OrderId==draft.Id).ToArrayAsync(ct))seller.Status="PENDING";
+            await UserNotifications.AddAsync(store,draft.UserId,"ORDER_CREATED","Đặt hàng thành công","Đã thanh toán và đặt đơn "+draft.OrderCode+" thành công.","Order",draft.Id,ct);
+        }
+        var purchased=await store.Set<OrderItem>().Where(i=>placedIds.Contains(i.OrderId)&&i.VariantId!=null)
+            .GroupBy(i=>i.VariantId!.Value).Select(g=>new{VariantId=g.Key,Quantity=g.Sum(i=>i.Quantity)}).ToArrayAsync(ct);
+        var cartItems=await(from item in store.Set<CartItem>() join cart in store.Set<Cart>() on item.CartId equals cart.Id
+            where cart.UserId==batch.UserId&&item.IsSelected select item).ToArrayAsync(ct);
+        foreach(var item in cartItems.Where(i=>i.CreatedAt<=drafts.Min(o=>o.CreatedAt)&&purchased.Any(p=>p.VariantId==i.VariantId&&p.Quantity==i.Quantity)))
+            store.Set<CartItem>().Remove(item);
     }
 }

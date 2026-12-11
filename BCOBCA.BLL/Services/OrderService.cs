@@ -82,7 +82,7 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
         var cartItems = await store.Set<CartItem>().Where(x => x.CartId == cartId && x.IsSelected).OrderBy(x => x.Id).ToListAsync(ct);
         if (cartItems.Count == 0) throw new BusinessException("Chưa chọn sản phẩm");
         var now = DateTimeOffset.UtcNow;
-        var order = new Order { UserId = userId, OrderCode = "BCA" + Guid.NewGuid().ToString("N")[..20].ToUpperInvariant(), Status = "PENDING", PaymentStatus = "UNPAID", RecipientName = address.RecipientName, RecipientPhone = address.Phone,
+        var order = new Order { UserId = userId, OrderCode = "BCA" + Guid.NewGuid().ToString("N")[..20].ToUpperInvariant(), Status = input.PaymentMethod == "PAYOS" ? "AWAITING_PAYMENT" : "PENDING", PaymentStatus = "UNPAID", RecipientName = address.RecipientName, RecipientPhone = address.Phone,
             Note = input.Note, IdempotencyKey = idempotencyKey, RequestHash = requestHash, CreatedAt = now };
         var lines = new List<OrderItem>();
         foreach (var item in cartItems)
@@ -119,7 +119,7 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
         {
             var child = children.Count == 0 ? order : new Order
             {
-                UserId = userId, OrderCode = "BCA" + Guid.NewGuid().ToString("N")[..20].ToUpperInvariant(), Status = "PENDING", PaymentStatus = "UNPAID",
+                UserId = userId, OrderCode = "BCA" + Guid.NewGuid().ToString("N")[..20].ToUpperInvariant(), Status = input.PaymentMethod == "PAYOS" ? "AWAITING_PAYMENT" : "PENDING", PaymentStatus = "UNPAID",
                 RecipientName = address.RecipientName, RecipientPhone = address.Phone, ShippingAddress = order.ShippingAddress,
                 Note = input.Note, IdempotencyKey = "child:" + Guid.NewGuid().ToString("N"), RequestHash = requestHash, CreatedAt = now
             };
@@ -152,7 +152,7 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
                 store.Set<AuditLog>().Add(new(){EntityType="ShippingCharge",EntityId=quote.Id,Action="SHIPPING_QUOTE_CAPTURED",CreatedAt=now});
             }
             await AffiliateSources.CaptureAsync(store, child, childLines, affiliateVisitToken ?? input.AffiliateVisitToken, ct, config);
-            foreach (var group in childLines.GroupBy(x => x.BrandId)) store.Set<SellerOrder>().Add(new SellerOrder { OrderId = child.Id, BrandId = group.Key, StoreId = amounts.StoreId, Status = "PENDING", Subtotal = group.Sum(x => x.UnitPrice * x.Quantity), DiscountAmount = group.Sum(x => x.DiscountAmount), TotalAmount = group.Sum(x => x.TotalPrice), PlatformVoucherSubsidy = group.Sum(x => x.PlatformVoucherSubsidy), CreatedAt = now });
+            foreach (var group in childLines.GroupBy(x => x.BrandId)) store.Set<SellerOrder>().Add(new SellerOrder { OrderId = child.Id, BrandId = group.Key, StoreId = amounts.StoreId, Status = child.Status, Subtotal = group.Sum(x => x.UnitPrice * x.Quantity), DiscountAmount = group.Sum(x => x.DiscountAmount), TotalAmount = group.Sum(x => x.TotalPrice), PlatformVoucherSubsidy = group.Sum(x => x.PlatformVoucherSubsidy), CreatedAt = now });
             if (payingWallet != null)
             {
                 if (child.TotalAmount > 0) UserWalletLedger.Debit(store, payingWallet, child.TotalAmount, "ORDER_DEBIT", "Order", child.Id);
@@ -161,13 +161,13 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
             var alreadyPaid=payingWallet!=null;
             if(alreadyPaid)child.PaymentStatus="PAID";
             store.Set<Payment>().Add(new Payment { OrderId = child.Id, PaymentMethod = input.PaymentMethod, Amount = child.TotalAmount, Currency = "VND", Status = alreadyPaid ? "PAID" : "PENDING", PaidAt = alreadyPaid ? now : null, CreatedAt = now });
-            store.Set<OrderStatusHistory>().Add(new OrderStatusHistory { OrderId = child.Id, OldStatus = "", NewStatus = "PENDING", Note = "Tạo đơn hàng", CreatedAt = now });
-            await UserNotifications.AddAsync(store, userId, "ORDER_CREATED", "Đã tạo đơn hàng " + child.OrderCode, "Đơn hàng của bạn đang chờ xác nhận.", "Order", child.Id, ct);
+            store.Set<OrderStatusHistory>().Add(new OrderStatusHistory { OrderId = child.Id, OldStatus = "", NewStatus = child.Status, Note = "Tạo đơn hàng", CreatedAt = now });
+            if (input.PaymentMethod != "PAYOS") await UserNotifications.AddAsync(store, userId, "ORDER_CREATED", "Đã tạo đơn hàng " + child.OrderCode, "Đơn hàng của bạn đang chờ xác nhận.", "Order", child.Id, ct);
             var ownerAccountId = await store.Set<Store>().Where(s => s.Id == amounts.StoreId).Select(s => s.OwnerAccountId).SingleAsync(ct);
             var buyerAccountId = await store.Set<User>().Where(u => u.Id == userId).Select(u => u.AccountId).SingleAsync(ct);
             store.Set<AuditLog>().Add(new AuditLog { AccountId=buyerAccountId,EntityType="Order",EntityId=child.Id,Action="ORIGINAL_FUNDING_CAPTURED",CreatedAt=now,
                 Details=System.Text.Json.JsonSerializer.Serialize(new { child.PlatformFeeRateSnapshot,Items=childLines.Select(i=>new { i.Id,i.Quantity,i.UnitPrice,i.DiscountAmount,i.PlatformVoucherSubsidy }) }) });
-            if (ownerAccountId != buyerAccountId) await UserNotifications.AddAccountAsync(store, ownerAccountId, "ORDER_CREATED", "Đơn hàng mới " + child.OrderCode,
+            if (input.PaymentMethod != "PAYOS" && ownerAccountId != buyerAccountId) await UserNotifications.AddAccountAsync(store, ownerAccountId, "ORDER_CREATED", "Đơn hàng mới " + child.OrderCode,
                 "Có đơn hàng mới đang chờ shop xác nhận.", "Order", child.Id, ct);
             children.Add(child);
         }
@@ -188,7 +188,7 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
             userVoucher.Status = usedCount + 1 >= voucher.PerUserLimit ? "USED" : "AVAILABLE"; userVoucher.UsedAt = now;
         }
         store.Set<OrderItem>().AddRange(lines);
-        store.Set<CartItem>().RemoveRange(cartItems);
+        if (input.PaymentMethod != "PAYOS") store.Set<CartItem>().RemoveRange(cartItems);
         await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return await CheckoutResultAsync(userId, order, ct);
     }
@@ -255,7 +255,8 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
     public async Task<PageResult<OrderSummaryDto>> OrdersAsync(Guid userId, CatalogQuery query, CancellationToken ct)
     {
         var (page, size) = CatalogService.Paging(query);
-        var source = store.Set<Order>().AsNoTracking().Where(x => x.UserId == userId);
+        var source = store.Set<Order>().AsNoTracking().Where(x => x.UserId == userId && x.Status != "AWAITING_PAYMENT"
+            && !(x.Status == "CANCELLED" && x.PaymentStatus == "UNPAID" && store.Set<Payment>().Any(p => p.OrderId == x.Id && p.PaymentMethod == "PAYOS")));
         if (query.CheckoutGroupId is not null) source = source.Where(x => x.CheckoutGroupId == query.CheckoutGroupId);
         if (query.Status is not null)
         {
@@ -315,7 +316,7 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
         await using var tx = await store.BeginTransactionAsync(ct);
         var order = await store.Set<Order>().SingleOrDefaultAsync(x => x.Id == id && x.UserId == userId, ct) ?? throw new BusinessException("Không tìm thấy đơn hàng", 404);
         if (order.Status == "CANCELLED") return;
-        if (order.Status != "PENDING" || order.PaymentStatus is not ("UNPAID" or "PAID")) throw new BusinessException("Đơn hàng không thể tự hủy ở trạng thái hiện tại", 409);
+        if (order.Status is not ("PENDING" or "AWAITING_PAYMENT") || order.PaymentStatus is not ("UNPAID" or "PAID")) throw new BusinessException("Đơn hàng không thể tự hủy ở trạng thái hiện tại", 409);
         var accountId = await store.Set<User>().Where(x => x.Id == userId).Select(x => x.AccountId).SingleAsync(ct);
         await ChangeAsync(order, "CANCELLED", accountId, false, ct, "Người mua đã hủy đơn với lý do: " + reason,
             "Bạn đã hủy đơn thành công với lý do: " + reason, "Khách hàng đã hủy đơn với lý do: " + reason);
@@ -350,10 +351,11 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
     public async Task<int> ExpireOneReservationAsync(CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
-        var order = await store.Set<Order>().Where(o => o.Status == "PENDING" && o.PaymentStatus == "UNPAID"
+        var order = await store.Set<Order>().Where(o => (o.Status == "PENDING" || o.Status == "AWAITING_PAYMENT") && o.PaymentStatus == "UNPAID"
             && store.Set<InventoryReservation>().Any(r => r.OrderId == o.Id && r.Status == "HELD" && r.ExpiresAt <= now))
             .OrderBy(o => o.CreatedAt).FirstOrDefaultAsync(ct);
         if (order is null) return 0;
+        if (order.Status == "AWAITING_PAYMENT") { await AbandonPayOsCheckoutAsync(order.UserId, order.Id, ct); return 1; }
         await ChangeAsync(order, "CANCELLED", null, false, ct);
         return 1;
     }
@@ -428,6 +430,7 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
             throw new BusinessException("Đơn PayOS cần được thanh toán trước khi xác nhận.",409);
         await using var tx = store.HasTransaction ? null : await store.BeginTransactionAsync(ct);
         var now = DateTimeOffset.UtcNow;
+        var paymentDraft = order.Status == "AWAITING_PAYMENT";
         if (status == "CANCELLED") await PrepareCancellationAsync(order, accountId, now, ct);
         if (status is "CANCELLED" or "COMPLETED")
         {
@@ -477,7 +480,7 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
         store.Set<OrderStatusHistory>().Add(new OrderStatusHistory { OrderId = order.Id, OldStatus = order.Status, NewStatus = status, ChangedByAccountId = accountId, Note = note ?? "", CreatedAt = now });
         order.Status = status;
         var label = status switch { "CONFIRMED" => "Đơn hàng của bạn đã được xác nhận.", "READY" => "Đơn hàng của bạn đã sẵn sàng giao.", "SHIPPING" => "Đơn hàng của bạn đang được giao.", "DELIVERED" => "Đã giao thành công. Bạn được bảo vệ quyền trả hàng trong 7 ngày.", "COMPLETED" => "Đơn hàng đã giao thành công và hoàn thành. Bạn có thể yêu cầu trả hàng trong 7 ngày từ lúc giao.", "CANCELLED" => "Đơn hàng của bạn đã được hủy.", _ => status };
-        await UserNotifications.AddAsync(store, order.UserId, "ORDER_STATUS", "Đơn hàng " + order.OrderCode, buyerMessage ?? label, "Order", order.Id, ct, sellerMessage);
+        if (!paymentDraft) await UserNotifications.AddAsync(store, order.UserId, "ORDER_STATUS", "Đơn hàng " + order.OrderCode, buyerMessage ?? label, "Order", order.Id, ct, sellerMessage);
         foreach (var seller in await store.Set<SellerOrder>().Where(x => x.OrderId == order.Id).ToListAsync(ct)) seller.Status = status;
         await store.SaveChangesAsync(ct);
         if (status == "COMPLETED" && order.PaymentStatus == "PAID") await finance.AccrueOrderAsync(order.Id, ct);

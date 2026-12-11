@@ -23,7 +23,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();
             var a=await f.Add("PAYOS-SHOP-A",0,"PAYOS",paid:false,earnings:false);var b=await f.Add("PAYOS-SHOP-B",0,"PAYOS",paid:false,earnings:false);
             var group=Guid.NewGuid();using var stop=new CancellationTokenSource();
-            foreach(var order in await db.Orders.ToArrayAsync()){order.Status="PENDING";order.CreatedAt=DateTimeOffset.UtcNow;order.DeliveredAt=null;order.CompletedAt=null;order.CheckoutGroupId=group;}
+            foreach(var order in await db.Orders.ToArrayAsync()){order.Status="AWAITING_PAYMENT";order.CreatedAt=DateTimeOffset.UtcNow;order.DeliveredAt=null;order.CompletedAt=null;order.CheckoutGroupId=group;}
             foreach(var shipment in await db.Shipments.ToArrayAsync()){shipment.Status="PENDING";shipment.DeliveredAt=null;shipment.TrackingCode="";}
             await db.SaveChangesAsync();db.ChangeTracker.Clear();long code=0;var creates=0;var received=0;var reference="bank-group-ref";var transactionAmount=0;
             var at=DateTimeOffset.UtcNow.AddSeconds(-1);at=at.AddTicks(-(at.Ticks%10));
@@ -36,7 +36,7 @@ public sealed partial class MarketplaceFinanceFlowTests
                 }
                 return new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new{code="00",data=new{id="group-link",orderCode=code,amount=200000,amountPaid=received,amountRemaining=Math.Max(0,200000-received),status=received>=200000?"PAID":"PENDING",transactions=new[]{new{reference,amount=transactionAmount==0?received:transactionAmount,transactionDateTime=at.ToString("O")}}}}))};
             }));
-            var client=new PayOsClient(http,PayOsClientTests.Config());var online=new OnlinePaymentService(f.Repo,f.Finance,[],f.Refunds);var payos=new PayOsCheckoutService(f.Repo,client,online);
+            var client=new PayOsClient(http,PayOsClientTests.Config());var online=new OnlinePaymentService(f.Repo,f.Finance,[],f.Refunds);var payos=new PayOsCheckoutService(f.Repo,client,online,TestOrders.Create(f.Repo,f.Config,f.Finance));
             if(interruptedCreation){
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>payos.BeginAsync(f.Buyer.Id,a.Order.Id,stop.Token));db.ChangeTracker.Clear();
                 Assert.All(await db.Payments.ToArrayAsync(),p=>Assert.Equal(code.ToString(),p.ProviderReference));
@@ -59,7 +59,7 @@ public sealed partial class MarketplaceFinanceFlowTests
                 await Assert.ThrowsAsync<BusinessException>(()=>payos.NotifyAsync(Webhook("not-in-provider-history",200000),default));db.ChangeTracker.Clear();Assert.All(await db.Payments.ToArrayAsync(),p=>Assert.Equal("PENDING",p.Status));
                 async Task ConcurrentWebhook(){
                     await using var other=new ApplicationDbContext(options);var separate=new Fixture(other);
-                    var service=new PayOsCheckoutService(separate.Repo,client,new OnlinePaymentService(separate.Repo,separate.Finance,[],separate.Refunds));
+                    var service=new PayOsCheckoutService(separate.Repo,client,new OnlinePaymentService(separate.Repo,separate.Finance,[],separate.Refunds),TestOrders.Create(separate.Repo,separate.Config,separate.Finance));
                     try{await service.NotifyAsync(Webhook(reference,received),default);}catch(Exception ex)when(DatabaseConflicts.IsConcurrency(ex)){ }
                 }
                 await Task.WhenAll(ConcurrentWebhook(),ConcurrentWebhook());db.ChangeTracker.Clear();
@@ -69,6 +69,7 @@ public sealed partial class MarketplaceFinanceFlowTests
                 await payos.RefreshAsync(f.Buyer.Id,a.Order.Id,default);db.ChangeTracker.Clear();
             }
             var paid=await payos.ReadAsync(f.Buyer.Id,a.Order.Id,default);Assert.Equal("PAID",paid.Status);Assert.False(paid.CanPay);
+            Assert.All(await db.Orders.ToArrayAsync(),o=>Assert.Equal(cancelChild&&o.Id==b.Order.Id?"CANCELLED":"PENDING",o.Status));
             await payos.RefreshAsync(f.Buyer.Id,b.Order.Id,default);db.ChangeTracker.Clear();
             Assert.Equal(2,await db.PaymentTransactions.CountAsync(t=>t.Provider=="PAYOS"&&t.Status=="SUCCESS"));
             Assert.All(await db.PaymentTransactions.Where(t=>t.Provider=="PAYOS"&&t.Status=="SUCCESS").ToArrayAsync(),t=>Assert.Equal("bank-group-ref",t.TransactionCode));

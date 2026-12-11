@@ -22,6 +22,8 @@ public sealed class SellerReadTests
     {
         EnvironmentBootstrap.Load();
         var connection = Environment.GetEnvironmentVariable("ConnectionStrings__Default") ?? throw new InvalidOperationException("Configure test PostgreSQL connection.");
+        if (new NpgsqlConnectionStringBuilder(connection).Host is not ("127.0.0.1" or "localhost" or "::1"))
+            throw new InvalidOperationException("Seller read tests require an isolated local PostgreSQL connection.");
         var database = "bcobca_test_seller_" + Guid.NewGuid().ToString("N");
         await using var admin = new NpgsqlConnection(connection);
         await admin.OpenAsync();
