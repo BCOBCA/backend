@@ -189,7 +189,8 @@ public sealed class StoreSplitCheckoutFlowTests
                 await TestOrders.ReloadSettlementsAsync(db);
                 await refunds.SetRefundStatusAsync(owner.User.AccountId, refund, new("APPROVED"), default);
                 await TestOrders.ReloadSettlementsAsync(db);
-                await refunds.SetRefundStatusAsync(owner.User.AccountId, refund, new("COMPLETED", "SPLIT-REFUND", true), default);
+                await refunds.SetRefundStatusAsync(owner.User.AccountId, refund, new("COMPLETED", "", true), default);
+                Assert.Equal(UserWalletRefunds.Reference(refund), (await db.Refunds.SingleAsync(x => x.Id == refund)).ProviderRefundCode);
                 Assert.Equal("REFUNDED", (await service.OrderAsync(buyer.User.Id, childIds[0], default)).Status);
                 Assert.Equal("PENDING", (await service.OrderAsync(buyer.User.Id, childIds[2], default)).Status);
                 var discountedOrderId = await db.OrderVoucherApplications.Where(x => childIds.Contains(x.OrderId) && x.VoucherId == voucher.Id).Select(x => x.OrderId).SingleAsync();

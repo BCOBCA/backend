@@ -351,11 +351,14 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
     public async Task<int> ExpireOneReservationAsync(CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
+        var qrDeadline = now.AddMinutes(-15);
         var order = await store.Set<Order>().Where(o => (o.Status == "PENDING" || o.Status == "AWAITING_PAYMENT") && o.PaymentStatus == "UNPAID"
-            && store.Set<InventoryReservation>().Any(r => r.OrderId == o.Id && r.Status == "HELD" && r.ExpiresAt <= now))
+            && (o.CreatedAt <= qrDeadline && store.Set<Payment>().Any(p => p.OrderId == o.Id && p.PaymentMethod == "PAYOS")
+                || store.Set<InventoryReservation>().Any(r => r.OrderId == o.Id && r.Status == "HELD" && r.ExpiresAt <= now)))
             .OrderBy(o => o.CreatedAt).FirstOrDefaultAsync(ct);
         if (order is null) return 0;
-        if (order.Status == "AWAITING_PAYMENT") { await AbandonPayOsCheckoutAsync(order.UserId, order.Id, ct); return 1; }
+        if (order.Status == "AWAITING_PAYMENT" || await store.Set<Payment>().AnyAsync(p => p.OrderId == order.Id && p.PaymentMethod == "PAYOS", ct))
+        { await AbandonPayOsCheckoutAsync(order.UserId, order.Id, ct); return 1; }
         await ChangeAsync(order, "CANCELLED", null, false, ct);
         return 1;
     }

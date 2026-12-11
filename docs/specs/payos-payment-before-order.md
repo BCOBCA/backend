@@ -8,6 +8,8 @@
 - Exiting or QR expiry cancels all unpaid drafts, releases stock/voucher holds, keeps the cart and returns to checkout. Late verified payments to cancelled drafts follow existing refunds, never revive the order.
 - QR creation errors are retryable without duplicate drafts. Display data stays in query memory; reload recovers the original provider checkout, never silently creates a second payment reference.
 - COD and wallet remain unchanged. Partial/excess payments retain existing verification/review handling.
+- Re-entering checkout explicitly recovers orphaned unpaid QR drafts before fetching cart/voucher preview. Authenticated POST `/api/orders/payment-drafts/recover` is owner-scoped and idempotent; it cancels only unpaid draft groups, including legacy pending QR checkouts. Paid voucher usages remain consumed. The frontend must not repeat recovery on focus/reconnect or while displaying QR.
+- The expiry worker also checks the QR's 15-minute deadline even when inventory reservation rows are missing or already released. Recovery and capture share the existing root-payment lock; late money follows the existing refund rules.
 
 ## Plan and tasks
 1. Backend regression: draft/cart/list visibility, promotion after capture, expiry/abandon, replay and late callbacks. Add draft lifecycle and owner-only abandon endpoint using existing cancellation rules and payment lock.

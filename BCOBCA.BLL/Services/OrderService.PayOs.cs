@@ -6,6 +6,17 @@ namespace BCOBCA.BLL.Services;
 
 public sealed partial class OrderService
 {
+    public async Task RecoverPayOsDraftsAsync(Guid userId, CancellationToken ct)
+    {
+        // Entering a fresh checkout supersedes older unpaid QR attempts, including other devices.
+        var pending = await store.Set<Order>().AsNoTracking().Where(o => o.UserId == userId
+            && (o.Status == "AWAITING_PAYMENT" || o.Status == "PENDING") && o.PaymentStatus == "UNPAID"
+            && store.Set<Payment>().Any(p => p.OrderId == o.Id && p.PaymentMethod == "PAYOS" && p.PaidAt == null))
+            .OrderBy(o => o.CreatedAt).ThenBy(o => o.Id).Select(o => new { o.Id, o.CheckoutGroupId }).ToArrayAsync(ct);
+        foreach (var group in pending.GroupBy(o => o.CheckoutGroupId ?? o.Id))
+            await AbandonPayOsCheckoutAsync(userId, group.First().Id, ct);
+    }
+
     public async Task AbandonPayOsCheckoutAsync(Guid userId, Guid orderId, CancellationToken ct)
     {
         await using var tx = store.HasTransaction ? null : await store.BeginTransactionAsync(ct);
@@ -22,7 +33,8 @@ public sealed partial class OrderService
         var ids = drafts.Select(o => o.Id).ToArray();
         if (await store.Set<Payment>().AnyAsync(p => ids.Contains(p.OrderId) && (p.PaymentMethod != "PAYOS" || p.PaidAt != null), ct))
         { if (tx is not null) await tx.CommitAsync(ct); return; }
-        foreach (var draft in await store.Set<Order>().Where(o => ids.Contains(o.Id) && o.Status == "AWAITING_PAYMENT").ToArrayAsync(ct))
+        foreach (var draft in await store.Set<Order>().Where(o => ids.Contains(o.Id) && o.PaymentStatus == "UNPAID"
+            && (o.Status == "AWAITING_PAYMENT" || o.Status == "PENDING")).ToArrayAsync(ct))
             await ChangeAsync(draft, "CANCELLED", null, false, ct, "Chưa thanh toán QR; kết thúc phiên đặt hàng.");
         if (tx is not null) await tx.CommitAsync(ct);
     }

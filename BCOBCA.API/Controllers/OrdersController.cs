@@ -27,6 +27,12 @@ public sealed class OrdersController(IOrderService orders, IAuthService auth) : 
     }
     [HttpPost("orders/preview")]
     public async Task<IActionResult> Preview(CheckoutPreviewRequest input, CancellationToken ct) => Ok(ApiResponse<CheckoutPreviewDto>.Ok(await orders.PreviewAsync(await UserId(ct), input, ct)));
+    [HttpPost("orders/payment-drafts/recover")]
+    public async Task<IActionResult> RecoverPaymentDrafts(CancellationToken ct)
+    {
+        await orders.RecoverPayOsDraftsAsync(await UserId(ct), ct);
+        return Ok(ApiResponse<object>.Ok(new { }));
+    }
     [HttpGet("orders")]
     public async Task<IActionResult> Orders([FromQuery] CatalogQuery query, CancellationToken ct) => Ok(ApiResponse<PageResult<OrderSummaryDto>>.Ok(await orders.OrdersAsync(await UserId(ct), query, ct)));
     [HttpGet("orders/{id:guid}")]

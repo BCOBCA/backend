@@ -66,3 +66,13 @@ Live investigation: merchant `confirm-webhook` returned HTTP 200/code `00` for c
 - Tests cover multi-shop capture, retained/edited cart, abandon/replay/ownership, expiry, late callbacks and cancelled-child refunds. SellerReadTests now rejects non-loopback database connections after an older test loaded hosted configuration; its temporary test database cleanup completed, and the test passed with the explicit local connection.
 
 Final local validation: 39 backend PayOS/cancellation/wallet/seller cases passed. Frontend full suite 733/733 passed, then focused final label/navigation checks passed. TypeScript, source lint, web export and synthetic browser QR states passed. No deployment for this change.
+
+
+## Recover voucher holds after lost login / abandoned QR
+- Root cause: an expired login clears frontend query state and prevents authenticated abandon; APPLIED voucher usage remains held until backend expiry, so a new checkout could not reuse it.
+- Owner POST /api/orders/payment-drafts/recover closes unpaid QR groups (AWAITING_PAYMENT and legacy PENDING) with the existing root-payment lock/cancellation flow. It restores voucher usages/owned availability only after all beneficiaries cancel. Paid usages and other users remain protected; late funds retain existing refunds.
+- Checkout runs recovery once per entry/user before cart and voucher preview; it blocks placement until recovery succeeds and invalidates held cart/voucher data. Focus/reconnect never restart recovery. No schema migration or new dependency; deploy backend before frontend.
+- Expiry now also uses the 15-minute QR deadline without requiring HELD inventory rows. Local regression covers missing holds, multi-child vouchers, retry/reuse, real paid usage and owner scope.
+- Synthetic browser: RECOVERING has no cart/preview reads; recovery completes before VOUCHER AVAILABLE. Focus/reconnect keeps recovery at one call. No real payments or hosted database tests.
+
+Final recovery validation: 46 backend PayOS/voucher/store-split cases and 735 frontend tests passed; TypeScript, targeted lint, web export and the real-query synthetic browser flow passed. Updated the older store-split refund test to use the existing wallet refund reference contract rather than a bank reference; no refund implementation change. No deployment.
