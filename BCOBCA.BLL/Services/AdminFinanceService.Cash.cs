@@ -14,7 +14,7 @@ public sealed partial class AdminFinanceService
                      join order in store.Set<Order>() on payment.OrderId equals order.Id
                      join batch in store.Set<CarrierReconciliation>() on r.ReconciliationId equals batch.Id into batches
                      from batch in batches.DefaultIfEmpty()
-                     where r.CashAmount>0
+                     where r.CashAmount>0 && r.OnlineBankReceiptId==null
                      select new FinanceRecordDto{
             Id=r.Id,
             Type=r.Source=="COD"?"COD_RECEIPT":"ONLINE_RECEIPT",
@@ -31,6 +31,9 @@ public sealed partial class AdminFinanceService
             Direction="IN",
             PaymentMethod=r.Source=="COD"?"BANK_TRANSFER":payment.PaymentMethod,
             CreatedAt=r.ReceivedAt,Category="CASH"};
+        var onlineBank = from receipt in store.Set<OnlineBankReceipt>() join payment in store.Set<Payment>() on receipt.PaymentId equals payment.Id
+                         join order in store.Set<Order>() on payment.OrderId equals order.Id
+                         select new FinanceRecordDto { Id=receipt.Id,Type="ONLINE_RECEIPT",Code=order.OrderCode,OrderId=order.Id,StoreId=null,StoreName="Thanh toán PayOS",Amount=receipt.Amount,FeeAmount=0m,SecondaryAmount=0m,Status="CONFIRMED",Reference=receipt.BankReference,Reason="Giao dịch ngân hàng đã xác minh; bao gồm tiền chưa phân bổ và không cộng lại doanh thu sàn.",Direction="IN",PaymentMethod=receipt.Provider,CreatedAt=receipt.PostedAt,Category="CASH" };
         var withdrawals=from w in store.Set<ShopWithdrawal>()
                         where w.Status=="PAID"&&w.CompletedAt!=null&&(w.ActualCashAmount??w.Amount)>0
                         select new FinanceRecordDto{
@@ -162,7 +165,7 @@ public sealed partial class AdminFinanceService
         var periodReceipts=BCOBCA.BLL.Common.CarrierPeriodCashRules.CodReceipts(store).Select(t=>new FinanceRecordDto{
             Id=t.Id,Type="COD_RECEIPT",Code=t.Code,OrderId=null,StoreId=null,StoreName="GHN",Amount=t.Amount,FeeAmount=0m,SecondaryAmount=0m,Status="CONFIRMED",Reference=t.BankReference,
             Reason=t.Note,Direction="IN",PaymentMethod="BANK_TRANSFER",CreatedAt=t.ReceivedAt!.Value,Category="CASH"});
-        return receipts.Concat(periodReceipts).Concat(withdrawals).Concat(feePayments).Concat(legacyFees).Concat(refunds).Concat(affiliate).Concat(compensation).Concat(legacyShop);
+        return receipts.Concat(onlineBank).Concat(periodReceipts).Concat(withdrawals).Concat(feePayments).Concat(legacyFees).Concat(refunds).Concat(affiliate).Concat(compensation).Concat(legacyShop);
     }
 
     public async Task<FinanceCashSummary> CashSummaryAsync(Guid actor,FinancePeriod query,CancellationToken ct)

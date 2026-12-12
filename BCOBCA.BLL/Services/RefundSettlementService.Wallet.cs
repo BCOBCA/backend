@@ -19,7 +19,7 @@ public sealed partial class RefundSettlementService
         {
             if (refund.Status != "APPROVED" || refund.ReturnStage != "APPROVED_REFUND") throw new BusinessException("Hồ sơ chưa đủ điều kiện hoàn tiền vào ví.",409);
             var orderId = await store.Set<Payment>().Where(p => p.Id == refund.PaymentId).Select(p => p.OrderId).SingleAsync(ct);
-            if (await store.Set<OrderComplaint>().AnyAsync(c => c.OrderId == orderId && c.Status != "RESOLVED" && c.Status != "REJECTED",ct)) throw new BusinessException("Cần admin kết luận khiếu nại đang mở trước khi hoàn tiền.",409);
+            if (refund.Mode != "UNALLOCATED_PAYMENT" && await store.Set<OrderComplaint>().AnyAsync(c => c.OrderId == orderId && c.Status != "RESOLVED" && c.Status != "REJECTED",ct)) throw new BusinessException("Cần admin kết luận khiếu nại đang mở trước khi hoàn tiền.",409);
         }
         await SetRefundStatusAsync(accountId,id,new("COMPLETED","",refund.RestockReturnedItems,input.Reason.Trim()),ct);
         if (tx != null) await tx.CommitAsync(ct);

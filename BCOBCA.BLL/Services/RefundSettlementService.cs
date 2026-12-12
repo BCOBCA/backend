@@ -57,6 +57,10 @@ public sealed partial class RefundSettlementService(ICommerceStore store) : IRef
         var refund = await store.Set<Refund>().SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw new BusinessException("Không tìm thấy yêu cầu hoàn tiền", 404);
         if (input.Status == "COMPLETED" && refund.Mode != "LEGACY_FULL") input = input with { RestockReturnedItems = refund.RestockReturnedItems };
         if (refund.Mode != "LEGACY_FULL" && (string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 2000)) throw new BusinessException("Cần lý do xử lý hoàn tiền.");
+        if (refund.Mode == "UNALLOCATED_PAYMENT")
+        {
+            await HandleUnallocatedAsync(accountId,refund,input,ct);await store.SaveChangesAsync(ct);if(tx!=null)await tx.CommitAsync(ct);return;
+        }
         if (input.Status == "COMPLETED" && refund.Destination == "USER_WALLET")
         {
             var reference = UserWalletRefunds.Reference(refund.Id);
@@ -96,18 +100,19 @@ public sealed partial class RefundSettlementService(ICommerceStore store) : IRef
             await RefundMoneyRules.LockPaymentAsync(store,refund.Id,ct);
             var payment = await store.Set<Payment>().SingleAsync(x => x.Id == refund.PaymentId, ct);
             var order = await store.Set<Order>().SingleAsync(x => x.Id == payment.OrderId, ct);
+            var preDelivery = refund.Mode == PreDeliveryIncidents.RefundMode && await PreDeliveryIncidents.VerifiedAsync(store,order,ct);
             if(payment.PaymentMethod=="COD"&&!await CarrierCollectionRules.EarnedPayments(store).AnyAsync(e=>e.Payment.Id==payment.Id,ct))
                 throw new BusinessException("Cần xác minh số tiền COD thực thu trước khi xác nhận hoàn tiền.",409);
             if(order.FinanceReviewRequired&&!RefundMoneyRules.ShippingOnly(refund))throw new BusinessException("Cần rà soát phân bổ trợ giá gốc của đơn cũ trước khi xác nhận hoàn tiền.",409);
-            if ((!RefundMoneyRules.ShippingOnly(refund)&&(payment.Status is not ("PAID" or "PARTIALLY_REFUNDED") || order.Status is not ("DELIVERED" or "COMPLETED" or "RETURNED" or "CANCELLED")))
+            if ((!RefundMoneyRules.ShippingOnly(refund)&&(payment.Status is not ("PAID" or "PARTIALLY_REFUNDED") || !preDelivery && order.Status is not ("DELIVERED" or "COMPLETED" or "RETURNED" or "CANCELLED")))
                 ||RefundMoneyRules.ShippingOnly(refund)&&payment.Status is not("PAID" or "PARTIALLY_REFUNDED" or "REFUNDED")
                 || order.Status=="CANCELLED"&&refund.Mode!="CANCELLATION"&&!RefundMoneyRules.ShippingOnly(refund)
                 || refund.Amount > payment.Amount || refund.Mode == "RETURN_REFUND" && refund.ReturnReceivedAt == null) throw new BusinessException("Giao dịch hoàn tiền không khớp", 409);
             var executedAt=(input.ExecutedAt??DateTimeOffset.UtcNow).ToUniversalTime();executedAt=executedAt.AddTicks(-(executedAt.Ticks%10));
             if(executedAt.Year<2000||executedAt>DateTimeOffset.UtcNow.AddMinutes(5)||payment.PaidAt!=null&&executedAt<payment.PaidAt)throw new BusinessException("Thời điểm hoàn tiền thực tế không hợp lệ.",409);
-            var refunded = await store.Set<Refund>().Where(r => r.PaymentId == payment.Id && r.Mode!="RETURN_FEE_REFUND"&&r.Status == "COMPLETED").SumAsync(r => r.Amount,ct);
+            var refunded = await store.Set<Refund>().Where(r => r.PaymentId == payment.Id && r.OnlineBankReceiptId == null && r.Mode!="RETURN_FEE_REFUND"&&r.Status == "COMPLETED").SumAsync(r => r.Amount,ct);
             if (refund.Mode!="RETURN_FEE_REFUND"&&refunded+refund.Amount > payment.Amount) throw new BusinessException("Tổng hoàn tiền vượt thanh toán.",409);
-            var alreadyReimbursed=await store.Set<Refund>().Where(r=>r.PaymentId==payment.Id&&r.Status=="COMPLETED").SumAsync(r=>r.Amount-r.ShippingDeductionAmount,ct);
+            var alreadyReimbursed=await store.Set<Refund>().Where(r=>r.PaymentId==payment.Id&&r.OnlineBankReceiptId==null&&r.Status=="COMPLETED").SumAsync(r=>r.Amount-r.ShippingDeductionAmount,ct);
             if(alreadyReimbursed+RefundMoneyRules.CustomerAmount(refund)>payment.Amount)throw new BusinessException("Tổng tiền hoàn cho khách vượt thanh toán gốc.",409);
             if(input.RestockReturnedItems&&(RefundMoneyRules.ShippingOnly(refund)||refund.Mode!="LEGACY_FULL"&&refund.ReturnReceivedAt==null))throw new BusinessException("Chỉ nhập kho hàng hóa đã xác minh nhận hoàn.",409);
             await ShippingChargeRules.ValidateRefundDeductionAsync(store,refund,ct);

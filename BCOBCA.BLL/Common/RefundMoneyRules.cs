@@ -18,7 +18,7 @@ public static class RefundMoneyRules
     {
         if(!store.HasTransaction)throw new InvalidOperationException("Refund reservation requires a transaction.");
         await LockPaymentByIdAsync(store,payment.Id,ct);
-        var rows=await store.Set<Refund>().Where(r=>r.PaymentId==payment.Id&&r.Mode!="RETURN_FEE_REFUND"&&(r.Status=="PENDING"||r.Status=="APPROVED"||r.Status=="COMPLETED")).ToArrayAsync(ct);
+        var rows=await store.Set<Refund>().Where(r=>r.PaymentId==payment.Id&&r.OnlineBankReceiptId==null&&r.Mode!="RETURN_FEE_REFUND"&&(r.Status=="PENDING"||r.Status=="APPROVED"||r.Status=="COMPLETED")).ToArrayAsync(ct);
         var remaining=payment.Amount-rows.Sum(r=>r.Amount);
         if(remaining<0)throw new BusinessException("Các khoản hoàn đã ghi nhận vượt thanh toán; cần đối chiếu dữ liệu gốc.",409);
         var shipping=Math.Max(0,order.ShippingFee-order.ShippingDiscountAmount);
@@ -42,7 +42,7 @@ public static class RefundMoneyRules
 
     public static async Task RequireCapacityAsync(ICommerceStore store,Refund current,Payment payment,CancellationToken ct)
     {
-        var previous=store.Set<Refund>().Where(r=>r.PaymentId==payment.Id&&r.Id!=current.Id&&r.Status=="COMPLETED");
+        var previous=store.Set<Refund>().Where(r=>r.PaymentId==payment.Id&&r.OnlineBankReceiptId==null&&r.Id!=current.Id&&r.Status=="COMPLETED");
         var gross=await previous.Where(r=>r.Mode!="RETURN_FEE_REFUND").SumAsync(r=>r.Amount,ct);
         var cash=await previous.SumAsync(r=>r.Amount-r.ShippingDeductionAmount,ct);
         if(current.Mode!="RETURN_FEE_REFUND"&&gross+current.Amount>payment.Amount||cash+CustomerAmount(current)>payment.Amount)
@@ -51,7 +51,7 @@ public static class RefundMoneyRules
 
     public static async Task RequireNoOtherExecutionAsync(ICommerceStore store,Guid paymentId,Guid currentId,CancellationToken ct)
     {
-        var others=await store.Set<Refund>().Where(r=>r.PaymentId==paymentId&&r.Id!=currentId&&r.Status=="APPROVED").Select(r=>r.Id).ToArrayAsync(ct);
+        var others=await store.Set<Refund>().Where(r=>r.PaymentId==paymentId&&r.OnlineBankReceiptId==null&&r.Id!=currentId&&r.Status=="APPROVED").Select(r=>r.Id).ToArrayAsync(ct);
         if(await store.Set<MarketplaceTransfer>().AnyAsync(t=>t.SubjectType=="REFUND"&&others.Contains(t.SubjectId)&&t.Status!="VERIFIED_FAILED",ct))
             throw new BusinessException("Đang thực hiện khoản hoàn khác của cùng thanh toán; cần đối soát kết quả trước.",409);
         foreach(var other in others)

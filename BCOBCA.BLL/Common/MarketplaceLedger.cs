@@ -40,7 +40,7 @@ public static class MarketplaceLedger
         select payment.OrderId;
     public static IQueryable<Guid> AfterSalesDisputedOrderIds(ICommerceStore store) =>
         (from refund in store.Set<Refund>() join payment in store.Set<Payment>() on refund.PaymentId equals payment.Id
-         where refund.Status == "PENDING" || refund.Status == "APPROVED" select payment.OrderId)
+         where refund.OnlineBankReceiptId == null && (refund.Status == "PENDING" || refund.Status == "APPROVED") select payment.OrderId)
         .Concat(store.Set<OrderComplaint>().Where(c => c.Status != "RESOLVED" && c.Status != "REJECTED").Select(c => c.OrderId))
         .Concat(from claim in store.Set<CarrierCompensation>() join shipment in store.Set<Shipment>() on claim.ShipmentId equals shipment.Id
                 where claim.Status=="OPEN" select shipment.OrderId);

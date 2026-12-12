@@ -11,7 +11,9 @@ public sealed partial class GhnFulfillmentService(ICommerceStore store, GhnQuote
 {
     public async Task CallbackAsync(GhnCallback input, CancellationToken ct)
     {
-        await ApplyCallbackAsync(input,ct);
+        if(string.IsNullOrWhiteSpace(input.OrderCode)||input.OrderCode.Length>100||input.ShopID<=0)throw new BusinessException("Callback GHN không hợp lệ.",400);
+        var verified=NeedsDetail(input.Status)?await client.ShipmentStateAsync(input.ShopID,input.OrderCode,ct):null;
+        await ApplyCallbackAsync(input,ct,verified);
         if((input.Type?.ToLowerInvariant() is "switch_status" or "update_fee")
             &&(input.Status is "delivery_fail" or "return" or "returning" or "returned" or "lost" or "damage" or "scrap" or "cancel"))
             await TrySyncFailedFeesAsync(input,ct);
@@ -22,18 +24,20 @@ public sealed partial class GhnFulfillmentService(ICommerceStore store, GhnQuote
         }
     }
 
-    private async Task ApplyCallbackAsync(GhnCallback input, CancellationToken ct)
+    private static bool NeedsDetail(string status)=>status is "delivered" or "returned" or "lost" or "damage" or "scrap" or "exception";
+    private async Task ApplyCallbackAsync(GhnCallback input, CancellationToken ct,GhnOrderState? verifiedState=null)
     {
         if (string.IsNullOrWhiteSpace(input.OrderCode) || input.OrderCode.Length > 100 || input.ShopID <= 0
             || string.IsNullOrWhiteSpace(input.Status) || input.Time == default || input.Time > DateTimeOffset.UtcNow.AddMinutes(5)) throw new BusinessException("Callback GHN không hợp lệ", 400);
-        input = input with { Time = input.Time.ToUniversalTime() };
+        input = input with { Time = (verifiedState?.UpdatedAt??input.Time).ToUniversalTime() };
         var type = input.Type?.ToLowerInvariant();
         if (type is not ("create" or "switch_status" or "cod")) return;
         var label = GhnLifecycleRules.Label(input.Status);
         await using var tx = await store.BeginTransactionAsync(ct);
         var shipment = await store.Set<Shipment>().SingleOrDefaultAsync(s => s.Carrier == "GHN" && s.TrackingCode == input.OrderCode && s.GhnShopId == input.ShopID, ct);
         if (shipment is null) throw new BusinessException("Vận đơn chưa sẵn sàng nhận trạng thái. Vui lòng gửi lại.", 409);
-        var order = await store.Set<Order>().SingleAsync(o => o.Id == shipment.OrderId, ct);
+        await store.ReloadAsync(shipment,ct);
+        var order = await store.Set<Order>().SingleAsync(o => o.Id == shipment.OrderId, ct);await store.ReloadAsync(order,ct);
         var oldOrderStatus = order.Status;
         if (!string.IsNullOrEmpty(input.ClientOrderCode) && input.ClientOrderCode != order.OrderCode) throw new BusinessException("Mã đơn GHN không khớp", 400);
         if (input.Status is not ("delivered" or "returned" or "lost" or "damage" or "scrap") && await store.Set<ShipmentEvent>().AnyAsync(e => e.ShipmentId == shipment.Id && e.Type == type && e.OccurredAt == input.Time, ct)) return;
@@ -41,9 +45,9 @@ public sealed partial class GhnFulfillmentService(ICommerceStore store, GhnQuote
         var collected = false;
         var previousCollected = shipment.CollectedCodAmount;
         var verifiedTime = input.Time;
-        if (input.Status is "delivered" or "returned" or "lost" or "damage" or "scrap")
+        if (input.Status is "delivered" or "returned" or "lost" or "damage" or "scrap" or "exception")
         {
-            var verified = await client.ShipmentStateAsync(input.ShopID, input.OrderCode, ct);
+            var verified = verifiedState??throw new BusinessException("Cần xác minh chi tiết GHN trước khi cập nhật kết quả giao nhận.",503);
             if (verified.Status != input.Status) throw new BusinessException("Trạng thái chưa khớp xác nhận thực tế của GHN", 409);
             // Callback Time is caller input. Use GHN's authenticated detail timestamp,
             // or conservatively start protection now if that field is unavailable.

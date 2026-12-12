@@ -31,6 +31,8 @@ public sealed class PlatformReceiptConfiguration : IEntityTypeConfiguration<Plat
         b.HasIndex(x => x.Reference).IsUnique();b.HasIndex(x => new { x.PaymentId,x.ReceivedAt });
         b.HasOne<Payment>().WithMany().HasForeignKey(x => x.PaymentId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<CarrierReconciliation>().WithMany().HasForeignKey(x => x.ReconciliationId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne<OnlineBankReceipt>().WithMany().HasForeignKey(x => x.OnlineBankReceiptId).OnDelete(DeleteBehavior.Restrict);
+        b.HasIndex(x => new { x.OnlineBankReceiptId,x.PaymentId }).IsUnique().HasFilter("\"OnlineBankReceiptId\" IS NOT NULL");
         b.HasOne<Account>().WithMany().HasForeignKey(x => x.ActorAccountId).OnDelete(DeleteBehavior.Restrict);
     }
 }

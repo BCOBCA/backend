@@ -16,7 +16,7 @@ internal static class FinancePeriodGuard
     {
         [typeof(ShippingChargeEvent)]="OccurredAt",[typeof(ShopLedgerEntry)]="CreatedAt",[typeof(PlatformReceipt)]="ReceivedAt",
         [typeof(CarrierCodCollection)]="CollectedAt",[typeof(AffiliateWalletTransaction)]="CreatedAt",
-        [typeof(UserWalletTransaction)]="CreatedAt",[typeof(AffiliateWalletTransfer)]="CreatedAt",
+        [typeof(UserWalletTransaction)]="CreatedAt",[typeof(AffiliateWalletTransfer)]="CreatedAt",[typeof(OnlineBankReceipt)]="PostedAt",
         [typeof(SettlementRefundAllocation)]="CreatedAt",[typeof(SellerSettlementRecovery)]="CreatedAt",
         [typeof(CarrierChargeAllocation)]="OccurredAt",[typeof(CarrierFeePayment)]="PaidAt",[typeof(PlatformWalletEntry)]="CreatedAt",[typeof(PlatformWalletCashReceipt)]="CreatedAt"
     };

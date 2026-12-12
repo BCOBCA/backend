@@ -105,7 +105,7 @@ public sealed class SellerWalletService(ICommerceStore store) : ISellerWalletSer
                      join delivery in deliveries on order.Id equals delivery.OrderId into deliveryGroup
                      from delivery in deliveryGroup.DefaultIfEmpty()
                      let delivered = delivery.At ?? order.DeliveredAt ?? order.CompletedAt
-                     where orderId == null || order.Id == orderId
+                     where refund.OnlineBankReceiptId == null && (orderId == null || order.Id == orderId)
                      select new { refund.Id, OrderId = order.Id, order.OrderCode, refund.Amount, refund.Reason, refund.Status, refund.CreatedAt,
                          DeliveredAt = delivered, refund.CompletedAt };
         if (query.Status is not null and not "ALL") source = source.Where(r => r.Status == query.Status);

@@ -34,7 +34,11 @@ public sealed partial class MarketplaceFinanceFlowTests
                     var data=JsonSerializer.SerializeToElement(new{orderCode=code,amount=200000,currency="VND",paymentLinkId="group-link",status="PENDING",checkoutUrl="https://pay.payos.vn/web/group-link",qrCode="bank-group-qr",description="GROUP",bin="970422",accountNumber="123",accountName="TEST"});
                     return new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new{code="00",data,signature=PayOsClientTests.Signature(data)}))};
                 }
-                return new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new{code="00",data=new{id="group-link",orderCode=code,amount=200000,amountPaid=received,amountRemaining=Math.Max(0,200000-received),status=received>=200000?"PAID":"PENDING",transactions=new[]{new{reference,amount=transactionAmount==0?received:transactionAmount,transactionDateTime=at.ToString("O")}}}}))};
+                var transfers=new List<object>();
+                if(received>=30000)transfers.Add(new{reference="partial-bank-transfer",amount=30000,transactionDateTime=at.AddSeconds(-1).ToString("O")});
+                if(received>=200000)transfers.Add(new{reference="bank-group-ref",amount=170000,transactionDateTime=at.ToString("O")});
+                if(received>200000)transfers.Add(new{reference="extra-bank-transfer",amount=received-200000,transactionDateTime=at.AddSeconds(1).ToString("O")});
+                return new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new{code="00",data=new{id="group-link",orderCode=code,amount=200000,amountPaid=received,amountRemaining=Math.Max(0,200000-received),status=received>=200000?"PAID":"PENDING",transactions=transfers}}))};
             }));
             var client=new PayOsClient(http,PayOsClientTests.Config());var online=new OnlinePaymentService(f.Repo,f.Finance,[],f.Refunds);var payos=new PayOsCheckoutService(f.Repo,client,online,TestOrders.Create(f.Repo,f.Config,f.Finance));
             if(interruptedCreation){
@@ -60,10 +64,10 @@ public sealed partial class MarketplaceFinanceFlowTests
                 async Task ConcurrentWebhook(){
                     await using var other=new ApplicationDbContext(options);var separate=new Fixture(other);
                     var service=new PayOsCheckoutService(separate.Repo,client,new OnlinePaymentService(separate.Repo,separate.Finance,[],separate.Refunds),TestOrders.Create(separate.Repo,separate.Config,separate.Finance));
-                    try{await service.NotifyAsync(Webhook(reference,received),default);}catch(Exception ex)when(DatabaseConflicts.IsConcurrency(ex)){ }
+                    try{await service.NotifyAsync(Webhook(reference,170000),default);}catch(Exception ex)when(DatabaseConflicts.IsConcurrency(ex)){ }
                 }
                 await Task.WhenAll(ConcurrentWebhook(),ConcurrentWebhook());db.ChangeTracker.Clear();
-                await payos.NotifyAsync(Webhook(reference,received),default);db.ChangeTracker.Clear();
+                await payos.NotifyAsync(Webhook(reference,170000),default);db.ChangeTracker.Clear();
             }
             else{
                 await payos.RefreshAsync(f.Buyer.Id,a.Order.Id,default);db.ChangeTracker.Clear();
@@ -74,13 +78,13 @@ public sealed partial class MarketplaceFinanceFlowTests
             Assert.Equal(2,await db.PaymentTransactions.CountAsync(t=>t.Provider=="PAYOS"&&t.Status=="SUCCESS"));
             Assert.All(await db.PaymentTransactions.Where(t=>t.Provider=="PAYOS"&&t.Status=="SUCCESS").ToArrayAsync(),t=>Assert.Equal("bank-group-ref",t.TransactionCode));
             Assert.Equal(cancelChild?100000:0,await db.Set<UserWalletTransaction>().Where(t=>t.Type=="REFUND_CREDIT").SumAsync(t=>t.Amount));
-            Assert.Empty(await db.Set<PlatformReceipt>().ToArrayAsync());Assert.Empty(await db.SellerSettlements.ToArrayAsync());
+            Assert.Equal(200000m,await db.Set<PlatformReceipt>().Where(r=>r.OnlineBankReceiptId!=null).SumAsync(r=>r.Amount));Assert.Empty(await db.SellerSettlements.ToArrayAsync());
             received=210000;transactionAmount=10000;reference="extra-bank-transfer";
             await payos.NotifyAsync(Webhook(reference,transactionAmount),default);db.ChangeTracker.Clear();
-            Assert.Equal("REVIEW",(await payos.ReadAsync(f.Buyer.Id,a.Order.Id,default)).Status);
+            Assert.Equal("PAID",(await payos.ReadAsync(f.Buyer.Id,a.Order.Id,default)).Status);
             Assert.Equal(2,await db.PaymentTransactions.CountAsync(t=>t.Provider=="PAYOS"&&t.Status=="SUCCESS"));
             Assert.All(await db.PaymentTransactions.Where(t=>t.Provider=="PAYOS"&&t.Status=="SUCCESS").ToArrayAsync(),t=>Assert.Equal("bank-group-ref",t.TransactionCode));
-            Assert.All(await db.Orders.ToArrayAsync(),o=>Assert.True(o.FinanceReviewRequired));
+            Assert.All(await db.Orders.ToArrayAsync(),o=>Assert.False(o.FinanceReviewRequired));Assert.Equal(10000m,await db.Refunds.Where(r=>r.Mode=="UNALLOCATED_PAYMENT"&&r.Status=="PENDING").SumAsync(r=>r.Amount));
         });
     }
 }

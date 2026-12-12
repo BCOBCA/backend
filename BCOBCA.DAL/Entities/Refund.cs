@@ -26,6 +26,7 @@ public sealed class Refund
     public string ShopResponse { get; set; } = "";
     public DateTimeOffset? ShopResponseDueAt { get; set; }
     public DateTimeOffset? StageDueAt { get; set; }
+    public Guid? OnlineBankReceiptId { get; set; }
     public string ReturnCarrier { get; set; } = "";
     public string ReturnTrackingCode { get; set; } = "";
     public DateTimeOffset? ReturnReceivedAt { get; set; }

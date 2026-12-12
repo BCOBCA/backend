@@ -22,6 +22,7 @@ public sealed class PlatformReceipt
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid PaymentId { get; set; }
     public Guid? ReconciliationId { get; set; }
+    public Guid? OnlineBankReceiptId { get; set; }
     public string Source { get; set; } = "";
     public string Reference { get; set; } = "";
     public decimal Amount { get; set; }
@@ -29,7 +30,7 @@ public sealed class PlatformReceipt
     public decimal OffsetAmount { get; set; }
     public DateTimeOffset ReceivedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
-    public Guid ActorAccountId { get; set; }
+    public Guid? ActorAccountId { get; set; }
 }
 
 public sealed class CarrierReconciliation

@@ -16,6 +16,6 @@ public static class GhnLifecycleRules
         ["lost"] = "GHN báo thất lạc hàng", ["damage"] = "GHN báo hàng hư hỏng", ["scrap"] = "GHN báo hàng đã tiêu hủy",
     };
     public static string Label(string status) => Labels.TryGetValue(status, out var label) ? label : throw new BusinessException("Trạng thái GHN chưa được hỗ trợ", 400);
-    public static bool IsTerminal(string status) => status is "delivered" or "returned" or "cancel" or "exception" or "lost" or "damage" or "scrap";
+    public static bool IsTerminal(string status) => status is "delivered" or "returned" or "cancel" or "lost" or "damage" or "scrap";
     public static bool HasPickedUp(string status) => status is "picked" or "storing" or "sorting" or "transporting" or "delivering" or "money_collect_delivering" or "delivered" or "delivery_fail" or "waiting_to_return" or "return" or "return_transporting" or "return_sorting" or "returning" or "return_fail" or "returned";
 }

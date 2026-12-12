@@ -2819,6 +2819,67 @@ namespace BCOBCA.DAL.Migrations
                     b.ToTable("Notifications", (string)null);
                 });
 
+            modelBuilder.Entity("BCOBCA.DAL.Entities.OnlineBankReceipt", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTimeOffset>("BankOccurredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("BankReference")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<Guid>("CheckoutGroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("EvidenceJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid>("PaymentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("PostedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CheckoutGroupId");
+
+                    b.HasIndex("PaymentId");
+
+                    b.HasIndex("PostedAt");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("Provider", "BankReference")
+                        .IsUnique();
+
+                    b.ToTable("OnlineBankReceipts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_OnlineBankReceipt_Amount", "\"Amount\" > 0");
+                        });
+                });
+
             modelBuilder.Entity("BCOBCA.DAL.Entities.Order", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3333,7 +3394,7 @@ namespace BCOBCA.DAL.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<Guid>("ActorAccountId")
+                    b.Property<Guid?>("ActorAccountId")
                         .HasColumnType("uuid");
 
                     b.Property<decimal>("Amount")
@@ -3350,6 +3411,9 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<decimal>("OffsetAmount")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid?>("OnlineBankReceiptId")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid>("PaymentId")
                         .HasColumnType("uuid");
@@ -3378,6 +3442,10 @@ namespace BCOBCA.DAL.Migrations
 
                     b.HasIndex("Reference")
                         .IsUnique();
+
+                    b.HasIndex("OnlineBankReceiptId", "PaymentId")
+                        .IsUnique()
+                        .HasFilter("\"OnlineBankReceiptId\" IS NOT NULL");
 
                     b.HasIndex("PaymentId", "ReceivedAt");
 
@@ -4425,6 +4493,9 @@ namespace BCOBCA.DAL.Migrations
                         .HasColumnType("text")
                         .HasDefaultValue("LEGACY_FULL");
 
+                    b.Property<Guid?>("OnlineBankReceiptId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("PaymentId")
                         .HasColumnType("uuid");
 
@@ -4508,6 +4579,8 @@ namespace BCOBCA.DAL.Migrations
                         .HasColumnName("xmin");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("OnlineBankReceiptId");
 
                     b.HasIndex("PaymentId")
                         .IsUnique()
@@ -5095,7 +5168,13 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<int?>("GhnShopId")
                         .HasColumnType("integer");
 
+                    b.Property<DateTimeOffset?>("LastStatusCheckedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset?>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("NextStatusCheckAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("OrderId")
@@ -5119,6 +5198,8 @@ namespace BCOBCA.DAL.Migrations
                         .HasColumnType("varchar(100)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("NextStatusCheckAt");
 
                     b.HasIndex("OrderId")
                         .IsUnique()
@@ -7033,6 +7114,21 @@ namespace BCOBCA.DAL.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("BCOBCA.DAL.Entities.OnlineBankReceipt", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.Payment", null)
+                        .WithMany()
+                        .HasForeignKey("PaymentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("BCOBCA.DAL.Entities.Order", b =>
                 {
                     b.HasOne("BCOBCA.DAL.Entities.User", null)
@@ -7178,8 +7274,12 @@ namespace BCOBCA.DAL.Migrations
                     b.HasOne("BCOBCA.DAL.Entities.Account", null)
                         .WithMany()
                         .HasForeignKey("ActorAccountId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BCOBCA.DAL.Entities.OnlineBankReceipt", null)
+                        .WithMany()
+                        .HasForeignKey("OnlineBankReceiptId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("BCOBCA.DAL.Entities.Payment", null)
                         .WithMany()
@@ -7407,6 +7507,11 @@ namespace BCOBCA.DAL.Migrations
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.Refund", b =>
                 {
+                    b.HasOne("BCOBCA.DAL.Entities.OnlineBankReceipt", null)
+                        .WithMany()
+                        .HasForeignKey("OnlineBankReceiptId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("BCOBCA.DAL.Entities.Payment", null)
                         .WithMany()
                         .HasForeignKey("PaymentId")

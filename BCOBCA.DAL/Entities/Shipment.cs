@@ -15,4 +15,6 @@ public sealed class Shipment
     public DateTimeOffset? ProviderUpdatedAt { get; set; }
     public DateTimeOffset? NextAttemptAt { get; set; }
     public int CreationAttempts { get; set; }
+    public DateTimeOffset? NextStatusCheckAt { get; set; }
+    public DateTimeOffset? LastStatusCheckedAt { get; set; }
 }

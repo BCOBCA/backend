@@ -15,7 +15,7 @@ public sealed partial class PayOsCheckoutService(ICommerceStore store,PayOsClien
 {
     public bool Available=>client.Available;
     // Query result only. No extra entity, QR cache, or payment-session table.
-    private sealed record CheckoutPayments(Guid UserId,Guid CheckoutId,Guid RootOrderId,Payment[] Payments,Order[] Orders)
+    private sealed record CheckoutPayments(Guid UserId,Guid CheckoutId,Guid RootOrderId,Payment[] Payments,Order[] Orders,decimal BankReceived=0,decimal PendingRefund=0,decimal RefundedUnallocated=0)
     {
         public Payment Root=>Payments.Single(p=>p.OrderId==RootOrderId);
         public string Reference=>Payments[0].ProviderReference;
@@ -40,7 +40,9 @@ public sealed partial class PayOsCheckoutService(ICommerceStore store,PayOsClien
         var reference=rows[0].p.ProviderReference;
         if(reference!=""&&(!long.TryParse(reference,NumberStyles.None,CultureInfo.InvariantCulture,out var code)||code<=0||code>4503599627370495L))
             throw new BusinessException("M? ??i chi?u PayOS kh?ng h?p l?.",409);
-        return new(userId,checkoutId,rows.FirstOrDefault(x=>x.o.Id==checkoutId)?.o.Id??rows[0].o.Id,rows.Select(x=>x.p).ToArray(),rows.Select(x=>x.o).ToArray());
+        var sources=store.Set<OnlineBankReceipt>().Where(r=>r.CheckoutGroupId==checkoutId);
+        var refunds=store.Set<Refund>().Where(r=>r.OnlineBankReceiptId!=null&&sources.Any(s=>s.Id==r.OnlineBankReceiptId));
+        return new(userId,checkoutId,rows.FirstOrDefault(x=>x.o.Id==checkoutId)?.o.Id??rows[0].o.Id,rows.Select(x=>x.p).ToArray(),rows.Select(x=>x.o).ToArray(),await sources.SumAsync(r=>r.Amount,ct),await refunds.Where(r=>r.Status=="PENDING"||r.Status=="APPROVED").SumAsync(r=>r.Amount,ct),await refunds.Where(r=>r.Status=="COMPLETED").SumAsync(r=>r.Amount,ct));
     }
     private static string LinkId(JsonElement data)=>PayOsClient.Text(data,data.TryGetProperty("paymentLinkId",out _)?"paymentLinkId":"id",150);
     private static void CheckFacts(CheckoutPayments batch,JsonElement data)
@@ -62,12 +64,12 @@ public sealed partial class PayOsCheckoutService(ICommerceStore store,PayOsClien
         }
         var status=batch.Status;
         if(status=="PENDING"&&data is { } provider&&provider.GetProperty("status").GetString() is "CANCELLED" or "EXPIRED")status=provider.GetProperty("status").GetString()!;
-        var received=data is { } state&&state.TryGetProperty("amountPaid",out var amount)?amount.GetDecimal():batch.Paid?batch.Total:0;
+        var received=Math.Max(batch.BankReceived,data is { } state&&state.TryGetProperty("amountPaid",out var amount)?amount.GetDecimal():batch.Paid?batch.Total:0);
         var canPay=Available&&status=="PENDING"&&batch.Code>0&&batch.Orders.All(o=>o.Status is "AWAITING_PAYMENT" or "PENDING" or "CONFIRMED" or "READY")
             &&!(data is { } paid&&paid.GetProperty("status").GetString()=="PAID");
         return new(batch.RootOrderId,batch.CheckoutId,batch.Code,batch.Total,received,status,url,qr,
             Optional("bin",20),Optional("accountNumber",100),Optional("accountName",250),qr==""?"":Optional("description",100),batch.ExpiresAt,canPay,
-            batch.Orders.Select(o=>{var p=batch.Payments.Single(p=>p.OrderId==o.Id);return new PayOsOrderPayment(o.Id,o.OrderCode,p.Amount,p.Status,o.Status);}).ToArray());
+            batch.Orders.Select(o=>{var p=batch.Payments.Single(p=>p.OrderId==o.Id);return new PayOsOrderPayment(o.Id,o.OrderCode,p.Amount,p.Status,o.Status);}).ToArray(),batch.PendingRefund,batch.RefundedUnallocated);
     }
     public async Task<PayOsCheckoutDto> ReadAsync(Guid userId,Guid orderId,CancellationToken ct)=>Dto(await OwnedAsync(userId,orderId,ct));
     public async Task<PayOsCheckoutDto> BeginForPaymentAsync(Guid userId,Guid paymentId,CancellationToken ct)

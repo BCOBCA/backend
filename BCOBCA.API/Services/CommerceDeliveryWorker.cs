@@ -21,6 +21,7 @@ public sealed class CommerceDeliveryWorker(IServiceScopeFactory scopes, IConfigu
                         var fulfillment=scope.ServiceProvider.GetRequiredService<GhnFulfillmentService>();
                         var returns=scope.ServiceProvider.GetRequiredService<ReturnShipmentService>();
                         var worked = await fulfillment.SyncOneDeliveredFeeAsync(ct);
+                        worked |= await fulfillment.SyncOneStatusAsync(ct);
                         worked |= await fulfillment.SyncOneFailedFeeAsync(ct);
                         worked |= await returns.ProcessOneAsync(ct);
                         worked |= await returns.SyncOneFeeAsync(ct);

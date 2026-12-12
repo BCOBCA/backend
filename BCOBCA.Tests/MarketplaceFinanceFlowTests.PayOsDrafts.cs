@@ -42,7 +42,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             using var http = new HttpClient(new PayOsClientTests.Handler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
                 Content = new StringContent(JsonSerializer.Serialize(new { code = "00", data = new {
                     id = "draft-link", orderCode = 123, amount = 100000, amountPaid = received, amountRemaining = 100000 - received,
-                    status = received == 100000 ? "PAID" : "PENDING", transactions = new[] { new { reference = "draft-bank", amount = received, transactionDateTime = at.ToString("O") } }
+                    status = received == 100000 ? "PAID" : "PENDING", transactions = received == 30000 ? new[] { new { reference = "draft-partial", amount = 30000, transactionDateTime = at.AddSeconds(-1).ToString("O") } } : scenario is "expired" or "abandoned" ? new[] { new { reference = "draft-bank", amount = 100000, transactionDateTime = at.ToString("O") } } : new[] { new { reference = "draft-partial", amount = 30000, transactionDateTime = at.AddSeconds(-1).ToString("O") }, new { reference = "draft-bank", amount = 70000, transactionDateTime = at.ToString("O") } }
                 } }))
             })));
             var payos = new PayOsCheckoutService(f.Repo, new PayOsClient(http, PayOsClientTests.Config()), new OnlinePaymentService(f.Repo, f.Finance, [], f.Refunds), orders);
@@ -61,7 +61,7 @@ public sealed partial class MarketplaceFinanceFlowTests
                 Assert.Empty(await db.PaymentTransactions.ToArrayAsync());
             }
             received = 100000;
-            var data = JsonSerializer.SerializeToElement(new { orderCode = 123, amount = received, currency = "VND", code = "00", paymentLinkId = "draft-link", reference = "draft-bank", transactionDateTime = at.ToString("O") });
+            var data = JsonSerializer.SerializeToElement(new { orderCode = 123, amount = scenario is "expired" or "abandoned" ? 100000 : 70000, currency = "VND", code = "00", paymentLinkId = "draft-link", reference = "draft-bank", transactionDateTime = at.ToString("O") });
             var body = JsonSerializer.Serialize(new { code = "00", data, signature = PayOsClientTests.Signature(data) });
             await payos.NotifyAsync(body, default); db.ChangeTracker.Clear();
             await payos.NotifyAsync(body, default); db.ChangeTracker.Clear();

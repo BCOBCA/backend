@@ -36,6 +36,11 @@ public sealed partial class OrderService
         foreach (var draft in await store.Set<Order>().Where(o => ids.Contains(o.Id) && o.PaymentStatus == "UNPAID"
             && (o.Status == "AWAITING_PAYMENT" || o.Status == "PENDING")).ToArrayAsync(ct))
             await ChangeAsync(draft, "CANCELLED", null, false, ct, "Chưa thanh toán QR; kết thúc phiên đặt hàng.");
+        var bankSources=store.Set<OnlineBankReceipt>().Where(r=>r.CheckoutGroupId==group&&r.UserId==userId);
+        var received=await bankSources.SumAsync(r=>r.Amount,ct);
+        var expected=await store.Set<Payment>().Where(p=>ids.Contains(p.OrderId)).SumAsync(p=>p.Amount,ct);
+        if(received>0&&(received<expected||await store.Set<Refund>().AnyAsync(r=>r.OnlineBankReceiptId!=null&&bankSources.Any(b=>b.Id==r.OnlineBankReceiptId)&&r.Status!="REJECTED",ct)))
+            await OnlineBankFunds.ReserveUnallocatedAsync(store,group,userId,root.Id,ct);
         if (tx is not null) await tx.CommitAsync(ct);
     }
 }

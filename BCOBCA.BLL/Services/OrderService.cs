@@ -366,7 +366,7 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
     public async Task ApplyCarrierStatusAsync(Guid orderId, string status, bool codCollected, CancellationToken ct)
     {
         var order = await store.Set<Order>().SingleAsync(o => o.Id == orderId, ct);
-        if(status is "lost" or "damage" or "scrap")
+        if(status is "lost" or "damage" or "scrap" or "exception")
         {
             // An authenticated carrier incident is an investigation, never automatic
             // compensation, restored stock, customer payment or merchant revenue.
