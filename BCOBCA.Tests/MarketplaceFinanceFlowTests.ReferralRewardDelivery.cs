@@ -75,7 +75,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var campaign = await RewardDeliverySetup(db, f, 1, true); var service = RewardDeliveryService(db);
             await service.CloseAsync(f.Admin.Id, campaign.MonthlyId!.Value, default);
             await ApproveFrozenAwardsForTest(service, f.Admin.Id);

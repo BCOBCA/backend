@@ -44,7 +44,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, yearId, template) = await NewReferralYearAsync(db, f, 100000);
             var enrolled = await AddProductAffiliate(db, "ANNUAL-LAST-SLOT"); var owner = await AddProductAffiliate(db, "UNLIMITED-MONTHLY");
             await service.ParticipateAsync(enrolled.User.Id, null, default, "ANNUAL_RANK");
@@ -84,7 +84,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, yearId, template) = await NewReferralYearAsync(db, f); var owner = await AddProductAffiliate(db, "MONTH-CUTOFF");
             await service.ParticipateAsync(owner.User.Id, null, default, "ANNUAL_RANK");
             var monthId = await NewReferralTopMonthAsync(service, f, template);
@@ -114,7 +114,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, yearId, _) = await NewReferralYearAsync(db, f);
             var owner = await AddProductAffiliate(db, "ANNUAL-ONLY");
             await service.ParticipateAsync(owner.User.Id, null, default, "ANNUAL_RANK");
@@ -137,7 +137,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, yearId, template) = await NewReferralYearAsync(db, f);
             var monthlyId = await NewReferralTopMonthAsync(service, f, template);
             var monthly = await db.Set<ReferralPeriod>().SingleAsync(p => p.Id == monthlyId);
@@ -169,7 +169,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, yearId, template) = await NewReferralYearAsync(db, f);
             var owner = await AddProductAffiliate(db, "YEAR-AND-MONTH");
             await service.ParticipateAsync(owner.User.Id, null, default, "ANNUAL_RANK");

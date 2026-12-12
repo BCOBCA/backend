@@ -18,7 +18,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, yearId, template) = await NewReferralYearAsync(db, f);
             var monthId = await NewReferralTopMonthAsync(service, f, template);
             var original = await db.Set<ReferralPeriod>().AsNoTracking().SingleAsync(p => p.Id == yearId);
@@ -46,7 +46,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, yearId, template) = await NewReferralYearAsync(db, f);
             await NewReferralTopMonthAsync(service, f, template);
             var annual = await db.Set<ReferralPeriod>().SingleAsync(p => p.Id == yearId);
@@ -75,7 +75,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, yearId, template) = await NewReferralYearAsync(db, f);
             var second = new Voucher { Code = "BUNDLE-SECOND", Description = "Second", DiscountType = "FIXED", DiscountValue = 2000, MinOrderAmount = 12345, Status = "ACTIVE", StartsAt = DateTimeOffset.UtcNow.AddDays(-1), ExpiresAt = DateTimeOffset.UtcNow.AddYears(1) };
             db.Add(second); await db.SaveChangesAsync();
@@ -110,7 +110,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, yearId, _) = await NewReferralYearAsync(db, f);
             var migrator = db.Database.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
             var old = await db.Set<ReferralPeriod>().AsNoTracking().SingleAsync(p => p.Id == yearId);
@@ -130,7 +130,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, yearId, _) = await NewReferralYearAsync(db, f);
             var owner = await AddProductAffiliate(db, "MINIMUM-CLOSE-OWNER");
             db.Add(new AffiliateReferral { ReferrerUserId = owner.User.Id, ReferredUserId = f.Buyer.Id, ReferralCode = owner.User.ReferralCode, Status = "PENDING" });
@@ -152,7 +152,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, yearId, template) = await NewReferralYearAsync(db, f);
             var monthId = await NewReferralTopMonthAsync(service, f, template);
             var month = await db.Set<ReferralPeriod>().SingleAsync(p => p.Id == monthId);
@@ -179,7 +179,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, yearId, template) = await NewReferralYearAsync(db, f);
             var monthId = await NewReferralTopMonthAsync(service, f, template);
             var month = await db.Set<ReferralPeriod>().SingleAsync(p => p.Id == monthId);
@@ -198,7 +198,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, _, _) = await NewReferralYearAsync(db, f);
             var owner = await AddProductAffiliate(db, "QUALIFIED-AMOUNT-OWNER");
             db.Add(new AffiliateReferral { ReferrerUserId = owner.User.Id, ReferredUserId = f.Buyer.Id, ReferralCode = owner.User.ReferralCode, Status = "PENDING" });
@@ -217,7 +217,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, yearId, _) = await NewReferralYearAsync(db, f);
             var annual = await db.Set<ReferralPeriod>().SingleAsync(p => p.Id == yearId);
             annual.EndsAt = DateTimeOffset.UtcNow.AddMinutes(-1);
@@ -237,7 +237,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var original = await db.Users.AsNoTracking().SingleAsync(u => u.Id == f.Buyer.Id);
             var migrator = db.Database.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
             await migrator.MigrateAsync("20261205030902_CaptureReferralQualificationAmount");
@@ -261,7 +261,7 @@ public sealed partial class MarketplaceFinanceFlowTests
         {
             await using (var db = new ApplicationDbContext(options))
             {
-                var f = new Fixture(db); await f.Initialize(); await NewReferralYearAsync(db, f);
+                var f = new Fixture(db); await f.Initialize(platformCapital: 100000000); await NewReferralYearAsync(db, f);
             }
             async Task Run()
             {

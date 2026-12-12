@@ -53,7 +53,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, monthId, yearId) = await InlineAwardPeriods(db, f);
             Assert.Empty(await db.Vouchers.Where(v => v.ReferralRewardGrantId != null).ToArrayAsync()); Assert.Empty(await db.UserVouchers.ToArrayAsync());
             Assert.All(await db.Set<ReferralRewardGrant>().ToArrayAsync(), g => Assert.Equal("AWAITING_APPROVAL", g.Status));
@@ -88,7 +88,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, monthId, _) = await InlineAwardPeriods(db, f);
             var grant = await db.Set<ReferralRewardGrant>().SingleAsync(g => g.PeriodId == monthId);
             grant.Status = "PENDING"; await db.SaveChangesAsync(); db.ChangeTracker.Clear();
@@ -109,7 +109,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, monthId, _) = await InlineAwardPeriods(db, f);
             foreach (var grant in await db.Set<ReferralRewardGrant>().ToArrayAsync()) grant.Status = "REVIEW_REQUIRED";
             await db.SaveChangesAsync(); db.ChangeTracker.Clear();
@@ -133,7 +133,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             Guid actor; ReferralAwardApprovalRequest request;
             await using (var db = new ApplicationDbContext(options))
             {
-                var f = new Fixture(db); await f.Initialize(); actor = f.Admin.Id;
+                var f = new Fixture(db); await f.Initialize(platformCapital: 100000000); actor = f.Admin.Id;
                 var (service, monthId, _) = await InlineAwardPeriods(db, f);
                 var preview = await service.AwardPreviewAsync(actor, monthId, default);
                 request = new(monthId, preview.Revision, preview.GrantCount, preview.TotalValue);
@@ -158,7 +158,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, monthId, _) = await InlineAwardPeriods(db, f);
             var grant = await db.Set<ReferralRewardGrant>().SingleAsync(g => g.PeriodId == monthId);
             grant.Status = "PENDING"; await db.SaveChangesAsync(); db.ChangeTracker.Clear();

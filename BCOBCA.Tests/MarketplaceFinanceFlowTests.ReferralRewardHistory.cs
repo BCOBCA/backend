@@ -13,7 +13,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, periodId, owner, _) = await ReferralProgram(db, f);
             await service.PublishAsync(f.Admin.Id, periodId, default);
             var month = ReferralProgramRules.Month(ReferralProgramRules.Range(ReferralProgramRules.Month(DateTimeOffset.UtcNow)).Start.AddDays(-1));

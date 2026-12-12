@@ -1,0 +1,13 @@
+namespace BCOBCA.BLL.DTOs;
+
+public sealed record PlatformWalletCommand(Guid CommandId, string Kind, decimal Amount, string Note);
+public sealed record PlatformWalletConfirm(string TransferReference);
+public sealed record PlatformWalletBank(string BankName, string AccountNumber, string AccountHolder);
+public sealed record PlatformWalletHold(Guid Id, string Kind, string Label, decimal Amount, string Reference);
+public sealed record PlatformWalletRow(Guid Id, string Type, string Description, string Reference, decimal Amount, decimal CashDelta, decimal HeldDelta, string Status, DateTimeOffset CreatedAt, decimal? AvailableAfter = null, decimal? HeldAfter = null);
+public sealed record PlatformWalletDay(string Date, decimal Income, decimal Cost);
+public sealed record PlatformWalletTotals(decimal Income, decimal Cost, decimal Net, decimal Topups, decimal Withdrawals);
+public sealed record PlatformWalletOverview(decimal Available, decimal Held, decimal Total, decimal PendingIncome, DateTimeOffset UpdatedAt,
+    PlatformWalletBank Bank, PlatformWalletTotals Period, PlatformWalletDay[] Daily, PlatformWalletHold[] Holds, PlatformWalletRow[] Recent,
+    PlatformWalletRequestDto[] Requests, string[] Notices);
+public sealed record PlatformWalletRequestDto(Guid Id, string Kind, decimal Amount, string Status, string Note, PlatformWalletBank Bank, string TransferReference, DateTimeOffset CreatedAt, DateTimeOffset? CompletedAt);

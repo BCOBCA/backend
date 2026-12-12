@@ -28,7 +28,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, periodId, owner, _) = await ReferralProgram(db, f);
             await service.PublishAsync(f.Admin.Id, periodId, default);
             var p = await db.Set<ReferralPeriod>().SingleAsync(); p.PublishedAt = p.StartsAt;
@@ -56,7 +56,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, periodId, owner, template) = await ReferralProgram(db, f);
             await service.PublishAsync(f.Admin.Id, periodId, default);
             var current = ReferralProgramRules.Range(ReferralProgramRules.Month(DateTimeOffset.UtcNow));
@@ -94,7 +94,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, id, owner, _) = await ReferralProgram(db, f);
             await service.PublishAsync(f.Admin.Id, id, default);
             var relation = new AffiliateReferral { ReferrerUserId = owner.Id, ReferredUserId = f.Buyer.Id, ReferralCode = owner.ReferralCode, Status = "HELD", CreatedAt = DateTimeOffset.UtcNow.AddMonths(-2) };
@@ -114,7 +114,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, periodId, owner, _) = await ReferralProgram(db, f); await service.PublishAsync(f.Admin.Id, periodId, default);
             var second = (await AddProductAffiliate(db, "REFERRAL-SECOND")).User;
             var third = (await AddProductAffiliate(db, "REFERRAL-THIRD")).User;
@@ -137,7 +137,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, id, owner, template) = await ReferralProgram(db, f);
             var reward = new ReferralRewardDto(template.Id, null, 0, 1, 30, 1);
             var ranks = Enumerable.Range(1, 5).Select((rank, i) => new ReferralRankDto(rank, "Hạng " + rank, i, "medal", "red", rank == 2 ? reward : null)).ToArray();

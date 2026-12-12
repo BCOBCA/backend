@@ -13,7 +13,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, yearId, _) = await NewReferralYearAsync(db, f);
             var yearKey = (int.Parse(ReferralProgramRules.Year(DateTimeOffset.UtcNow)) - 1).ToString();
             var range = ReferralProgramRules.Range(yearKey, "ANNUAL_RANK");

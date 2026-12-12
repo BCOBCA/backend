@@ -53,7 +53,7 @@ public sealed partial class MarketplaceFinanceFlowTests
 
         public SellerWalletService Wallet => new(Repo);
         public AdminFinanceService Reports => new(Repo,Ledger);
-        public async Task Initialize()
+        public async Task Initialize(decimal platformCapital = 0)
         {
             Buyer = new User { AccountId = BuyerAccount.Id,FullName = "Khách kiểm thử",ReferralCode = "FINANCE7" };
             Shop = new Store { OwnerAccountId = Owner.Id,Name = "Shop tài chính",Slug = "finance-shop",StoreType = 1,Status = 1 };
@@ -62,6 +62,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             Product = new Product { BrandId = Brand.Id,StoreId = Shop.Id,CategoryId = category.Id,Name = "Sản phẩm",Slug = "finance-product",SKU = "FINANCE",BasePrice = 100000,Status = 1 };
             Variant = new ProductVariant { ProductId = Product.Id,SKU = "FINANCE-V",VariantName = "Mẫu A",Price = 100000,StockQuantity = 20,IsActive = true };
             db.AddRange(Admin,Owner,BuyerAccount,Buyer,Shop,Brand,category,Product,Variant,new UserMembership { UserId = Buyer.Id,TierId = await db.Set<MembershipTier>().Select(t => t.Id).FirstAsync(),MemberCode = "FINANCE-MEMBER" });
+            if (platformCapital > 0) db.Add(new PlatformWalletEntry { ActorAccountId = Admin.Id, Type = "TOPUP", Reference = "fixture-capital", Description = "Vốn kiểm thử phát hành voucher thưởng", CashDelta = platformCapital });
             await db.SaveChangesAsync();db.ChangeTracker.Clear();
         }
         public async Task<(Order Order,Payment Payment,Shipment Shipment,SellerSettlement? Settlement,OrderItem Item)> Add(string code,int days = 8,string method = "COD",bool paid = true,bool earnings = true,int quantity = 1)

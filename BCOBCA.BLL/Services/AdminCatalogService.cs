@@ -259,6 +259,8 @@ public sealed class AdminCatalogService(ICommerceStore store) : IAdminCatalogSer
             if (target.BrandId is not null && !await store.Set<Brand>().AnyAsync(x => x.Id == target.BrandId, ct) || target.CategoryId is not null && !await store.Set<Category>().AnyAsync(x => x.Id == target.CategoryId, ct) || target.ProductId is not null && !await store.Set<Product>().AnyAsync(x => x.Id == target.ProductId, ct)) throw new BusinessException("Phạm vi voucher không tồn tại");
             store.Set<VoucherTarget>().Add(new VoucherTarget { VoucherId = voucher.Id, BrandId = target.BrandId, CategoryId = target.CategoryId, ProductId = target.ProductId });
         }
+        if (voucher.StoreId == null || await store.Set<PlatformVoucherBudget>().AnyAsync(b => b.VoucherId == voucher.Id, ct))
+            await new PlatformWalletService(store).ReserveVoucherAsync(accountId, voucher, ct);
         await Audit(accountId, id is null ? "CREATE" : "UPDATE", "Voucher", voucher.Id, ct); await tx.CommitAsync(ct); return voucher.Id;
     }
 

@@ -78,6 +78,8 @@ builder.Services.AddScoped<ISellerWalletService, SellerWalletService>();
 builder.Services.AddScoped<MarketplaceLedgerService>();
 builder.Services.AddScoped<AfterSalesService>();
 builder.Services.AddScoped<AdminFinanceService>();
+builder.Services.AddScoped<PlatformWalletService>();
+builder.Services.AddHostedService<PlatformWalletWorker>();
 builder.Services.AddHttpClient<PayOsClient>(client=>client.Timeout=TimeSpan.FromSeconds(15))
     .ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler{AllowAutoRedirect=false});
 builder.Services.AddScoped<PayOsCheckoutService>();

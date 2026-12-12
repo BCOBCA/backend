@@ -156,6 +156,7 @@ public sealed partial class ReferralService
                     var voucher = new Voucher { Code = "RF" + Guid.NewGuid().ToString("N").ToUpperInvariant(), Description = reward.Name ?? "Voucher", DiscountType = snapshot.DiscountType, DiscountValue = snapshot.DiscountValue, MaxDiscount = snapshot.MaxDiscount, MinOrderAmount = snapshot.MinOrderAmount, MinLevel = snapshot.MinLevel,
                         StartsAt = now, ExpiresAt = now.AddDays(reward.ValidDays), Status = "ACTIVE", PerUserLimit = 1, UsageLimit = 1, RewardOwnerUserId = grant.UserId, ReferralRewardGrantId = grant.Id, RewardUnitIndex = index, RewardTemplateId = snapshot.IsInline ? null : reward.VoucherId };
                     store.Set<Voucher>().Add(voucher); store.Set<UserVoucher>().Add(new() { UserId = grant.UserId, VoucherId = voucher.Id, Status = "AVAILABLE", ClaimedAt = now });
+                    await new PlatformWalletService(store).ReserveVoucherAsync(grant.ApprovedByAccountId!.Value, voucher, ct);
                     foreach (var target in snapshot.Targets) store.Set<VoucherTarget>().Add(new() { VoucherId = voucher.Id, BrandId = target.BrandId, ProductId = target.ProductId, CategoryId = target.CategoryId });
                 }
             }

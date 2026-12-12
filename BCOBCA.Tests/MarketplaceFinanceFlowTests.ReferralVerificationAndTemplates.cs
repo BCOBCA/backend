@@ -16,7 +16,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var (service, _, _) = await NewReferralYearAsync(db, f, verifyBuyer: false);
             var owner = await AddProductAffiliate(db, "VERIFICATION-REQUIRED");
             db.Add(new AffiliateReferral { ReferrerUserId = owner.User.Id, ReferredUserId = f.Buyer.Id, ReferralCode = owner.User.ReferralCode, Status = "PENDING" });
@@ -40,7 +40,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 100000000);
             var service = new ReferralService(f.Repo, ProductProgramConfig());
             var input = new ReferralRewardTemplateRequest("PRIVATE-CUSTOM-20", "Voucher riêng", "FIXED", 20000, 100000, [new(ProductId: f.Product.Id)], MinLevel: 2);
             await Assert.ThrowsAsync<BusinessException>(() => service.SaveRewardTemplateAsync(f.Owner.Id, null, input, default));
