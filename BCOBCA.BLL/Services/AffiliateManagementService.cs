@@ -271,6 +271,7 @@ public sealed class AffiliateManagementService(ICommerceStore store)
             store.Set<AffiliateSponsorshipTarget>().RemoveRange(existing);
             foreach (var target in input.TargetIds) store.Set<AffiliateSponsorshipTarget>().Add(new() { SponsorshipId = s.Id, ProductId = input.Scope == "PRODUCT" ? target : null, StoreId = input.Scope == "STORE" ? target : null, CategoryId = input.Scope == "CATEGORY" ? target : null });
         }
+        if (s.Status != "DRAFT") await new PlatformWalletService(store).FundAffiliateAsync(actor,s,ct);
         Audit(actor, "ADMIN_AFFILIATE_SPONSORSHIP", s.Id, input); await store.SaveChangesAsync(ct); await tx.CommitAsync(ct); return s.Id;
     }
 }

@@ -77,6 +77,7 @@ builder.Services.AddScoped<IRefundSettlementService, RefundSettlementService>();
 builder.Services.AddScoped<ISellerWalletService, SellerWalletService>();
 builder.Services.AddScoped<MarketplaceLedgerService>();
 builder.Services.AddScoped<AfterSalesService>();
+builder.Services.AddScoped<ReturnShipmentService>();
 builder.Services.AddScoped<AdminFinanceService>();
 builder.Services.AddScoped<PlatformWalletService>();
 builder.Services.AddHostedService<PlatformWalletWorker>();

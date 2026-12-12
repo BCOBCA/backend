@@ -19,11 +19,11 @@ public sealed partial class MarketplaceFinanceFlowTests
     public async Task Workflow_ReturnedUnpaidCodReleasesUnaccruedSponsorship(int previouslyReleased)
     {
         await SellerVerificationTests.WithDatabase(async options=>{
-            await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();
+            await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize(platformCapital: 1000000);
             var affiliate=await AddProductAffiliate(db,"AUDIT-RETURN-AFF");
             var product=await db.Products.SingleAsync();product.AffiliateV2Enabled=true;product.AffiliateShopRate=.1m;
             var sponsor=new AffiliateSponsorship{Name="Audit return budget",Status="ACTIVE",Rate=.05m,Budget=10000,StartsAt=DateTimeOffset.UtcNow.AddDays(-1),EndsAt=DateTimeOffset.UtcNow.AddDays(1)};
-            db.Add(sponsor);await db.SaveChangesAsync();db.ChangeTracker.Clear();
+            db.Add(sponsor);await db.SaveChangesAsync(); await f.FundSponsorshipsAsync();db.ChangeTracker.Clear();
             var links=new AffiliateLinkService(f.Repo,ProductProgramConfig());var link=await links.CreateAsync(affiliate.User.Id,product.Id,default);var visit=await links.TrackAsync(link.Code,null,null,default);
             var data=await f.Add("AUDIT-RETURN-COD",0,paid:false,earnings:false);
             await using(var tx=await f.Repo.BeginTransactionAsync(default)){

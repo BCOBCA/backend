@@ -19,7 +19,8 @@ public sealed class CommerceDeliveryWorker(IServiceScopeFactory scopes, IConfigu
                     {
                         using var scope=scopes.CreateScope();
                         var fulfillment=scope.ServiceProvider.GetRequiredService<GhnFulfillmentService>();
-                        if(!await fulfillment.SyncOneDeliveredFeeAsync(ct)&&!await fulfillment.SyncOneFailedFeeAsync(ct))break;
+                        var returns=scope.ServiceProvider.GetRequiredService<ReturnShipmentService>();
+                        if(!await fulfillment.SyncOneDeliveredFeeAsync(ct)&&!await fulfillment.SyncOneFailedFeeAsync(ct)&&!await returns.ProcessOneAsync(ct)&&!await returns.SyncOneFeeAsync(ct))break;
                     }
                 }
                 catch(OperationCanceledException) when(ct.IsCancellationRequested){return;}

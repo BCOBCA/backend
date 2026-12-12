@@ -23,7 +23,7 @@ public sealed partial class MarketplaceLedgerService
          select new ShippingSourceRow{Id=a.Id,OrderId=c.OrderId,CaseType="COMPLAINT",CaseId=c.Id,RefundId=c.RefundId,Details=a.Details??"",At=a.CreatedAt})
         .Concat(from a in store.Set<AuditLog>() join r in store.Set<Refund>() on a.EntityId equals r.Id join p in store.Set<Payment>() on r.PaymentId equals p.Id
          where a.Action==ConclusionAction&&a.EntityType=="ShippingConclusion:REFUND"&&r.Status!="REJECTED"
-            &&(r.Status=="APPROVED"||r.Status=="COMPLETED"||r.ReturnStage=="WAITING_RETURN"||r.ReturnStage=="IN_TRANSIT"||r.ReturnStage=="INSPECTING")
+            &&(r.Status=="APPROVED"||r.Status=="COMPLETED"||r.ReturnStage=="WAITING_SHOP_CONFIRM"||r.ReturnStage=="WAITING_RETURN"||r.ReturnStage=="RETURN_CREATING"||r.ReturnStage=="WAITING_PICKUP"||r.ReturnStage=="IN_TRANSIT"||r.ReturnStage=="RECEIVED"||r.ReturnStage=="INSPECTING")
             &&!store.Set<AuditLog>().Any(n=>n.Action==ConclusionAction&&n.EntityType==a.EntityType&&n.EntityId==a.EntityId&&n.CreatedAt>a.CreatedAt)
          select new ShippingSourceRow{Id=a.Id,OrderId=p.OrderId,CaseType="REFUND",CaseId=r.Id,RefundId=r.Id,Details=a.Details??"",At=a.CreatedAt})
         .Concat(from a in store.Set<AuditLog>() join s in store.Set<Shipment>() on a.EntityId equals s.Id
@@ -69,7 +69,7 @@ public sealed partial class MarketplaceLedgerService
         {
             var r=await store.Set<Refund>().FromSqlInterpolated($"SELECT *, xmin FROM \"Refunds\" WHERE \"Id\"={caseId} FOR UPDATE").AsNoTracking().SingleOrDefaultAsync(ct)
                 ??throw new BusinessException("Không tìm thấy hồ sơ trả hàng.",404);
-            if(r.Status is "REJECTED"||r.Status is not("APPROVED" or "COMPLETED")&&r.ReturnStage is not("WAITING_RETURN" or "IN_TRANSIT" or "INSPECTING"))
+            if(r.Status is "REJECTED"||r.Status is not("APPROVED" or "COMPLETED")&&r.ReturnStage is not("WAITING_SHOP_CONFIRM" or "WAITING_RETURN" or "RETURN_CREATING" or "WAITING_PICKUP" or "IN_TRANSIT" or "RECEIVED" or "INSPECTING"))
                 throw new BusinessException("Cần hồ sơ trả hàng đã được chấp nhận hoặc kết luận.",409);
             orderId=await store.Set<Payment>().Where(p=>p.Id==r.PaymentId).Select(p=>p.OrderId).SingleAsync(ct);refundId=r.Id;caseAt=r.CreatedAt;reason=r.Reason;
         }

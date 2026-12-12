@@ -10,6 +10,7 @@ public sealed class RefundConfiguration : IEntityTypeConfiguration<Refund>
     {
         builder.ToTable("Refunds");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.ReasonCode).HasMaxLength(40).HasDefaultValue("OTHER");
         builder.Property(x => x.Destination).HasMaxLength(20).HasDefaultValue("ORIGINAL").IsRequired();
         builder.ToTable(t => t.HasCheckConstraint("CK_Refunds_Destination", "\"Destination\" IN ('ORIGINAL', 'USER_WALLET')"));
         builder.Property(x => x.IdempotencyKey).HasMaxLength(100).IsRequired();

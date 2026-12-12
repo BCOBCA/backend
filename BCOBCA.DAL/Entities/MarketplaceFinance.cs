@@ -110,6 +110,8 @@ public sealed class ShopWithdrawal
 
 public sealed class OrderComplaint
 {
+    public Guid? InitiatorAccountId { get; set; }
+    public string InitiatorSide { get; set; } = "BUYER";
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid OrderId { get; set; }
     public Guid? RefundId { get; set; }
@@ -135,6 +137,7 @@ public sealed class RefundLine
 
 public sealed class AfterSalesEvent
 {
+    public string EvidenceJson { get; set; } = "[]";
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid OrderId { get; set; }
     public Guid? RefundId { get; set; }

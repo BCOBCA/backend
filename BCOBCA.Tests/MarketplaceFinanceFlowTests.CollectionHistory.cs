@@ -42,7 +42,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             Assert.False(await f.Ledger.SettleOneAsync(default));db.ChangeTracker.Clear();
             var day=CommerceRules.VietnamDate(DateTimeOffset.UtcNow);var overview=await f.Reports.OverviewAsync(f.Admin.Id,new(day,day),default);Assert.Equal(0,overview.Balances["shopPending"]);
             Assert.Equal(0,(await f.Wallet.WalletAsync(f.Owner.Id,f.Shop.Id,new(),default)).Summary.PendingBalance);
-            var request=await Assert.ThrowsAsync<BusinessException>(()=>f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"unverified-return",new("Không được hoàn tiền chưa thu","REFUND_ONLY",[],[]),default));Assert.Contains("COD",request.Message);
+            var request=await Assert.ThrowsAsync<BusinessException>(()=>f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"unverified-return",new("Không được hoàn tiền chưa thu","REFUND_ONLY",[],[f.ReturnProof()]),default));Assert.Contains("COD",request.Message);
             await using(var tx=await f.Repo.BeginTransactionAsync(default)){await f.Finance.AccrueOrderAsync(data.Order.Id,default);await tx.CommitAsync();}db.ChangeTracker.Clear();
             Assert.True((await db.Orders.SingleAsync()).FinanceReviewRequired);Assert.Empty(await db.PointTransactions.ToArrayAsync());Assert.Empty(await db.Set<ShopLedgerEntry>().ToArrayAsync());
             Assert.Equal("COD_COLLECTION",(await f.Ledger.FundingAsync(f.Admin.Id,data.Order.Id,default)).ReviewCode);

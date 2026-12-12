@@ -15,12 +15,13 @@ public sealed partial class PlatformWalletService
     }
     private async Task<PageResult<PlatformWalletRow>> TransactionsCore(DateTimeOffset start, DateTimeOffset end, int page, int pageSize, string type, string search, CancellationToken ct)
     {
-        if (page is < 1 or > 100000 || pageSize is < 1 or > 50 || search.Length > 200 || type is not ("ALL" or "INCOME" or "COST" or "TOPUP" or "WITHDRAW" or "EXPENSE" or "HOLD" or "RELEASE"))
+        if (page is < 1 or > 100000 || pageSize is < 1 or > 50 || search.Length > 200 || type is not ("ALL" or "INCOME" or "COST" or "TOPUP" or "WITHDRAW" or "EXPENSE" or "HOLD" or "RELEASE" or "REVERSAL" or "CASH_RECEIPT"))
             throw new BusinessException("Bộ lọc giao dịch không hợp lệ.");
         var automatic = Economics().Select(e => new { e.Id, Type = e.Category == "REVENUE" ? "INCOME" : "COST", Description = e.StoreName + " · " + e.Code, e.Reference,
             Amount = e.Category == "REVENUE" ? e.Amount : -e.Amount, CashDelta = e.Category == "REVENUE" ? e.Amount : -e.Amount, HeldDelta = 0m, Status = "POSTED", e.CreatedAt });
         var manual = store.Set<PlatformWalletEntry>().Select(e => new { e.Id, e.Type, e.Description, e.Reference, Amount = e.CashDelta != 0 ? e.CashDelta : -e.HeldDelta, e.CashDelta, e.HeldDelta, Status = "POSTED", e.CreatedAt });
-        var query = automatic.Concat(manual).Where(e => e.CreatedAt >= start && e.CreatedAt < end);
+        var receipts = store.Set<PlatformWalletCashReceipt>().Select(e => new { e.Id,Type = "CASH_RECEIPT",Description = e.Kind + " · " + e.BankReference,Reference = e.SourceReference,Amount = e.Amount,CashDelta = 0m,HeldDelta = 0m,Status = "VERIFIED",e.CreatedAt });
+        var query = automatic.Concat(manual).Concat(receipts).Where(e => e.CreatedAt >= start && e.CreatedAt < end);
         if (type != "ALL") query = query.Where(e => e.Type == type);
         if (!string.IsNullOrWhiteSpace(search)) { var term = search.Trim().ToLower(); query = query.Where(e => e.Reference.ToLower().Contains(term) || e.Description.ToLower().Contains(term)); }
         var count = await query.CountAsync(ct);

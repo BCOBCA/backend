@@ -152,10 +152,10 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 1000000);
             var affiliate = await AddProductAffiliate(db, "PRODUCT-PARTIAL");
             var product = await db.Products.SingleAsync(); product.AffiliateV2Enabled = true; product.AffiliateShopRate = .1m;
-            db.Add(new AffiliateSponsorship { Name = "Partial funding", Status = "ACTIVE", Rate = .05m, Budget = 10000, StartsAt = DateTimeOffset.UtcNow.AddDays(-1), EndsAt = DateTimeOffset.UtcNow.AddDays(1) }); await db.SaveChangesAsync();
+            db.Add(new AffiliateSponsorship { Name = "Partial funding", Status = "ACTIVE", Rate = .05m, Budget = 10000, StartsAt = DateTimeOffset.UtcNow.AddDays(-1), EndsAt = DateTimeOffset.UtcNow.AddDays(1) }); await db.SaveChangesAsync(); await f.FundSponsorshipsAsync();
             var links = new AffiliateLinkService(f.Repo, ProductProgramConfig()); var link = await links.CreateAsync(affiliate.User.Id, product.Id, default); var visit = await links.TrackAsync(link.Code, null, null, default);
             var data = await f.Add("PRODUCT-PARTIAL", 0, earnings: false, quantity: 2);
             await using (var tx = await f.Repo.BeginTransactionAsync(default))
@@ -165,7 +165,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             }
             db.ChangeTracker.Clear();
             if (!beforeSettlement) { await AgeAffiliateDeliveryAsync(db, data.Order.Id); Assert.True(await f.Ledger.SettleOneAsync(default)); db.ChangeTracker.Clear(); }
-            var request = new ReturnCaseInput("Hoàn một phần hàng lỗi", "REFUND_ONLY", [new(data.Item.Id, 1)], []);
+            var request = new ReturnCaseInput("Hoàn một phần hàng lỗi", "REFUND_ONLY", [new(data.Item.Id, 1)], [f.ReturnProof()]);
             var refundId = beforeSettlement ? await f.Cases.RequestAsync(f.Buyer.Id, data.Order.Id, "product-half", request, default)
                 : await f.Cases.ExceptionAsync(f.Admin.Id, data.Order.Id, "product-half", request, default);
             await f.Cases.DecideAsync(f.Owner.Id, f.Shop.Id, refundId, new("ACCEPT", "Đồng ý hoàn phần hàng lỗi", []), default);
@@ -188,11 +188,11 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 1000000);
             var affiliate = await AddProductAffiliate(db, "PRODUCT-BUDGET");
             var product = await db.Products.SingleAsync(); product.AffiliateV2Enabled = true; product.AffiliateShopRate = .1m;
             var sponsor = new AffiliateSponsorship { Name = "Limited budget", Status = "ACTIVE", Rate = .05m, Budget = 5000, StartsAt = DateTimeOffset.UtcNow.AddDays(-1), EndsAt = DateTimeOffset.UtcNow.AddDays(1) };
-            db.Add(sponsor); await db.SaveChangesAsync();
+            db.Add(sponsor); await db.SaveChangesAsync(); await f.FundSponsorshipsAsync();
             var links = new AffiliateLinkService(f.Repo, ProductProgramConfig()); var link = await links.CreateAsync(affiliate.User.Id, product.Id, default); var visit = await links.TrackAsync(link.Code, null, null, default);
             var ids = new List<Guid>();
             for (var n = 0; n < 2; n++)
@@ -317,11 +317,11 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
+            await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize(platformCapital: 1000000);
             var affiliate = await AddProductAffiliate(db, "PRODUCT-SETTLEMENT");
             var product = await db.Products.SingleAsync(); product.AffiliateV2Enabled = true; product.AffiliateShopRate = .1m;
             var sponsor = new AffiliateSponsorship { Name = "Funding", Rate = .05m, Budget = 100000, StartsAt = DateTimeOffset.UtcNow.AddDays(-1), EndsAt = DateTimeOffset.UtcNow.AddDays(1), Status = "ACTIVE" };
-            db.Add(sponsor); await db.SaveChangesAsync();
+            db.Add(sponsor); await db.SaveChangesAsync(); await f.FundSponsorshipsAsync();
             var links = new AffiliateLinkService(f.Repo, ProductProgramConfig()); var link = await links.CreateAsync(affiliate.User.Id, product.Id, default);
             var visit = await links.TrackAsync(link.Code, null, null, default);
             var data = await f.Add("PRODUCT-BALANCED", 8, paymentMethod, earnings: false);

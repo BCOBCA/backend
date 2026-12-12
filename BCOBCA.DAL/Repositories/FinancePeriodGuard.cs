@@ -18,7 +18,7 @@ internal static class FinancePeriodGuard
         [typeof(CarrierCodCollection)]="CollectedAt",[typeof(AffiliateWalletTransaction)]="CreatedAt",
         [typeof(UserWalletTransaction)]="CreatedAt",[typeof(AffiliateWalletTransfer)]="CreatedAt",
         [typeof(SettlementRefundAllocation)]="CreatedAt",[typeof(SellerSettlementRecovery)]="CreatedAt",
-        [typeof(CarrierChargeAllocation)]="OccurredAt",[typeof(CarrierFeePayment)]="PaidAt",[typeof(PlatformWalletEntry)]="CreatedAt"
+        [typeof(CarrierChargeAllocation)]="OccurredAt",[typeof(CarrierFeePayment)]="PaidAt",[typeof(PlatformWalletEntry)]="CreatedAt",[typeof(PlatformWalletCashReceipt)]="CreatedAt"
     };
     private static readonly HashSet<Type> MutableFinancial=new()
     {

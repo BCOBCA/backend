@@ -23,7 +23,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             var transfers=new MarketplaceTransferService(f.Repo,f.Config,f.Ledger,f.Refunds);var expected=new[]{33334m,33333m,33334m};
             for(var i=0;i<3;i++)
             {
-                var refund=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"partial-round-"+i,new("Hoàn một phần sản phẩm bị sai mẫu","REFUND_ONLY",[new(data.Item.Id,1)],[]),default);
+                var refund=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"partial-round-"+i,new("Hoàn một phần sản phẩm bị sai mẫu","REFUND_ONLY",[new(data.Item.Id,1)],[f.ReturnProof()]),default);
                 await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,refund,new("ACCEPT","Đồng ý hoàn tiền phần sản phẩm đã kiểm tra",[]),default);db.ChangeTracker.Clear();
                 (await db.Refunds.SingleAsync(r=>r.Id==refund)).Destination="ORIGINAL";await db.SaveChangesAsync();db.ChangeTracker.Clear();
                 var obligation=await db.Refunds.AsNoTracking().SingleAsync(r=>r.Id==refund);
@@ -43,8 +43,9 @@ public sealed partial class MarketplaceFinanceFlowTests
             var order=await db.Orders.SingleAsync();order.DiscountAmount=99999;order.TotalAmount=1;(await db.Payments.SingleAsync()).Amount=1;(await db.Shipments.SingleAsync()).CollectedCodAmount=1;
             var item=await db.Set<OrderItem>().SingleAsync();item.DiscountAmount=99999;item.TotalPrice=1;var seller=await db.Set<SellerOrder>().SingleAsync();seller.DiscountAmount=99999;seller.TotalAmount=1;
             var settlement=await db.Set<SellerSettlement>().SingleAsync();settlement.GrossAmount=1;settlement.FeeAmount=.05m;settlement.NetAmount=.95m;await db.SaveChangesAsync();db.ChangeTracker.Clear();
-            var refund=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"rounding-only-refund",new("Hoàn phần sản phẩm sai mẫu","REFUND_ONLY",[new(data.Item.Id,1)],[]),default);
+            var refund=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"rounding-only-refund",new("Hoàn phần sản phẩm sai mẫu","REFUND_ONLY",[new(data.Item.Id,1)],[f.ReturnProof()]),default);
             await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,refund,new("ACCEPT","Đồng ý hoàn phần tiền đã được duyệt",[]),default);db.ChangeTracker.Clear();
+            (await db.Refunds.SingleAsync(r => r.Id == refund)).Destination = "ORIGINAL";await db.SaveChangesAsync();db.ChangeTracker.Clear();
             var transfers=new MarketplaceTransferService(f.Repo,f.Config,f.Ledger,f.Refunds);var obligation=await db.Refunds.AsNoTracking().SingleAsync();Assert.Equal(.33m,obligation.Amount);
             var execution=await transfers.StartAsync(f.Admin.Id,new(Guid.NewGuid(),"REFUND",refund,null,.33m,Guid.Empty,"Xử lý chênh lệch dưới một đồng"),default);db.ChangeTracker.Clear();Assert.Equal(0,execution.ExpectedCashAmount);
             var input=new TransferOutcomeInput("SUCCEEDED",.33m,"",null,true,null,"Đã kiểm tra khoản không phát sinh tiền chuyển",execution.Revision,CashAmount:0);

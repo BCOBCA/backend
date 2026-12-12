@@ -57,13 +57,14 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options=>{
             await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();var data=await f.Add("AUTO-RETURN-LINK",3,"MOMO",quantity:2);
-            var first=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"first-return",new("First eligible partial return","RETURN_REFUND",[new(data.Item.Id,1)],[]),default);db.ChangeTracker.Clear();
+            var first=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"first-return",new("First eligible partial return","RETURN_REFUND",[new(data.Item.Id,1)],[f.ReturnProof()]),default);db.ChangeTracker.Clear();
             await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,first,new("ACCEPT","Accept first partial return",[]),default);db.ChangeTracker.Clear();
+            await f.ReturnDeliveredAsync(first, "FIRST-PARTIAL-RETURN");
             await f.Cases.ShipmentAsync(f.Buyer.Id,first,new("GHN","FIRST-PARTIAL-RETURN","Returned goods handed over"),default);db.ChangeTracker.Clear();
             await f.Cases.InspectAsync(f.Owner.Id,f.Shop.Id,first,new("RECEIVED","Returned goods received"),default);db.ChangeTracker.Clear();
             await f.Cases.InspectAsync(f.Owner.Id,f.Shop.Id,first,new("ACCEPT","Return inspection accepted"),default);db.ChangeTracker.Clear();
             await f.SetOriginalRefundStatusAsync(f.Admin.Id,first,new("COMPLETED","FIRST-PARTIAL-REFUND",false,"Verified first partial refund",DateTimeOffset.UtcNow,50000),default);db.ChangeTracker.Clear();
-            var second=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"second-return",new("Second partial return request","RETURN_REFUND",[new(data.Item.Id,1)],[]),default);db.ChangeTracker.Clear();
+            var second=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"second-return",new("Second partial return request","RETURN_REFUND",[new(data.Item.Id,1)],[f.ReturnProof()]),default);db.ChangeTracker.Clear();
             var now=DateTimeOffset.UtcNow;
             var charge=new ShippingCharge{ShipmentId=data.Shipment.Id,StoreId=f.Shop.Id,Kind="CUSTOMER_RETURN",Reference="AMBIGUOUS-RETURN-ACTUAL",ActualAmount=20000,ActualConfirmedAt=now,Payer="UNASSIGNED"};
             db.Add(charge);await db.SaveChangesAsync();db.ChangeTracker.Clear();
@@ -125,7 +126,7 @@ public sealed partial class MarketplaceFinanceFlowTests
         await SellerVerificationTests.WithDatabase(async options=>{
             await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();
             var data=await f.Add("AUTO-CUSTOMER-RETURN",3,method,quantity:2);
-            var refundId=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"auto-return",new("Eligible customer change of mind","RETURN_REFUND",[new(data.Item.Id,1)],[]),default);db.ChangeTracker.Clear();
+            var refundId=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"auto-return",new("Eligible customer change of mind","RETURN_REFUND",[new(data.Item.Id,1)],[f.ReturnProof()]),default);db.ChangeTracker.Clear();
             await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,refundId,new("ACCEPT","Accept eligible return",[]),default);db.ChangeTracker.Clear();
             var policy=new CustomerReturnPolicyEvidence("v1","published-terms",data.Order.CreatedAt.AddDays(-1),"checkout-notice",data.Order.CreatedAt.AddHours(-1));
             var input=new ShippingConclusionInput("CUSTOMER_CHANGE_AFTER_DELIVERY","CASE-POLICY",policy);
@@ -135,6 +136,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             db.Add(charge);await db.SaveChangesAsync();db.ChangeTracker.Clear();
             var work=Assert.Single(await f.Ledger.PendingAutomaticShippingAsync(default),w=>w.ChargeId==charge.Id);
             await Assert.ThrowsAsync<BusinessException>(()=>f.Ledger.ProcessAutomaticShippingAsync(work,default));db.ChangeTracker.Clear();
+            await f.ReturnDeliveredAsync(refundId, "AUTO-RETURN-TRACKING");
             await f.Cases.ShipmentAsync(f.Buyer.Id,refundId,new("GHN","AUTO-RETURN-TRACKING","Returned goods handed over"),default);db.ChangeTracker.Clear();
             await f.Cases.InspectAsync(f.Owner.Id,f.Shop.Id,refundId,new("RECEIVED","Returned goods received"),default);db.ChangeTracker.Clear();
             await f.Cases.InspectAsync(f.Owner.Id,f.Shop.Id,refundId,new("ACCEPT","Inspection accepts returned goods"),default);db.ChangeTracker.Clear();

@@ -50,7 +50,7 @@ public sealed partial class MarketplaceFinanceFlowTests
         await SellerVerificationTests.WithDatabase(async options=>{
             await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();var data=await f.Add("ONLINE-REFUND",2,"MOMO");
             (await db.Payments.SingleAsync()).ProviderReference="intent-reference";await db.SaveChangesAsync();db.ChangeTracker.Clear();
-            var id=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"online-refund",new("Hàng không đúng mô tả","REFUND_ONLY",[],[]),default);
+            var id=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"online-refund",new("Hàng không đúng mô tả","REFUND_ONLY",[],[f.ReturnProof()]),default);
             await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,id,new("ACCEPT","Đồng ý hoàn tiền theo kết quả kiểm tra",[]),default);db.ChangeTracker.Clear();
             (await db.Refunds.SingleAsync(r=>r.Id==id)).Destination="ORIGINAL";await db.SaveChangesAsync();db.ChangeTracker.Clear();
             var gateway=new LogicGateway("MOMO");var service=new OnlinePaymentService(f.Repo,f.Finance,[gateway],f.Refunds);

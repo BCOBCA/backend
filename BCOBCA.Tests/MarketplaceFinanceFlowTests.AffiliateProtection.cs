@@ -31,7 +31,7 @@ public sealed partial class MarketplaceFinanceFlowTests
                 await db.SaveChangesAsync();await f.Finance.AccrueOrderAsync(data.Order.Id,default);await tx.CommitAsync();
             }db.ChangeTracker.Clear();Assert.False(await f.Finance.ReleaseOneCommissionAsync(default));
             async Task RefundHalf(bool exception){
-                var input=new BCOBCA.BLL.DTOs.ReturnCaseInput("Hoàn một phần hàng lỗi","REFUND_ONLY",[new(data.Item.Id,1)],[]);
+                var input=new BCOBCA.BLL.DTOs.ReturnCaseInput("Hoàn một phần hàng lỗi","REFUND_ONLY",[new(data.Item.Id,1)],[f.ReturnProof()]);
                 var id=exception?await f.Cases.ExceptionAsync(f.Admin.Id,data.Order.Id,"affiliate-half",input,default):await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"affiliate-half",input,default);
                 await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,id,new("ACCEPT","Đồng ý hoàn phần hàng lỗi",[]),default);
                 await f.SetOriginalRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","AFFILIATE-TEST-REFUND",false,"Mô phỏng xác nhận hoàn trong cơ sở dữ liệu kiểm thử"),default);db.ChangeTracker.Clear();

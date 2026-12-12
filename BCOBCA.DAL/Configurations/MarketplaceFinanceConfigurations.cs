@@ -80,6 +80,8 @@ public sealed class OrderComplaintConfiguration : IEntityTypeConfiguration<Order
     public void Configure(EntityTypeBuilder<OrderComplaint> b)
     {
         b.ToTable("OrderComplaints");b.HasKey(x => x.Id);b.Property(x => x.Version).IsRowVersion();b.HasIndex(x => new { x.OrderId,x.Status });
+        b.Property(x => x.InitiatorSide).HasMaxLength(10).HasDefaultValue("BUYER");
+        b.HasOne<Account>().WithMany().HasForeignKey(x => x.InitiatorAccountId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<Refund>().WithMany().HasForeignKey(x => x.RefundId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
@@ -99,6 +101,7 @@ public sealed class AfterSalesEventConfiguration : IEntityTypeConfiguration<Afte
     public void Configure(EntityTypeBuilder<AfterSalesEvent> b)
     {
         b.ToTable("AfterSalesEvents");b.HasKey(x => x.Id);b.HasIndex(x => new { x.OrderId,x.CreatedAt });
+        b.Property(x => x.EvidenceJson).HasDefaultValue("[]");
         b.HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<Refund>().WithMany().HasForeignKey(x => x.RefundId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<OrderComplaint>().WithMany().HasForeignKey(x => x.ComplaintId).OnDelete(DeleteBehavior.Restrict);

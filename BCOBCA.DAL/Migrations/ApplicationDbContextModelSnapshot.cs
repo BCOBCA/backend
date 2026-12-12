@@ -1027,6 +1027,49 @@ namespace BCOBCA.DAL.Migrations
                         });
                 });
 
+            modelBuilder.Entity("BCOBCA.DAL.Entities.AfterSalesAttachment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<string>("MediaType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("UploaderAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UploaderAccountId");
+
+                    b.HasIndex("Url")
+                        .IsUnique();
+
+                    b.ToTable("AfterSalesAttachments", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AfterSalesAttachment_Size", "\"SizeBytes\" > 0 AND \"SizeBytes\" <= 26214400");
+                        });
+                });
+
             modelBuilder.Entity("BCOBCA.DAL.Entities.AfterSalesEvent", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1045,6 +1088,12 @@ namespace BCOBCA.DAL.Migrations
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("EvidenceJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("[]");
 
                     b.Property<Guid>("OrderId")
                         .HasColumnType("uuid");
@@ -2898,6 +2947,16 @@ namespace BCOBCA.DAL.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<Guid?>("InitiatorAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("InitiatorSide")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("BUYER");
+
                     b.Property<Guid>("OrderId")
                         .HasColumnType("uuid");
 
@@ -2929,6 +2988,8 @@ namespace BCOBCA.DAL.Migrations
                         .HasColumnName("xmin");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("InitiatorAccountId");
 
                     b.HasIndex("RefundId");
 
@@ -3408,6 +3469,52 @@ namespace BCOBCA.DAL.Migrations
                         });
                 });
 
+            modelBuilder.Entity("BCOBCA.DAL.Entities.PlatformWalletCashReceipt", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ActorAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("BankReference")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("SourceReference")
+                        .IsRequired()
+                        .HasMaxLength(180)
+                        .HasColumnType("character varying(180)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorAccountId");
+
+                    b.HasIndex("BankReference")
+                        .IsUnique();
+
+                    b.HasIndex("Kind", "SourceReference");
+
+                    b.ToTable("PlatformWalletCashReceipts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PlatformWalletCashReceipt_Amount", "\"Amount\" > 0 AND \"Amount\" = trunc(\"Amount\")");
+                        });
+                });
+
             modelBuilder.Entity("BCOBCA.DAL.Entities.PlatformWalletEntry", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3438,6 +3545,9 @@ namespace BCOBCA.DAL.Migrations
                         .HasMaxLength(180)
                         .HasColumnType("character varying(180)");
 
+                    b.Property<Guid?>("ReversalOfEntryId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("SourceId")
                         .HasColumnType("uuid");
 
@@ -3454,6 +3564,10 @@ namespace BCOBCA.DAL.Migrations
 
                     b.HasIndex("Reference")
                         .IsUnique();
+
+                    b.HasIndex("ReversalOfEntryId")
+                        .IsUnique()
+                        .HasFilter("\"ReversalOfEntryId\" IS NOT NULL");
 
                     b.ToTable("PlatformWalletEntries", (string)null);
                 });
@@ -3525,6 +3639,41 @@ namespace BCOBCA.DAL.Migrations
                     b.ToTable("PlatformWalletRequests", null, t =>
                         {
                             t.HasCheckConstraint("CK_PlatformWalletRequest_Amount", "\"Amount\" > 0 AND \"Amount\" = trunc(\"Amount\")");
+                        });
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.PlatformWalletReserve", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("HeldAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<bool>("IsFunded")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("SourceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Kind", "SourceId")
+                        .IsUnique();
+
+                    b.ToTable("PlatformWalletReserves", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PlatformWalletReserve_Amount", "\"HeldAmount\" >= 0");
                         });
                 });
 
@@ -4287,6 +4436,13 @@ namespace BCOBCA.DAL.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("ReasonCode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasDefaultValue("OTHER");
+
                     b.Property<string>("RequestHash")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -4409,6 +4565,89 @@ namespace BCOBCA.DAL.Migrations
                         {
                             t.HasCheckConstraint("CK_RefundLine_Amounts", "\"Quantity\" > 0 AND \"Amount\" >= 0");
                         });
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ReturnShipment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Carrier")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("ClientReference")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("CreationAttempts")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("DeliveredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FailureReason")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<int>("GhnShopId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("ProviderUpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("RefundId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("RequestJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("RequestedByAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("StoreId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TrackingCode")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClientReference")
+                        .IsUnique();
+
+                    b.HasIndex("RefundId")
+                        .IsUnique();
+
+                    b.HasIndex("RequestedByAccountId");
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("TrackingCode")
+                        .IsUnique()
+                        .HasFilter("\"TrackingCode\" <> ''");
+
+                    b.HasIndex("Status", "NextAttemptAt");
+
+                    b.ToTable("ReturnShipments", (string)null);
                 });
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.SellerOrder", b =>
@@ -6355,6 +6594,15 @@ namespace BCOBCA.DAL.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("BCOBCA.DAL.Entities.AfterSalesAttachment", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("UploaderAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("BCOBCA.DAL.Entities.AfterSalesEvent", b =>
                 {
                     b.HasOne("BCOBCA.DAL.Entities.Account", null)
@@ -6780,6 +7028,11 @@ namespace BCOBCA.DAL.Migrations
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.OrderComplaint", b =>
                 {
+                    b.HasOne("BCOBCA.DAL.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("InitiatorAccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("BCOBCA.DAL.Entities.Order", null)
                         .WithMany()
                         .HasForeignKey("OrderId")
@@ -6933,6 +7186,15 @@ namespace BCOBCA.DAL.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("BCOBCA.DAL.Entities.PlatformWalletCashReceipt", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("ActorAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("BCOBCA.DAL.Entities.PlatformWalletEntry", b =>
                 {
                     b.HasOne("BCOBCA.DAL.Entities.Account", null)
@@ -6940,6 +7202,11 @@ namespace BCOBCA.DAL.Migrations
                         .HasForeignKey("ActorAccountId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.PlatformWalletEntry", null)
+                        .WithMany()
+                        .HasForeignKey("ReversalOfEntryId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.PlatformWalletRequest", b =>
@@ -7142,6 +7409,27 @@ namespace BCOBCA.DAL.Migrations
                     b.HasOne("BCOBCA.DAL.Entities.Refund", null)
                         .WithMany()
                         .HasForeignKey("RefundId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BCOBCA.DAL.Entities.ReturnShipment", b =>
+                {
+                    b.HasOne("BCOBCA.DAL.Entities.Refund", null)
+                        .WithMany()
+                        .HasForeignKey("RefundId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("RequestedByAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BCOBCA.DAL.Entities.Store", null)
+                        .WithMany()
+                        .HasForeignKey("StoreId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

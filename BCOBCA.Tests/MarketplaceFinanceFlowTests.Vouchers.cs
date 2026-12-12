@@ -25,7 +25,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             await db.GetService<IMigrator>().MigrateAsync("20261128101809_CarrierCompensationEvidence");await db.GetService<IMigrator>().MigrateAsync();db.ChangeTracker.Clear();
             Assert.True((await db.Orders.AsNoTracking().SingleAsync()).FinanceReviewRequired);
             await f.Match(data.Shipment,80000,"LEGACY-FUNDING-RECEIPT",80000);db.ChangeTracker.Clear();Assert.False(await f.Ledger.SettleOneAsync(default));
-            var id=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"legacy-half-return",new("Yêu cầu trả một sản phẩm sai mẫu","REFUND_ONLY",[new(data.Item.Id,1)],[]),default);db.ChangeTracker.Clear();
+            var id=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"legacy-half-return",new("Yêu cầu trả một sản phẩm sai mẫu","REFUND_ONLY",[new(data.Item.Id,1)],[f.ReturnProof()]),default);db.ChangeTracker.Clear();
             await Assert.ThrowsAsync<BusinessException>(()=>f.Ledger.ReviewFundingAsync(f.Admin.Id,data.Order.Id,new([new(data.Item.Id,20000)],"ORIGINAL-VOUCHER-INVOICE","Chưa xác minh tỷ lệ phí sàn gốc"),default));db.ChangeTracker.Clear();
             await f.Ledger.ReviewFundingAsync(f.Admin.Id,data.Order.Id,new([new(data.Item.Id,20000)],"ORIGINAL-VOUCHER-INVOICE","Đối chiếu chứng từ gốc, sàn chịu toàn bộ voucher",.05m),default);db.ChangeTracker.Clear();
             Assert.False((await db.Orders.AsNoTracking().SingleAsync()).FinanceReviewRequired);Assert.Equal(10000,(await db.Set<RefundLine>().SingleAsync()).PlatformVoucherSubsidy);
@@ -57,7 +57,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             db.ChangeTracker.Clear();
             for(var n=0;n<2;n++)
             {
-                var id=await f.Cases.RequestAsync(f.Buyer.Id,order.Id,"voucher-return-"+n,new("Trả lại một sản phẩm không đúng","REFUND_ONLY",[new(item.Id,1)],[]),default);db.ChangeTracker.Clear();
+                var id=await f.Cases.RequestAsync(f.Buyer.Id,order.Id,"voucher-return-"+n,new("Trả lại một sản phẩm không đúng","REFUND_ONLY",[new(item.Id,1)],[f.ReturnProof()]),default);db.ChangeTracker.Clear();
                 await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,id,new("ACCEPT","Xác minh và đồng ý hoàn sản phẩm",[]),default);db.ChangeTracker.Clear();
                 await f.SetOriginalRefundStatusAsync(f.Admin.Id,id,new("COMPLETED",customerPaid>0?"VOUCHER-REFUND-"+n:"",false,"Đã đối chiếu khoản hoàn và trợ giá"),default);db.ChangeTracker.Clear();
                 var refund=await db.Refunds.AsNoTracking().SingleAsync(r=>r.Id==id);Assert.Equal(customerPaid/2,refund.Amount);

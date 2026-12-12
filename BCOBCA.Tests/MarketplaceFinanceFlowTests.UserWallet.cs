@@ -17,7 +17,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             await using var db = new ApplicationDbContext(options); var f = new Fixture(db); await f.Initialize();
             var order = await f.Add("USER-WALLET-REFUND", 3);
             var wallet = new UserWalletService(f.Repo, f.Config); await wallet.GetAsync(f.Buyer.Id, default);
-            var id = await f.Cases.RequestAsync(f.Buyer.Id, order.Order.Id, "wallet-refund", new("Sản phẩm không đúng mô tả", "REFUND_ONLY", [], []), default);
+            var id = await f.Cases.RequestAsync(f.Buyer.Id, order.Order.Id, "wallet-refund", new("Sản phẩm không đúng mô tả", "REFUND_ONLY", [], [f.ReturnProof()]), default);
             await f.Cases.DecideAsync(f.Owner.Id, f.Shop.Id, id, new("ACCEPT", "Đồng ý hoàn tiền", []), default);
             await Assert.ThrowsAsync<BusinessException>(() => f.Refunds.SetRefundStatusAsync(f.Owner.Id, id, new("COMPLETED", "", false, "Không đủ quyền xác nhận"), default));
             await Assert.ThrowsAsync<BusinessException>(() => f.Refunds.SetRefundStatusAsync(f.Admin.Id, id, new("COMPLETED", "BANK-CANNOT-PAY-AGAIN", false, "Không chi ngân hàng thêm"), default));

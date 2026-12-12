@@ -13,6 +13,7 @@ public sealed class PlatformWallet
 
 public sealed class PlatformWalletEntry
 {
+    public Guid? ReversalOfEntryId { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Type { get; set; } = "";
     public string Reference { get; set; } = "";

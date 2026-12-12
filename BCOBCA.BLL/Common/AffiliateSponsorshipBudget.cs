@@ -8,6 +8,7 @@ public static class AffiliateSponsorshipBudget
 {
     public static IQueryable<AffiliateSponsorship> Available(ICommerceStore store, Product product, DateTimeOffset now)
         => store.Set<AffiliateSponsorship>().Where(s => s.Status == "ACTIVE" && s.StartsAt <= now && s.EndsAt > now
+            && store.Set<PlatformWalletReserve>().Any(r => r.Kind == "AFFILIATE" && r.SourceId == s.Id && r.IsFunded)
             && s.Budget > s.CommittedAmount + s.SettledAmount
             && (s.Scope == "ALL" || store.Set<AffiliateSponsorshipTarget>().Any(t => t.SponsorshipId == s.Id
                 && (s.Scope == "PRODUCT" && t.ProductId == product.Id || s.Scope == "STORE" && t.StoreId == product.StoreId

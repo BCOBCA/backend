@@ -30,4 +30,13 @@ public sealed class ShopFinanceController(MarketplaceLedgerService ledger,AfterS
     [HttpPut("returns/{id:guid}/inspection")]
     public async Task<IActionResult> Inspect(Guid storeId,Guid id,ReturnInspectionInput input,CancellationToken ct)
     { await cases.InspectAsync(Actor,storeId,id,input,ct);return Ok(ApiResponse<object>.Ok(new { })); }
+    [HttpPost("returns/{id:guid}/confirm")]
+    public async Task<IActionResult> Confirm(Guid storeId,Guid id,ReturnInspectionInput input,CancellationToken ct)
+    { await cases.ConfirmReturnAsync(Actor,storeId,id,input.Reason,ct);return Ok(ApiResponse<object>.Ok(new { })); }
+    [HttpPost("returns/{id:guid}/shipment")]
+    public async Task<IActionResult> CreateShipment(Guid storeId,Guid id,CancellationToken ct)
+        => StatusCode(201,ApiResponse<ResourceIdDto>.Ok(new(await cases.CreateReturnShipmentAsync(Actor,storeId,id,ct))));
+    [HttpPost("returns/{id:guid}/complaints")]
+    public async Task<IActionResult> Complain(Guid storeId,Guid id,ComplaintInput input,CancellationToken ct)
+        => StatusCode(201,ApiResponse<ResourceIdDto>.Ok(new(await cases.ShopComplainAsync(Actor,storeId,id,input,ct))));
 }

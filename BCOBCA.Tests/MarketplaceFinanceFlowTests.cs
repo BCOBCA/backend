@@ -41,6 +41,41 @@ public sealed partial class MarketplaceFinanceFlowTests
         public FinanceService Finance => new(Repo,Config);
         public MarketplaceLedgerService Ledger => new(Repo,Config,Finance);
         public AfterSalesService Cases => new(Repo,Ledger);
+        public async Task FundSponsorshipsAsync()
+        {
+            await using var tx = await Repo.BeginTransactionAsync(default);
+            foreach (var program in await db.Set<AffiliateSponsorship>().Where(p =>
+                !db.Set<PlatformWalletReserve>().Any(r => r.Kind == "AFFILIATE" && r.SourceId == p.Id && r.IsFunded)).ToArrayAsync())
+            {
+                await new PlatformWalletService(Repo).FundAffiliateAsync(Admin.Id, program, default);
+                await Repo.SaveChangesAsync(default);
+            }
+            await tx.CommitAsync(default);
+        }
+
+        public async Task ReturnDeliveredAsync(Guid refundId, string trackingCode)
+        {
+            var refund = await db.Refunds.SingleAsync(r => r.Id == refundId);
+            db.Add(new ReturnShipment { RefundId = refundId, StoreId = Shop.Id, RequestedByAccountId = Owner.Id,
+                ClientReference = "test-return-" + refundId.ToString("N"), Carrier = "GHN",
+                GhnShopId = 123, TrackingCode = trackingCode, Status = "DELIVERED",
+                CreatedAt = DateTimeOffset.UtcNow.AddHours(-1), DeliveredAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+        }
+
+        private string? returnProof;
+        public string ReturnProof()
+        {
+            if (returnProof != null) return returnProof;
+            var id = Guid.NewGuid();
+            returnProof = $"https://res.cloudinary.com/fixture/image/upload/buyer-return-{id:N}.jpg";
+            db.Add(new AfterSalesAttachment { Id = id, UploaderAccountId = BuyerAccount.Id, Url = returnProof,
+                MediaType = "image/jpeg", FileName = "buyer-return.jpg", SizeBytes = 1024, CreatedAt = DateTimeOffset.UtcNow });
+            db.SaveChanges();
+            return returnProof;
+        }
+
         public RefundSettlementService Refunds => new(Repo);
         // These regression cases explicitly exercise historical bank/provider refunds.
         public async Task SetOriginalRefundStatusAsync(Guid actor, Guid id, RefundStatusRequest input, CancellationToken ct)
@@ -141,12 +176,13 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options => {
             await using var db = new ApplicationDbContext(options);var f = new Fixture(db);await f.Initialize();var order = await f.Add("PARTIAL-RETURN",6,quantity: 3);
-            var input = new ReturnCaseInput("Giao sai một sản phẩm","RETURN_REFUND",[new(order.Item.Id,1)],["https://example.test/evidence.jpg"]);
+            var input = new ReturnCaseInput("Giao sai một sản phẩm","RETURN_REFUND",[new(order.Item.Id,1)],[f.ReturnProof()]);
             var id = await f.Cases.RequestAsync(f.Buyer.Id,order.Order.Id,"return-one",input,default);
             Assert.Equal(id,await f.Cases.RequestAsync(f.Buyer.Id,order.Order.Id,"return-one",input,default));
             var detail = await f.Cases.DetailAsync(f.Owner.Id,id,f.Shop.Id,false,default);
             Assert.Equal(33333.33m,detail.Amount);Assert.Equal(24,(detail.ResponseDueAt!.Value-detail.CreatedAt).TotalHours,6);
             await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,id,new("ACCEPT","Chấp nhận trả sản phẩm giao sai",[]),default);
+            await f.ReturnDeliveredAsync(id, "RETURN-TRACK");
             await f.Cases.ShipmentAsync(f.Buyer.Id,id,new("GHN","RETURN-TRACK","Đã bàn giao vận chuyển trả hàng"),default);
             await f.Cases.InspectAsync(f.Owner.Id,f.Shop.Id,id,new("RECEIVED","Đã nhận hàng trả từ vận chuyển"),default);
             Assert.Equal("PENDING",await db.Refunds.Where(r => r.Id == id).Select(r => r.Status).SingleAsync());
@@ -176,18 +212,21 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options => {
             await using var db = new ApplicationDbContext(options);var f = new Fixture(db);await f.Initialize();var order = await f.Add("TIMEOUT-RETURN",3);
-            var id = await f.Cases.RequestAsync(f.Buyer.Id,order.Order.Id,"timeout",new("Sản phẩm không đúng mô tả","REFUND_ONLY",[],[]),default);
+            var id = await f.Cases.RequestAsync(f.Buyer.Id,order.Order.Id,"timeout",new("Sản phẩm không đúng mô tả","REFUND_ONLY",[],[f.ReturnProof()]),default);
             if(shopRejects){await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,id,new("REJECT","Shop không đồng ý, cần admin xác minh",[]),default);db.ChangeTracker.Clear();}
             else{var r = await db.Refunds.SingleAsync(x => x.Id == id);r.ShopResponseDueAt = DateTimeOffset.UtcNow.AddMinutes(-1);await db.SaveChangesAsync();db.ChangeTracker.Clear();Assert.True(await f.Cases.EscalateOneAsync(default));Assert.False(await f.Cases.EscalateOneAsync(default));}
             Assert.Equal("ESCALATED",(await f.Cases.DetailAsync(f.Admin.Id,id,null,true,default)).ReturnStage);
             var c = await f.Cases.ComplainAsync(f.Buyer.Id,order.Order.Id,new(id,"Yêu cầu admin giải quyết",[]),default);
-            await f.Cases.AdminDecisionAsync(f.Admin.Id,id,new("REJECT","Kết quả xác minh không chấp nhận",[]),default);
             var o = await db.Orders.SingleAsync(x => x.Id == order.Order.Id);o.DeliveredAt = DateTimeOffset.UtcNow.AddDays(-8);o.ProtectionExpiresAt = o.DeliveredAt.Value.AddDays(7);
             (await db.Shipments.SingleAsync(s => s.Id == order.Shipment.Id)).DeliveredAt = o.DeliveredAt;
             await db.SaveChangesAsync();db.ChangeTracker.Clear();
             await f.Match(order.Shipment,100000,"TIMEOUT-RECEIPT",100000);
             Assert.False(await f.Ledger.SettleOneAsync(default));
-            await f.Cases.ResolveComplaintAsync(f.Admin.Id,c,new("REJECTED","Đã xác minh và thông báo kết quả"),default);
+            await f.Cases.AdminDecisionAsync(f.Admin.Id,id,new("REJECT","Kết quả xác minh không chấp nhận",[]),default);
+            db.ChangeTracker.Clear();
+            var complaint = await db.Set<OrderComplaint>().AsNoTracking().SingleAsync(x => x.Id == c);
+            Assert.Equal("RESOLVED", complaint.Status);Assert.NotNull(complaint.ResolvedAt);
+            await Assert.ThrowsAsync<BusinessException>(() => f.Cases.ResolveComplaintAsync(f.Admin.Id,c,new("REJECTED","Kh?ng x? l? l?i khi?u n?i ?? c? k?t qu?"),default));
             Assert.True(await f.Ledger.SettleOneAsync(default));
         });
     }

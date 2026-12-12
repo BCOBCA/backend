@@ -71,7 +71,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options=>{
             await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();var data=await f.Add("REFUND-EXECUTION",2);
-            var refund=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"manual-refund-execution",new("Hàng không đúng mô tả cần hoàn tiền","REFUND_ONLY",[],[]),default);
+            var refund=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"manual-refund-execution",new("Hàng không đúng mô tả cần hoàn tiền","REFUND_ONLY",[],[f.ReturnProof()]),default);
             await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,refund,new("ACCEPT","Đồng ý hoàn tiền cho khách",[]),default);db.ChangeTracker.Clear();
             var banking=new MarketplaceBankingService(f.Repo,f.Config);var bankId=await banking.CreateAsync(f.BuyerAccount.Id,new(Guid.NewGuid(),"CUSTOMER_REFUND",null,new("Test Bank","111111111111","CUSTOMER"),"Tài khoản nhận hoàn tiền"),default);db.ChangeTracker.Clear();
             var bank=Assert.Single(await banking.AccountsAsync(f.BuyerAccount.Id,null,default));bank=await banking.ReviewAsync(f.Admin.Id,bankId,new("VERIFIED","Đã đối chiếu thông tin người nhận hoàn tiền",true,new("bank.png","image/png",Proof),bank.Revision),default);db.ChangeTracker.Clear();

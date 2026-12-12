@@ -19,6 +19,8 @@ public sealed class PlatformWalletEntryConfiguration : IEntityTypeConfiguration<
     public void Configure(EntityTypeBuilder<PlatformWalletEntry> b)
     {
         b.ToTable("PlatformWalletEntries"); b.HasKey(x => x.Id);
+        b.HasIndex(x => x.ReversalOfEntryId).IsUnique().HasFilter("\"ReversalOfEntryId\" IS NOT NULL");
+        b.HasOne<PlatformWalletEntry>().WithMany().HasForeignKey(x => x.ReversalOfEntryId).OnDelete(DeleteBehavior.Restrict);
         b.HasIndex(x => x.Reference).IsUnique(); b.HasIndex(x => x.CreatedAt);
         b.Property(x => x.Reference).HasMaxLength(180); b.Property(x => x.Type).HasMaxLength(40);
         b.Property(x => x.Description).HasMaxLength(1000);

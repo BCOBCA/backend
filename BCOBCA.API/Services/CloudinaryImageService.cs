@@ -12,6 +12,20 @@ public sealed class CloudinaryImageService(HttpClient client, IConfiguration con
 {
     public const long MaxImageBytes = 5 * 1024 * 1024;
     public const long MaxRequestBytes = MaxImageBytes + 64 * 1024;
+    public const long MaxEvidenceRequestBytes = 25 * 1024 * 1024 + 64 * 1024;
+
+    public async Task<ImageUploadDto> UploadAfterSalesEvidenceAsync(IFormFile file,CancellationToken ct)
+    {
+        if (file.ContentType.StartsWith("image/",StringComparison.OrdinalIgnoreCase)) return await UploadAsync(file,ct);
+        if (file.Length <= 0 || file.Length > 25 * 1024 * 1024) throw new BusinessException("Video phải có dung lượng từ 1 byte đến 25 MB.",413);
+        await using var buffer = new MemoryStream((int)file.Length);
+        await file.CopyToAsync(buffer,ct);
+        var bytes = buffer.ToArray();
+        var mp4 = bytes.Length >= 12 && bytes.AsSpan(4,4).SequenceEqual("ftyp"u8);
+        var webm = bytes.Length >= 4 && bytes.AsSpan(0,4).SequenceEqual(new byte[] { 0x1A,0x45,0xDF,0xA3 });
+        if (buffer.Length != file.Length || !(mp4 && file.ContentType == "video/mp4" || webm && file.ContentType == "video/webm")) throw new BusinessException("Chỉ nhận ảnh JPEG/PNG/WebP và video MP4/WebM hợp lệ.");
+        return await UploadBufferAsync(buffer,mp4?"video/mp4":"video/webm","video","",ct);
+    }
 
     public async Task<ImageUploadDto> UploadAsync(IFormFile file, CancellationToken ct)
     {
@@ -99,7 +113,7 @@ public sealed class CloudinaryImageService(HttpClient client, IConfiguration con
             var url = ReadString(root, "secure_url");
             var uploadedId = ReadString(root, "public_id");
             var format = ReadString(root, "format");
-            if (uploadedId != publicId || ReadString(root, "resource_type") != resourceType || (resourceType == "image" && format is not ("jpg" or "jpeg" or "png" or "webp"))
+            if (uploadedId != publicId || ReadString(root, "resource_type") != resourceType || (resourceType == "image" && format is not ("jpg" or "jpeg" or "png" or "webp")) || (resourceType == "video" && format is not ("mp4" or "webm"))
                 || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || uri.Host != "res.cloudinary.com"
                 || !uri.IsDefaultPort || uri.UserInfo.Length != 0 || !uri.AbsolutePath.StartsWith($"/{cloud}/{resourceType}/upload/", StringComparison.Ordinal))
                 throw new BusinessException("Dịch vụ lưu trữ trả về thông tin ảnh không hợp lệ.", 502);

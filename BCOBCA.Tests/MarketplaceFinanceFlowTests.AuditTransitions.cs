@@ -55,7 +55,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options=>{
             await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();var data=await f.Add("EXCHANGE-FAIL-CLOSED",0);
-            await Assert.ThrowsAsync<BusinessException>(()=>f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"unsupported-exchange",new("Yêu cầu đổi hàng cần chính sách riêng",mode,[],[]),default));
+            await Assert.ThrowsAsync<BusinessException>(()=>f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"unsupported-exchange",new("Yêu cầu đổi hàng cần chính sách riêng",mode,[],[f.ReturnProof()]),default));
             Assert.Empty(await db.Refunds.ToArrayAsync());Assert.Empty(await db.Set<ShopLedgerEntry>().ToArrayAsync());Assert.Empty(await db.PaymentTransactions.ToArrayAsync());
         });
     }

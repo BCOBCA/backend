@@ -68,8 +68,9 @@ public sealed partial class MarketplaceFinanceFlowTests
             await db.SaveChangesAsync();db.ChangeTracker.Clear();
             await using(var tx=await f.Repo.BeginTransactionAsync(default)){await f.Finance.AccrueOrderAsync(data.Order.Id,default);await tx.CommitAsync();}db.ChangeTracker.Clear();
             async Task<Guid> ReturnOne(string key){
-                var id=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,key,new("Finalized fault with an eligible return","RETURN_REFUND",[new(data.Item.Id,1)],[]),default);db.ChangeTracker.Clear();
+                var id=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,key,new("Finalized fault with an eligible return","RETURN_REFUND",[new(data.Item.Id,1)],[f.ReturnProof()]),default);db.ChangeTracker.Clear();
                 await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,id,new("ACCEPT","Accept the return",[]),default);db.ChangeTracker.Clear();
+                await f.ReturnDeliveredAsync(id, "RETURN-"+key);
                 await f.Cases.ShipmentAsync(f.Buyer.Id,id,new("GHN","RETURN-"+key,"Actual return transport"),default);db.ChangeTracker.Clear();
                 await f.Cases.InspectAsync(f.Owner.Id,f.Shop.Id,id,new("RECEIVED","Returned goods received"),default);db.ChangeTracker.Clear();
                 await f.Cases.InspectAsync(f.Owner.Id,f.Shop.Id,id,new("ACCEPT","Inspection accepts returned goods"),default);db.ChangeTracker.Clear();return id;
@@ -112,8 +113,9 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options=>{
             await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();var data=await f.Add("DISCLOSED-CUSTOMER-RETURN",3,method,quantity:2);
-            var refundId=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"change-of-mind",new("Valid change of mind under published return policy","RETURN_REFUND",[new(data.Item.Id,returnedQuantity)],[]),default);db.ChangeTracker.Clear();
+            var refundId=await f.Cases.RequestAsync(f.Buyer.Id,data.Order.Id,"change-of-mind",new("Valid change of mind under published return policy","RETURN_REFUND",[new(data.Item.Id,returnedQuantity)],[f.ReturnProof()]),default);db.ChangeTracker.Clear();
             await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,refundId,new("ACCEPT","Accept eligible customer return",[]),default);db.ChangeTracker.Clear();
+            await f.ReturnDeliveredAsync(refundId, "ACTUAL-RETURN-SERVICE");
             await f.Cases.ShipmentAsync(f.Buyer.Id,refundId,new("GHN","ACTUAL-RETURN-SERVICE","Customer handed over the returned goods"),default);db.ChangeTracker.Clear();
             await f.Cases.InspectAsync(f.Owner.Id,f.Shop.Id,refundId,new("RECEIVED","Actual returned goods received"),default);db.ChangeTracker.Clear();
             await f.Cases.InspectAsync(f.Owner.Id,f.Shop.Id,refundId,new("ACCEPT","Inspection accepts the returned goods"),default);db.ChangeTracker.Clear();

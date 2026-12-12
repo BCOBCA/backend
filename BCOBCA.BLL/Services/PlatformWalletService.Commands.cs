@@ -33,6 +33,7 @@ public sealed partial class PlatformWalletService
         if (input.Kind != "TOPUP") {
             var balance = await Balances(ct);
             if (input.Amount > balance.Total - balance.Held) throw new BusinessException("Số dư khả dụng không đủ.", 409);
+            if (input.Amount > await CashBacking(ct) - balance.Held) throw new BusinessException("Chưa đủ tiền đã đối chiếu ngân hàng để chi/rút. Cần xác nhận khoản thực nhận.",409);
             if (input.Kind == "WITHDRAW" && string.IsNullOrEmpty(wallet.AccountNumber)) throw new BusinessException("Thiết lập tài khoản ngân hàng trước khi tạo yêu cầu rút.");
         }
         var request = new PlatformWalletRequest { Id = input.CommandId, Kind = input.Kind, Amount = input.Amount, Note = input.Note.Trim(), ActorAccountId = actor,
@@ -54,6 +55,7 @@ public sealed partial class PlatformWalletService
         }
         if (request.Status != "PENDING") throw new BusinessException("Yêu cầu đã đóng.", 409);
         if (await store.Set<PlatformWalletRequest>().AnyAsync(r => r.Status == "CONFIRMED" && r.TransferReference == reference, ct)) throw new BusinessException("Mã giao dịch ngân hàng đã được ghi nhận.", 409);
+        if (await store.Set<PlatformWalletCashReceipt>().AnyAsync(r => r.BankReference == reference,ct)) throw new BusinessException("Mã ngân hàng đã ghi nhận thực thu.",409);
         request.Status = "CONFIRMED"; request.CompletedAt = DateTimeOffset.UtcNow; request.TransferReference = reference;
         Entry(actor, request.Kind, $"request-confirm:{id}", request.Note + " · " + reference, id,
             cash: request.Kind == "TOPUP" ? request.Amount : -request.Amount, held: request.Kind == "TOPUP" ? 0 : -request.Amount);

@@ -65,7 +65,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             var collection=Assert.Single(await db.Set<CarrierCodCollection>().ToArrayAsync());Assert.Equal(100000,collection.Amount);Assert.Equal(first,collection.CollectedAt);
             if(initiallyCollected)
             {
-                var request=await f.Cases.RequestAsync(f.Buyer.Id,order.Id,"completed-return",new("Yêu cầu hoàn trong bảy ngày sau khi đơn hoàn thành","REFUND_ONLY",[new(data.Item.Id,1)],[]),default);
+                var request=await f.Cases.RequestAsync(f.Buyer.Id,order.Id,"completed-return",new("Yêu cầu hoàn trong bảy ngày sau khi đơn hoàn thành","REFUND_ONLY",[new(data.Item.Id,1)],[f.ReturnProof()]),default);
                 Assert.NotEqual(Guid.Empty,request);Assert.Equal("COMPLETED",(await db.Orders.AsNoTracking().SingleAsync()).Status);
                 Assert.Equal("PENDING",(await db.Refunds.AsNoTracking().SingleAsync()).Status);
             }
@@ -99,7 +99,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options => {
             await using var db = new ApplicationDbContext(options);var f = new Fixture(db);await f.Initialize();var order = await f.Add("REFUND-BEFORE-COD",3);
-            var id = await f.Cases.RequestAsync(f.Buyer.Id,order.Order.Id,"full-return",new("Hoàn tiền do giao sai sản phẩm","REFUND_ONLY",[],[]),default);
+            var id = await f.Cases.RequestAsync(f.Buyer.Id,order.Order.Id,"full-return",new("Hoàn tiền do giao sai sản phẩm","REFUND_ONLY",[],[f.ReturnProof()]),default);
             await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,id,new("ACCEPT","Xác nhận lỗi và đồng ý hoàn tiền",[]),default);
             await f.SetOriginalRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","FULL-REFUND-BANK",false,"Đã chuyển hoàn thực tế cho khách"),default);db.ChangeTracker.Clear();
             Assert.Equal("REFUNDED",(await db.Payments.SingleAsync()).Status);
@@ -123,7 +123,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             Assert.True(await f.Ledger.SettleOneAsync(default));Assert.Equal(63333.34m,(await f.Wallet.WalletAsync(f.Owner.Id,f.Shop.Id,new(),default)).Summary.AvailableBalance);
             var zero = await f.Add("ZERO-MERCHANDISE",3);
             tracked = await db.Orders.SingleAsync(o => o.Id == zero.Order.Id);tracked.TotalAmount = 103000;tracked.ShippingFee = 3000;(await db.Payments.SingleAsync(p => p.Id == zero.Payment.Id)).Amount = 103000;(await db.Shipments.SingleAsync(s => s.Id == zero.Shipment.Id)).CollectedCodAmount = 103000;await db.SaveChangesAsync();db.ChangeTracker.Clear();
-            id = await f.Cases.RequestAsync(f.Buyer.Id,zero.Order.Id,"refund-merchandise",new("Hoàn toàn bộ sản phẩm không đúng","REFUND_ONLY",[],[]),default);
+            id = await f.Cases.RequestAsync(f.Buyer.Id,zero.Order.Id,"refund-merchandise",new("Hoàn toàn bộ sản phẩm không đúng","REFUND_ONLY",[],[f.ReturnProof()]),default);
             await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,id,new("ACCEPT","Đồng ý hoàn tiền toàn bộ sản phẩm",[]),default);
             await f.SetOriginalRefundStatusAsync(f.Admin.Id,id,new("COMPLETED","ZERO-MERCH-REFUND",false,"Đã thực hiện hoàn tiền sản phẩm"),default);
             tracked = await db.Orders.SingleAsync(o => o.Id == zero.Order.Id);tracked.DeliveredAt = DateTimeOffset.UtcNow.AddDays(-9);tracked.ProtectionExpiresAt = tracked.DeliveredAt.Value.AddDays(7);(await db.Shipments.SingleAsync(s => s.Id == zero.Shipment.Id)).DeliveredAt = tracked.DeliveredAt;await db.SaveChangesAsync();db.ChangeTracker.Clear();
