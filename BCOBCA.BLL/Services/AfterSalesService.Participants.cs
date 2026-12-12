@@ -25,7 +25,7 @@ public sealed partial class AfterSalesService
         var (r,o) = await CaseAsync(id,ct); await ShopOrderAsync(actor,shop,o.Id,ct);
         if (r.Status != "PENDING" || r.ReturnStage != "WAITING_SHOP_CONFIRM") throw new BusinessException("Yêu cầu không chờ shop xác nhận hoàn hàng.",409);
         r.ReturnStage = "WAITING_RETURN";
-        r.ShopResponseDueAt = DateTimeOffset.UtcNow.AddHours(await store.Set<MarketplaceFinanceConfiguration>().Select(c => c.ShopResponseHours).SingleAsync(ct));
+        r.StageDueAt = await ReturnWorkflow.NextDeadlineAsync(store,ct);
         Event(actor,o.Id,"SHOP_CONFIRM_RETURN",reason,r.Id);
         await NotifyCaseAsync(o,"Shop đã xác nhận hoàn hàng",reason,ct);
         await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);

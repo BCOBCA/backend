@@ -187,6 +187,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             await f.Cases.InspectAsync(f.Owner.Id,f.Shop.Id,id,new("RECEIVED","Đã nhận hàng trả từ vận chuyển"),default);
             Assert.Equal("PENDING",await db.Refunds.Where(r => r.Id == id).Select(r => r.Status).SingleAsync());
             await f.Cases.InspectAsync(f.Owner.Id,f.Shop.Id,id,new("ACCEPT","Kiểm tra xác nhận hàng trả đúng"),default);
+            await f.Refunds.SetRefundStatusAsync(f.Admin.Id,id,new("APPROVED","",true,"Admin lưu quyết định nhập lại kho trước khi thực hiện hoàn"),default);
             var tracked = await db.Orders.SingleAsync(o => o.Id == order.Order.Id);tracked.DeliveredAt = DateTimeOffset.UtcNow.AddDays(-8);tracked.ProtectionExpiresAt = tracked.DeliveredAt.Value.AddDays(7);
             (await db.Shipments.SingleAsync(s => s.Id == order.Shipment.Id)).DeliveredAt = tracked.DeliveredAt;
             await db.SaveChangesAsync();db.ChangeTracker.Clear();
@@ -214,7 +215,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             await using var db = new ApplicationDbContext(options);var f = new Fixture(db);await f.Initialize();var order = await f.Add("TIMEOUT-RETURN",3);
             var id = await f.Cases.RequestAsync(f.Buyer.Id,order.Order.Id,"timeout",new("Sản phẩm không đúng mô tả","REFUND_ONLY",[],[f.ReturnProof()]),default);
             if(shopRejects){await f.Cases.DecideAsync(f.Owner.Id,f.Shop.Id,id,new("REJECT","Shop không đồng ý, cần admin xác minh",[]),default);db.ChangeTracker.Clear();}
-            else{var r = await db.Refunds.SingleAsync(x => x.Id == id);r.ShopResponseDueAt = DateTimeOffset.UtcNow.AddMinutes(-1);await db.SaveChangesAsync();db.ChangeTracker.Clear();Assert.True(await f.Cases.EscalateOneAsync(default));Assert.False(await f.Cases.EscalateOneAsync(default));}
+            else{var r = await db.Refunds.SingleAsync(x => x.Id == id);r.StageDueAt = r.ShopResponseDueAt = DateTimeOffset.UtcNow.AddMinutes(-1);await db.SaveChangesAsync();db.ChangeTracker.Clear();Assert.True(await f.Cases.EscalateOneAsync(default));Assert.False(await f.Cases.EscalateOneAsync(default));}
             Assert.Equal("ESCALATED",(await f.Cases.DetailAsync(f.Admin.Id,id,null,true,default)).ReturnStage);
             var c = await f.Cases.ComplainAsync(f.Buyer.Id,order.Order.Id,new(id,"Yêu cầu admin giải quyết",[]),default);
             var o = await db.Orders.SingleAsync(x => x.Id == order.Order.Id);o.DeliveredAt = DateTimeOffset.UtcNow.AddDays(-8);o.ProtectionExpiresAt = o.DeliveredAt.Value.AddDays(7);

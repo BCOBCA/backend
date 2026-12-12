@@ -4494,6 +4494,9 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<DateTimeOffset?>("ShopResponseDueAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTimeOffset?>("StageDueAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasColumnType("varchar(30)");
@@ -4573,6 +4576,11 @@ namespace BCOBCA.DAL.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<int>("AttemptNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
                     b.Property<string>("Carrier")
                         .IsRequired()
                         .HasMaxLength(40)
@@ -4635,7 +4643,9 @@ namespace BCOBCA.DAL.Migrations
                         .IsUnique();
 
                     b.HasIndex("RefundId")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasDatabaseName("IX_ReturnShipments_ActiveRefund")
+                        .HasFilter("\"Status\" NOT IN ('DELIVERED', 'CANCELLED', 'FAILED')");
 
                     b.HasIndex("RequestedByAccountId");
 
@@ -4645,9 +4655,15 @@ namespace BCOBCA.DAL.Migrations
                         .IsUnique()
                         .HasFilter("\"TrackingCode\" <> ''");
 
+                    b.HasIndex("RefundId", "AttemptNumber")
+                        .IsUnique();
+
                     b.HasIndex("Status", "NextAttemptAt");
 
-                    b.ToTable("ReturnShipments", (string)null);
+                    b.ToTable("ReturnShipments", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ReturnShipment_Attempt", "\"AttemptNumber\" > 0");
+                        });
                 });
 
             modelBuilder.Entity("BCOBCA.DAL.Entities.SellerOrder", b =>

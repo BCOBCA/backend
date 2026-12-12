@@ -15,6 +15,7 @@ public sealed class ReturnShipment
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid RefundId { get; set; }
+    public int AttemptNumber { get; set; } = 1;
     public Guid StoreId { get; set; }
     public Guid RequestedByAccountId { get; set; }
     public string ClientReference { get; set; } = "";

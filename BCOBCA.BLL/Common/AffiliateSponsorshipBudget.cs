@@ -8,7 +8,7 @@ public static class AffiliateSponsorshipBudget
 {
     public static IQueryable<AffiliateSponsorship> Available(ICommerceStore store, Product product, DateTimeOffset now)
         => store.Set<AffiliateSponsorship>().Where(s => s.Status == "ACTIVE" && s.StartsAt <= now && s.EndsAt > now
-            && store.Set<PlatformWalletReserve>().Any(r => r.Kind == "AFFILIATE" && r.SourceId == s.Id && r.IsFunded)
+            && store.Set<PlatformWalletReserve>().Any(r => r.Kind == "AFFILIATE" && r.SourceId == s.Id && r.IsFunded && r.HeldAmount > s.CommittedAmount)
             && s.Budget > s.CommittedAmount + s.SettledAmount
             && (s.Scope == "ALL" || store.Set<AffiliateSponsorshipTarget>().Any(t => t.SponsorshipId == s.Id
                 && (s.Scope == "PRODUCT" && t.ProductId == product.Id || s.Scope == "STORE" && t.StoreId == product.StoreId
@@ -17,12 +17,19 @@ public static class AffiliateSponsorshipBudget
 
     public static async Task<AffiliateSponsorship?> QuoteAsync(ICommerceStore store, Product product, decimal basis, DateTimeOffset now, CancellationToken ct)
     {
+        if (!await PlatformWalletBacking.CoversCommitmentsAsync(store,ct)) return null;
         foreach (var sponsor in await Available(store, product, now).ToArrayAsync(ct))
         {
             var amount = Math.Min(AffiliateV2Rules.Money(basis * sponsor.Rate), sponsor.PerOrderCap ?? decimal.MaxValue);
-            if (amount > 0 && sponsor.Budget - sponsor.CommittedAmount - sponsor.SettledAmount >= amount) return sponsor;
+            if (amount > 0 && await FundedRemainingAsync(store,sponsor,ct) >= amount) return sponsor;
         }
         return null;
+    }
+
+    public static async Task<decimal> FundedRemainingAsync(ICommerceStore store,AffiliateSponsorship sponsor,CancellationToken ct)
+    {
+        var held = await store.Set<PlatformWalletReserve>().Where(r => r.Kind == "AFFILIATE" && r.SourceId == sponsor.Id && r.IsFunded).Select(r => (decimal?)r.HeldAmount).SingleOrDefaultAsync(ct) ?? 0;
+        return Math.Max(0,Math.Min(sponsor.Budget - sponsor.SettledAmount,held) - sponsor.CommittedAmount);
     }
 
     public static void Entry(ICommerceStore store, AffiliateSponsorship sponsor, OrderItem line, string type, string reference, decimal amount)

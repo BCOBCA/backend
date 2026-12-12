@@ -55,7 +55,7 @@ public sealed partial class AfterSalesService(ICommerceStore store,MarketplaceLe
         decimal subsidyTotal = 0;
         refund.ReasonCode = input.ReasonCode;
         var sellerGross = new List<(Guid BrandId,Guid? StoreId,decimal Amount)>();
-        var hours = await store.Set<MarketplaceFinanceConfiguration>().Select(c => c.ShopResponseHours).SingleAsync(ct);refund.ShopResponseDueAt = refund.CreatedAt.AddHours(hours);
+        var hours = await store.Set<MarketplaceFinanceConfiguration>().Select(c => c.ShopResponseHours).SingleAsync(ct);refund.ShopResponseDueAt = refund.CreatedAt.AddHours(hours);refund.StageDueAt = refund.ShopResponseDueAt;
         foreach (var line in selected)
         {
             var item = items.SingleOrDefault(i => i.Id == line.OrderItemId) ?? throw new BusinessException("Sản phẩm không thuộc đơn hàng.",404);
@@ -107,12 +107,13 @@ public sealed partial class AfterSalesService(ICommerceStore store,MarketplaceLe
         Reason(input.Reason);_ = Evidence(input.Evidence);await using var tx = await store.BeginTransactionAsync(ct);
         var (r,o) = await CaseAsync(id,ct);await ShopOrderAsync(actor,shop,o.Id,ct);
         if (r.Status != "PENDING" || r.ReturnStage != "WAITING_SHOP") throw new BusinessException("Yêu cầu đã được xử lý hoặc chuyển admin.",409);
-        if (r.ShopResponseDueAt <= DateTimeOffset.UtcNow) throw new BusinessException("Đã quá hạn phản hồi. Yêu cầu chuyển admin xử lý.",409);
+        if ((r.StageDueAt ?? r.ShopResponseDueAt) <= DateTimeOffset.UtcNow) throw new BusinessException("Đã quá hạn phản hồi. Yêu cầu chuyển admin xử lý.",409);
         var actionEvidence = await OwnedEvidenceAsync(actor,input.Evidence,false,ct);
         if (input.Decision == "ACCEPT")
         { r.ReturnStage = r.Mode == "REFUND_ONLY" ? "APPROVED_REFUND" : "WAITING_RETURN";if (r.Mode == "REFUND_ONLY") r.Status = "APPROVED"; }
         else if (input.Decision == "REJECT") r.ReturnStage = "ESCALATED";
         else throw new BusinessException("Phương án xử lý không hợp lệ.");
+        r.StageDueAt = r.ReturnStage == "WAITING_RETURN" ? await ReturnWorkflow.NextDeadlineAsync(store,ct) : null;
         r.ShopResponse = input.Reason.Trim();Event(actor,o.Id,"SHOP_"+input.Decision,input.Reason,r.Id,evidence:actionEvidence);
         await NotifyCaseAsync(o,"Shop đã phản hồi yêu cầu hoàn hàng",input.Reason,ct);
         await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);
@@ -133,15 +134,16 @@ public sealed partial class AfterSalesService(ICommerceStore store,MarketplaceLe
     {
         Reason(input.Reason);await using var tx = await store.BeginTransactionAsync(ct);var (r,o) = await CaseAsync(id,ct);await ShopOrderAsync(actor,shop,o.Id,ct);
         var evidence = await OwnedEvidenceAsync(actor,input.Evidence ?? [],false,ct);
+        if (await store.Set<OrderComplaint>().AnyAsync(c => c.OrderId == o.Id && c.Status != "RESOLVED" && c.Status != "REJECTED",ct)) throw new BusinessException("Cần admin kết luận khiếu nại trước khi shop duyệt kiểm tra.",409);
         if (r.Status != "PENDING" || r.ReturnStage is not ("IN_TRANSIT" or "RECEIVED" or "INSPECTING")) throw new BusinessException("Yêu cầu không ở giai đoạn nhận/kiểm tra hàng.",409);
         if (input.Decision == "RECEIVED")
         {
-            var shipment = await store.Set<ReturnShipment>().SingleOrDefaultAsync(s => s.RefundId == id,ct);
+            var shipment = await store.Set<ReturnShipment>().Where(s => s.RefundId == id && s.Status == "DELIVERED").OrderByDescending(s => s.AttemptNumber).FirstOrDefaultAsync(ct);
             if (shipment?.DeliveredAt == null) throw new BusinessException("Cần vận chuyển xác minh đã giao hàng hoàn trước khi kiểm tra.",409);
             r.ReturnReceivedAt ??= shipment.DeliveredAt;r.ReturnStage = "INSPECTING";
         }
-        else if (input.Decision == "ACCEPT" && r.ReturnReceivedAt != null) { r.ReturnStage = "APPROVED_REFUND";r.Status = "APPROVED"; }
-        else if (input.Decision == "DISPUTE") r.ReturnStage = "ESCALATED";
+        else if (input.Decision == "ACCEPT" && r.ReturnReceivedAt != null) { r.ReturnStage = "APPROVED_REFUND";r.Status = "APPROVED";r.StageDueAt = null; }
+        else if (input.Decision == "DISPUTE") { r.ReturnStage = "ESCALATED";r.StageDueAt = null; }
         else throw new BusinessException("Cần xác nhận nhận lại và kiểm tra sản phẩm trước khi duyệt.",409);
         Event(actor,o.Id,"RETURN_"+input.Decision,input.Reason,r.Id,evidence:evidence);
         await NotifyCaseAsync(o,"Shop đã cập nhật kiểm tra hàng hoàn",input.Reason,ct);
@@ -151,9 +153,9 @@ public sealed partial class AfterSalesService(ICommerceStore store,MarketplaceLe
     public async Task<bool> EscalateOneAsync(CancellationToken ct)
     {
         await using var tx = await store.BeginTransactionAsync(ct);
-        var r = await store.Set<Refund>().Where(r => r.Status == "PENDING" && (r.ReturnStage == "WAITING_SHOP" || r.ReturnStage == "WAITING_SHOP_CONFIRM" || r.ReturnStage == "WAITING_RETURN" || r.ReturnStage == "RECEIVED" || r.ReturnStage == "INSPECTING") && r.ShopResponseDueAt <= DateTimeOffset.UtcNow).OrderBy(r => r.ShopResponseDueAt).FirstOrDefaultAsync(ct);
+        var r = await store.Set<Refund>().Where(r => r.Status == "PENDING" && (r.ReturnStage == "WAITING_SHOP" || r.ReturnStage == "WAITING_SHOP_CONFIRM" || r.ReturnStage == "WAITING_RETURN" || r.ReturnStage == "RETURN_CREATING" || r.ReturnStage == "WAITING_PICKUP" || r.ReturnStage == "RECEIVED" || r.ReturnStage == "INSPECTING") && (r.StageDueAt ?? (r.ReturnStage == "WAITING_SHOP" ? r.ShopResponseDueAt : null)) <= DateTimeOffset.UtcNow).OrderBy(r => r.StageDueAt ?? r.ShopResponseDueAt).FirstOrDefaultAsync(ct);
         if (r == null) return false;
-        r.ReturnStage = "ESCALATED";r.ShopResponse = "Shop quá hạn phản hồi. Tự động chuyển admin xử lý.";
+        r.ReturnStage = "ESCALATED";r.StageDueAt = null;r.ShopResponse = "Quá hạn xử lý bước hiện tại. Chuyển admin xác minh trách nhiệm và xử lý.";
         var order = await store.Set<Payment>().Where(p => p.Id == r.PaymentId).Select(p => p.OrderId).SingleAsync(ct);
         var o = await store.Set<Order>().SingleAsync(o => o.Id == order,ct);
         Event(null,order,"AUTO_ESCALATED",r.ShopResponse,r.Id);
@@ -228,12 +230,20 @@ public sealed partial class AfterSalesService(ICommerceStore store,MarketplaceLe
         var online=await store.Set<AuditLog>().Where(a=>a.EntityType=="Refund"&&a.EntityId==id&&a.Action.StartsWith("ONLINE_REFUND_")).OrderByDescending(a=>a.CreatedAt).Select(a=>a.Action).FirstOrDefaultAsync(ct);
         if(online is "ONLINE_REFUND_PROCESSING" or "ONLINE_REFUND_UNKNOWN")throw new BusinessException("Cổng chưa xác minh kết quả hoàn tiền; không được thay đổi nghĩa vụ đang xử lý.",409);
         if (input.Decision == "REFUND_ONLY" && r.ReturnReceivedAt == null && await store.Set<AfterSalesEvent>().AnyAsync(e => e.RefundId == id && e.Action == "ADMIN_ACCEPT_RETURN",ct)) throw new BusinessException("Đã yêu cầu hoàn hàng; cần hoàn tất nhận hàng trước khi duyệt tiền.",409);
-        if (input.Decision == "ACCEPT_RETURN") { r.Status = "PENDING";r.ReturnStage = "WAITING_SHOP_CONFIRM";r.Mode = "RETURN_REFUND";r.ShopResponseDueAt = DateTimeOffset.UtcNow.AddHours(await store.Set<MarketplaceFinanceConfiguration>().Select(c => c.ShopResponseHours).SingleAsync(ct)); }
-        else if (input.Decision == "REFUND_ONLY") { r.Status = "APPROVED";r.Mode = "REFUND_ONLY";r.ReturnStage = "APPROVED_REFUND"; }
-        else if (input.Decision == "REJECT") { r.Status = "REJECTED";r.ReturnStage = "REJECTED";r.ClosedAt = DateTimeOffset.UtcNow; }
-        else if (input.Decision == "REQUEST_EVIDENCE") r.ReturnStage = "ESCALATED";
+        if (input.Decision == "REFUND_ONLY" && await store.Set<ReturnShipment>().AnyAsync(s => s.RefundId == id && s.Status != "DELIVERED" && s.Status != "CANCELLED" && s.Status != "FAILED",ct)) throw new BusinessException("Cần xác minh kết quả vận đơn hoàn đang hoạt động trước khi chuyển sang chỉ hoàn tiền.",409);
+        if (r.ReturnStage == "CANCEL_PENDING" && input.Decision != "REJECT") throw new BusinessException("Cần đối soát hủy vận đơn đang xử lý trước khi thay đổi quyết định.",409);
+        if (input.Decision == "ACCEPT_RETURN") { r.Status = "PENDING";r.ReturnStage = r.ReturnReceivedAt == null ? "WAITING_SHOP_CONFIRM" : "INSPECTING";r.Mode = "RETURN_REFUND";r.StageDueAt = await ReturnWorkflow.NextDeadlineAsync(store,ct); }
+        else if (input.Decision == "REFUND_ONLY") { r.Status = "APPROVED";r.Mode = "REFUND_ONLY";r.ReturnStage = "APPROVED_REFUND";r.StageDueAt = null; }
+        else if (input.Decision == "REJECT")
+        {
+            if (!await ReturnWorkflow.RejectAsync(store,r,actor,input.Reason.Trim(),ct))
+            {
+                await NotifyCaseAsync(o,"Đang đối soát hủy vận đơn hoàn","Admin đã yêu cầu bác hồ sơ; cần xác minh kết quả vận đơn trước khi giải phóng tiền giữ.",ct);
+                await store.SaveChangesAsync(ct);return;
+            }
+        }
+        else if (input.Decision == "REQUEST_EVIDENCE") { r.Status = "PENDING";r.ReturnStage = "ESCALATED";r.StageDueAt = null; }
         else throw new BusinessException("Quyết định không hợp lệ.");
-        if (input.Decision == "REJECT") await MarketplaceLedger.ReleaseReturnAsync(store,r.Id,actor,ct);
         if (input.Decision != "REQUEST_EVIDENCE")
         {
             var complaints = await store.Set<OrderComplaint>().Where(c => c.RefundId == id && c.Status != "RESOLVED" && c.Status != "REJECTED").ToArrayAsync(ct);
@@ -259,7 +269,7 @@ public sealed partial class AfterSalesService(ICommerceStore store,MarketplaceLe
                 :store.Set<User>().Any(u=>u.Id==o.UserId&&u.AccountId==e.ActorAccountId)?"Người mua"
                 :(from item in store.Set<OrderItem>() join s in store.Set<Store>().IgnoreQueryFilters() on item.StoreId equals s.Id where item.OrderId==o.Id&&s.OwnerAccountId==e.ActorAccountId select s.Name).FirstOrDefault()??"Nhân viên sàn",JsonSerializer.Deserialize<string[]>(e.EvidenceJson,(JsonSerializerOptions?)null))).ToArrayAsync(ct);
         var transferStatus=await store.Set<MarketplaceTransfer>().Where(t=>t.SubjectType=="REFUND"&&t.SubjectId==id).OrderByDescending(t=>t.CreatedAt).Select(t=>t.Status).FirstOrDefaultAsync(ct)??"";
-        return new(r.Id,o.Id,o.OrderCode,r.Mode,r.Status,r.ReturnStage,r.Amount,r.Reason,JsonSerializer.Deserialize<string[]>(r.EvidenceJson) ?? [],r.CreatedAt,r.ShopResponseDueAt,r.ShopResponse,r.ReturnCarrier,r.ReturnTrackingCode,r.ReturnReceivedAt,lines,events,r.ActualCashAmount,r.RoundingDifference,transferStatus,r.ShippingDeductionAmount,r.Amount-r.ShippingDeductionAmount,r.ShippingRefundAmount);
+        return new(r.Id,o.Id,o.OrderCode,r.Mode,r.Status,r.ReturnStage,r.Amount,r.Reason,JsonSerializer.Deserialize<string[]>(r.EvidenceJson) ?? [],r.CreatedAt,r.StageDueAt ?? (r.ReturnStage == "WAITING_SHOP" ? r.ShopResponseDueAt : null),r.ShopResponse,r.ReturnCarrier,r.ReturnTrackingCode,r.ReturnReceivedAt,lines,events,r.ActualCashAmount,r.RoundingDifference,transferStatus,r.ShippingDeductionAmount,r.Amount-r.ShippingDeductionAmount,r.ShippingRefundAmount,r.RestockReturnedItems,await store.Set<ReturnShipment>().Where(s => s.RefundId == id).OrderBy(s => s.AttemptNumber).Select(s => new ReturnShipmentHistoryDto(s.Id,s.AttemptNumber,s.Carrier,s.TrackingCode,s.Status,s.FailureReason,s.CreatedAt,s.DeliveredAt)).ToArrayAsync(ct));
     }
     public async Task<ReturnCaseDto[]> BuyerCasesAsync(Guid actor,Guid order,CancellationToken ct)
     {

@@ -92,7 +92,7 @@ public sealed partial class PlatformWalletService(ICommerceStore store)
         var cashAvailable = Math.Min(balance.Total,await CashBacking(ct)) - balance.Held;
         var funding = new List<PlatformWalletFunding>();
         funding.AddRange(await store.Set<Voucher>().Where(v => v.StoreId == null && (v.Status == "ACTIVE" || v.Status == "MEMBER_OFFER") && v.ExpiresAt > DateTimeOffset.UtcNow && !store.Set<PlatformVoucherBudget>().Any(b => b.VoucherId == v.Id)).Select(v => new PlatformWalletFunding(v.Id,"VOUCHER",v.Code)).ToArrayAsync(ct));
-        funding.AddRange(await store.Set<AffiliateSponsorship>().Where(s => s.Status == "ACTIVE" && s.EndsAt > DateTimeOffset.UtcNow && !store.Set<PlatformWalletReserve>().Any(r => r.Kind == "AFFILIATE" && r.SourceId == s.Id && r.IsFunded)).Select(s => new PlatformWalletFunding(s.Id,"AFFILIATE",s.Name)).ToArrayAsync(ct));
+        funding.AddRange(await store.Set<AffiliateSponsorship>().Where(s => s.Status == "ACTIVE" && s.EndsAt > DateTimeOffset.UtcNow && !store.Set<PlatformWalletReserve>().Any(r => r.Kind == "AFFILIATE" && r.SourceId == s.Id && r.IsFunded && r.HeldAmount >= s.Budget - s.SettledAmount)).Select(s => new PlatformWalletFunding(s.Id,"AFFILIATE",s.Name)).ToArrayAsync(ct));
         if (cashAvailable < balance.Total - balance.Held) notices.Add("Khả dụng chi/rút chỉ tính tiền đã đối chiếu ngân hàng. Phí ghi nhận chưa thực nhận không được chi trước.");
         await tx.CommitAsync(ct);
         return new(balance.Total - balance.Held, balance.Held, balance.Total, Math.Max(0, pending), DateTimeOffset.UtcNow,

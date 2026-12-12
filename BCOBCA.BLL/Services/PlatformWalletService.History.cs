@@ -26,6 +26,10 @@ public sealed partial class PlatformWalletService
         if (!string.IsNullOrWhiteSpace(search)) { var term = search.Trim().ToLower(); query = query.Where(e => e.Reference.ToLower().Contains(term) || e.Description.ToLower().Contains(term)); }
         var count = await query.CountAsync(ct);
         var rows = await query.OrderByDescending(e => e.CreatedAt).ThenBy(e => e.Id).ThenBy(e => e.Type).ThenBy(e => e.Reference).Skip((page - 1) * pageSize).Take(pageSize).ToArrayAsync(ct);
-        return new(rows.Select(e => new PlatformWalletRow(e.Id, e.Type, e.Description, e.Reference, e.Amount, e.CashDelta, e.HeldDelta, e.Status, e.CreatedAt)).ToArray(), page, pageSize, count);
+        var ids = rows.Where(e => e.Type is "TOPUP" or "WITHDRAW" or "EXPENSE").Select(e => e.Id).ToArray();
+        var reversed = await store.Set<PlatformWalletEntry>().Where(e => e.ReversalOfEntryId != null && ids.Contains(e.ReversalOfEntryId.Value)).Select(e => e.ReversalOfEntryId!.Value).ToArrayAsync(ct);
+        var sources = ids.Select(id => id.ToString()).ToArray();
+        var recoveries = await store.Set<PlatformWalletCashReceipt>().Where(e => (e.Kind == "MANUAL_RECOVERY" || e.Kind == "MANUAL_CORRECTION") && sources.Contains(e.SourceReference)).GroupBy(e => e.SourceReference).Select(g => new { Source = g.Key,Amount = g.Sum(e => e.Amount) }).ToDictionaryAsync(e => e.Source,e => e.Amount,ct);
+        return new(rows.Select(e => new PlatformWalletRow(e.Id, e.Type, e.Description, e.Reference, e.Amount, e.CashDelta, e.HeldDelta, e.Status, e.CreatedAt,IsReversed:reversed.Contains(e.Id),VerifiedRecovery:recoveries.GetValueOrDefault(e.Id.ToString()))).ToArray(), page, pageSize, count);
     }
 }

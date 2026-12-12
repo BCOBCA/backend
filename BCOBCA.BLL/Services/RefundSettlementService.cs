@@ -55,6 +55,7 @@ public sealed partial class RefundSettlementService(ICommerceStore store) : IRef
     {
         await using var tx = store.HasTransaction ? null : await store.BeginTransactionAsync(ct); await RequireAdmin(accountId, ct);
         var refund = await store.Set<Refund>().SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw new BusinessException("Không tìm thấy yêu cầu hoàn tiền", 404);
+        if (input.Status == "COMPLETED" && refund.Mode != "LEGACY_FULL") input = input with { RestockReturnedItems = refund.RestockReturnedItems };
         if (refund.Mode != "LEGACY_FULL" && (string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 2000)) throw new BusinessException("Cần lý do xử lý hoàn tiền.");
         if (input.Status == "COMPLETED" && refund.Destination == "USER_WALLET")
         {
@@ -67,14 +68,28 @@ public sealed partial class RefundSettlementService(ICommerceStore store) : IRef
         if (refund.Status == input.Status)
         {
             if (input.Status == "COMPLETED" && (refund.ProviderRefundCode != input.ProviderRefundCode || refund.RestockReturnedItems != input.RestockReturnedItems)) throw new BusinessException("Xác nhận hoàn tiền không khớp", 409);
+            if (input.Status == "APPROVED" && refund.RestockReturnedItems != input.RestockReturnedItems)
+            {
+                if (input.RestockReturnedItems && (refund.ReturnReceivedAt == null || RefundMoneyRules.ShippingOnly(refund))) throw new BusinessException("Chỉ nhập kho hàng đã xác minh nhận hoàn.",409);
+                if (await store.Set<MarketplaceTransfer>().AnyAsync(t => t.SubjectType == "REFUND" && t.SubjectId == id && t.Status != "VERIFIED_FAILED",ct)) throw new BusinessException("Khoản hoàn đang thực hiện; không thay đổi quyết định nhập kho.",409);
+                var execution = await store.Set<AuditLog>().Where(a => a.EntityType == "Refund" && a.EntityId == id && a.Action.StartsWith("ONLINE_REFUND_")).OrderByDescending(a => a.CreatedAt).Select(a => a.Action).FirstOrDefaultAsync(ct);
+                if (execution is "ONLINE_REFUND_PROCESSING" or "ONLINE_REFUND_UNKNOWN" or "ONLINE_REFUND_SUCCEEDED") throw new BusinessException("Cần đối soát lần hoàn qua cổng trước khi thay đổi quyết định nhập kho.",409);
+                refund.RestockReturnedItems = input.RestockReturnedItems;Audit(accountId,"REFUND_RESTOCK_DECISION","Refund",id);
+                await store.SaveChangesAsync(ct);if (tx != null) await tx.CommitAsync(ct);
+            }
             return;
         }
         if (input.Status == "APPROVED" && refund.Status == "PENDING")
         {
+            if (refund.ReturnStage == "CANCEL_PENDING" || await store.Set<OrderComplaint>().AnyAsync(c => c.RefundId == id && c.Status != "RESOLVED" && c.Status != "REJECTED",ct)) throw new BusinessException("Cần hoàn tất kết luận khiếu nại hoặc đối soát hủy vận đơn trước khi duyệt tiền.",409);
             if (refund.Mode == "RETURN_REFUND" && refund.ReturnReceivedAt == null) throw new BusinessException("Cần xác nhận nhận hàng trả hoặc ra quyết định chỉ hoàn tiền trước khi duyệt.",409);
+            if (input.RestockReturnedItems && (refund.ReturnReceivedAt == null || RefundMoneyRules.ShippingOnly(refund))) throw new BusinessException("Chỉ nhập lại kho hàng đã xác minh nhận hoàn.",409);
+            refund.RestockReturnedItems = input.RestockReturnedItems;
+            refund.ReturnStage = "APPROVED_REFUND";
+            refund.StageDueAt = null;
             refund.Status = "APPROVED";
         }
-        else if (input.Status == "REJECTED" && refund.Status == "PENDING") { refund.Status = "REJECTED";refund.ClosedAt = DateTimeOffset.UtcNow;await MarketplaceLedger.ReleaseReturnAsync(store,refund.Id,accountId,ct); }
+        else if (input.Status == "REJECTED" && refund.Status == "PENDING") { await ReturnWorkflow.RejectAsync(store,refund,accountId,input.Reason,ct); }
         else if (input.Status == "COMPLETED" && refund.Status == "APPROVED")
         {
             if (string.IsNullOrWhiteSpace(input.ProviderRefundCode) || input.ProviderRefundCode.Length > 150) throw new BusinessException("Cần mã xác nhận hoàn tiền thực tế");
@@ -94,7 +109,7 @@ public sealed partial class RefundSettlementService(ICommerceStore store) : IRef
             if (refund.Mode!="RETURN_FEE_REFUND"&&refunded+refund.Amount > payment.Amount) throw new BusinessException("Tổng hoàn tiền vượt thanh toán.",409);
             var alreadyReimbursed=await store.Set<Refund>().Where(r=>r.PaymentId==payment.Id&&r.Status=="COMPLETED").SumAsync(r=>r.Amount-r.ShippingDeductionAmount,ct);
             if(alreadyReimbursed+RefundMoneyRules.CustomerAmount(refund)>payment.Amount)throw new BusinessException("Tổng tiền hoàn cho khách vượt thanh toán gốc.",409);
-            if(RefundMoneyRules.ShippingOnly(refund)&&input.RestockReturnedItems)throw new BusinessException("Hoàn phí vận chuyển không phát sinh nhập kho hàng hóa.",409);
+            if(input.RestockReturnedItems&&(RefundMoneyRules.ShippingOnly(refund)||refund.Mode!="LEGACY_FULL"&&refund.ReturnReceivedAt==null))throw new BusinessException("Chỉ nhập kho hàng hóa đã xác minh nhận hoàn.",409);
             await ShippingChargeRules.ValidateRefundDeductionAsync(store,refund,ct);
             // Customer reimbursement cannot establish an unknown voucher payer or
             // turn a provisional original fee into recognized historical revenue.
@@ -140,9 +155,9 @@ public sealed partial class RefundSettlementService(ICommerceStore store) : IRef
         if (refund.Mode != "LEGACY_FULL")
         {
             var eventOrder = await store.Set<Payment>().Where(p => p.Id == refund.PaymentId).Select(p => p.OrderId).SingleAsync(ct);
-            store.Set<AfterSalesEvent>().Add(new AfterSalesEvent { ActorAccountId = accountId,OrderId = eventOrder,RefundId = id,Action = "REFUND_"+input.Status,Reason = input.Reason });
+            store.Set<AfterSalesEvent>().Add(new AfterSalesEvent { ActorAccountId = accountId,OrderId = eventOrder,RefundId = id,Action = refund.ReturnStage == "CANCEL_PENDING" ? "REFUND_REJECT_PENDING" : "REFUND_"+input.Status,Reason = input.Reason });
         }
-        Audit(accountId, "REFUND_" + input.Status, "Refund", id); await store.SaveChangesAsync(ct); if(tx!=null)await tx.CommitAsync(ct);
+        Audit(accountId, refund.ReturnStage == "CANCEL_PENDING" ? "REFUND_REJECT_PENDING" : "REFUND_" + input.Status, "Refund", id); await store.SaveChangesAsync(ct); if(tx!=null)await tx.CommitAsync(ct);
     }
 
     private async Task ReverseRewardsAsync(Order order, Guid refundId, CancellationToken ct)

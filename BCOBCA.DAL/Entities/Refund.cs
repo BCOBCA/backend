@@ -25,6 +25,7 @@ public sealed class Refund
     public string EvidenceJson { get; set; } = "[]";
     public string ShopResponse { get; set; } = "";
     public DateTimeOffset? ShopResponseDueAt { get; set; }
+    public DateTimeOffset? StageDueAt { get; set; }
     public string ReturnCarrier { get; set; } = "";
     public string ReturnTrackingCode { get; set; } = "";
     public DateTimeOffset? ReturnReceivedAt { get; set; }

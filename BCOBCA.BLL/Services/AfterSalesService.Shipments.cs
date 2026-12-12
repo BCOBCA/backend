@@ -11,9 +11,23 @@ public sealed partial class AfterSalesService
     {
         await using var tx = await store.BeginTransactionAsync(ct);
         var (r,o) = await CaseAsync(id,ct); await ShopOrderAsync(actor,shop,o.Id,ct);
-        var existing = await store.Set<ReturnShipment>().SingleOrDefaultAsync(s => s.RefundId == id,ct);
-        if (existing != null) return existing.Id;
-        if (r.Status != "PENDING" || r.ReturnStage != "WAITING_RETURN" || r.Mode != "RETURN_REFUND") throw new BusinessException("Shop phải xác nhận yêu cầu hoàn trước khi tạo vận đơn.",409);
+        if (r.Status != "PENDING" || r.Mode != "RETURN_REFUND" || r.ReturnStage is not ("WAITING_RETURN" or "RETURN_CREATING" or "WAITING_PICKUP" or "IN_TRANSIT")) throw new BusinessException("Shop phải xác nhận yêu cầu hoàn trước khi tạo vận đơn.",409);
+        var history = await store.Set<ReturnShipment>().Where(s => s.RefundId == id).OrderByDescending(s => s.AttemptNumber).ToArrayAsync(ct);
+        if (history.Any(s => s.DeliveredAt != null)) throw new BusinessException("Hàng đã giao hoàn; không tạo vận đơn mới cho cùng hồ sơ.",409);
+        var existing = history.FirstOrDefault(s => !ReturnWorkflow.TerminalShipment(s.Status));
+        if (existing != null)
+        {
+            if (r.ReturnStage == "WAITING_RETURN")
+            {
+                r.ReturnStage = "RETURN_CREATING";r.StageDueAt = await ReturnWorkflow.NextDeadlineAsync(store,ct);
+                existing.NextAttemptAt = DateTimeOffset.UtcNow;
+                Event(actor,o.Id,"RETURN_WAYBILL_RESUMED","Tiếp tục đối soát vận đơn hiện có sau kết luận admin.",id);
+                await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+            }
+            return existing.Id;
+        }
+        if (r.ReturnStage != "WAITING_RETURN") throw new BusinessException("Cần xác nhận lại trước khi tạo vận đơn thay thế.",409);
+        if (r.StageDueAt < DateTimeOffset.UtcNow) throw new BusinessException("Đã quá hạn chuẩn bị vận đơn; cần admin xem xét.",409);
         var outbound = await store.Set<Shipment>().Where(s => s.OrderId == o.Id && s.Carrier == "GHN" && s.GhnShopId > 0 && s.RequestJson != null).SingleOrDefaultAsync(ct)
             ?? throw new BusinessException("Đơn chưa có địa chỉ GHN gốc để tạo vận đơn hoàn. Cần admin xác minh địa chỉ.",409);
         JsonObject original;
@@ -42,9 +56,11 @@ public sealed partial class AfterSalesService
         body["items"] = System.Text.Json.JsonSerializer.SerializeToNode(items);
         body["is_new_from_address"] = true; body["is_new_to_address"] = true;
         body["cod_amount"] = 0; body["payment_type_id"] = 1; body["required_note"] = "CHOXEMHANGKHONGTHU";
-        var shipment = new ReturnShipment { RefundId = id,StoreId = shop,RequestedByAccountId = actor,GhnShopId = outbound.GhnShopId!.Value,ClientReference = "RF" + id.ToString("N") };
+        var number = history.Length == 0 ? 1 : checked(history[0].AttemptNumber + 1);
+        var shipment = new ReturnShipment { RefundId = id,AttemptNumber = number,StoreId = shop,RequestedByAccountId = actor,GhnShopId = outbound.GhnShopId!.Value,ClientReference = "RF" + id.ToString("N") + (number == 1 ? "" : "-" + number) };
         body["client_order_code"] = shipment.ClientReference; shipment.RequestJson = body.ToJsonString();
         store.Set<ReturnShipment>().Add(shipment); r.ReturnStage = "RETURN_CREATING";
+        r.StageDueAt = await ReturnWorkflow.NextDeadlineAsync(store,ct);
         Event(actor,o.Id,"RETURN_WAYBILL_REQUESTED","Shop đã yêu cầu tạo vận đơn hoàn hàng.",id);
         await NotifyCaseAsync(o,"Đang tạo vận đơn hoàn hàng","Vui lòng chờ mã vận đơn và hướng dẫn lấy hàng.",ct);
         await store.SaveChangesAsync(ct); await tx.CommitAsync(ct); return shipment.Id;

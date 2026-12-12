@@ -21,6 +21,7 @@ public static class AffiliateProductSources
         var hash = AffiliateSources.Hash(token);
         var session = await store.Set<AffiliateTrackingSession>().SingleOrDefaultAsync(s => s.TokenHash == hash && s.ExpiresAt > now, ct);
         if (session is null || session.UserId is not null && session.UserId != order.UserId) return;
+        await PlatformWalletBacking.CoordinateAsync(store,ct);
         session.UserId = order.UserId;
         var products = await ProductAffiliateScope.Available(store).Where(p => lines.Select(l => l.ProductId).Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
         var caps = new Dictionary<Guid, decimal>();
@@ -44,7 +45,7 @@ public static class AffiliateProductSources
             }
             var cap = sponsor?.PerOrderCap is { } maximum ? Math.Max(0, maximum - caps.GetValueOrDefault(sponsor.Id)) : (decimal?)null;
             var amounts = AffiliateV2Rules.Calculate(line.TotalPrice, line.PlatformVoucherSubsidy, product.AffiliateShopRate!.Value, sponsor?.Rate ?? 0, cap);
-            if (sponsor is not null && sponsor.Budget - sponsor.CommittedAmount - sponsor.SettledAmount < amounts.PlatformAmount)
+            if (sponsor is not null && await AffiliateSponsorshipBudget.FundedRemainingAsync(store,sponsor,ct) < amounts.PlatformAmount)
             { sponsor = null; amounts = AffiliateV2Rules.Calculate(line.TotalPrice, line.PlatformVoucherSubsidy, product.AffiliateShopRate.Value, 0); }
             if (sponsor is not null && amounts.PlatformAmount > 0)
             {

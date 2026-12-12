@@ -10,7 +10,7 @@ public sealed partial class MarketplaceLedgerService
     {
         await using var tx = await store.BeginTransactionAsync(ct);
         var returned = await store.Set<ReturnShipment>().SingleAsync(s => s.Id == returnId,ct);
-        if (returned.DeliveredAt == null) throw new BusinessException("Chưa xác minh giao hàng hoàn.",409);
+        if (!ReturnWorkflow.TerminalShipment(returned.Status) || returned.TrackingCode == "") throw new BusinessException("Chưa xác minh kết quả vận đơn hoàn.",409);
         var reference = "return-waybill:" + returnId;
         if (await store.Set<ShippingCharge>().AnyAsync(c => c.Reference == reference,ct)) return;
         var orderId = await (from r in store.Set<Refund>() join p in store.Set<Payment>() on r.PaymentId equals p.Id where r.Id == returned.RefundId select p.OrderId).SingleAsync(ct);

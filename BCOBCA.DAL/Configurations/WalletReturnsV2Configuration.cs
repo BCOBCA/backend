@@ -19,8 +19,12 @@ public sealed class ReturnShipmentConfiguration : IEntityTypeConfiguration<Retur
 {
     public void Configure(EntityTypeBuilder<ReturnShipment> b)
     {
-        b.ToTable("ReturnShipments"); b.HasKey(x => x.Id);
-        b.HasIndex(x => x.RefundId).IsUnique(); b.HasIndex(x => x.ClientReference).IsUnique();
+        b.ToTable("ReturnShipments", t => t.HasCheckConstraint("CK_ReturnShipment_Attempt", "\"AttemptNumber\" > 0")); b.HasKey(x => x.Id);
+        b.Property(x => x.AttemptNumber).HasDefaultValue(1);
+        b.HasIndex(x => new { x.RefundId,x.AttemptNumber }).IsUnique();
+        b.HasIndex(x => x.RefundId).IsUnique().HasDatabaseName("IX_ReturnShipments_ActiveRefund")
+            .HasFilter("\"Status\" NOT IN ('DELIVERED', 'CANCELLED', 'FAILED')");
+        b.HasIndex(x => x.ClientReference).IsUnique();
         b.HasIndex(x => x.TrackingCode).IsUnique().HasFilter("\"TrackingCode\" <> ''");
         b.HasIndex(x => new { x.Status, x.NextAttemptAt });
         b.Property(x => x.ClientReference).HasMaxLength(100); b.Property(x => x.Carrier).HasMaxLength(40);
