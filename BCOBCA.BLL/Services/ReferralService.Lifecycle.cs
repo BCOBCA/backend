@@ -52,6 +52,7 @@ public sealed partial class ReferralService
     }
     public async Task<bool> QualifyOneAsync(CancellationToken ct, Guid? periodId = null, DateTimeOffset? eligibleBeforeExclusive = null)
     {
+        if (await RevalidateOneQualificationAsync(ct,periodId)) return true;
         await using var tx = await store.BeginTransactionAsync(ct);
         // Multiple orders may be eligible. Scan in eligibility order so a cancelled or fully returned
         // first order cannot consume the account's lifetime qualification.
@@ -85,6 +86,8 @@ public sealed partial class ReferralService
         if (p.Status != "PUBLISHED" || DateTimeOffset.UtcNow < p.EndsAt) throw new BusinessException("Kỳ chưa kết thúc hoặc chưa công bố", 409);
         var cfg = Config(p);
         var qualificationMinimum = Config(await Period(qualificationId, ct)).MinOrderAmount;
+        if (await NeedingRevalidation(PeriodHealth(p),qualificationMinimum).AnyAsync(ct))
+            throw new BusinessException("Đang xét lại đơn hậu mãi của kỳ giới thiệu; hệ thống sẽ tiếp tục chốt sau khi hoàn tất đối soát.",409);
         if (await QualificationCandidates(DateTimeOffset.UtcNow, qualificationId).AnyAsync(c => c.At < p.EndsAt && c.RemainingAmount > 0 && c.RemainingAmount >= qualificationMinimum, ct)) throw new BusinessException("Đang xử lý lượt đủ điều kiện; hệ thống sẽ tiếp tục chốt ở lần chạy kế tiếp", 409);
         var entries = await Entries(p, ct);
         var resultUsers = entries.Select(e => e.UserId).ToArray();
@@ -135,6 +138,8 @@ public sealed partial class ReferralService
             var grant = await store.Set<ReferralRewardGrant>().Where(g => g.Status == "PENDING" && g.ApprovedAt != null && g.ApprovedByAccountId != null).OrderBy(g => g.CreatedAt).ThenBy(g => g.Id).FirstOrDefaultAsync(ct);
             if (grant is null) return false;
             candidateId = grant.Id;
+            if (await GuardAfterSalesAwardsAsync(await Period(grant.PeriodId,ct),ct))
+            { await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);return true; }
             var rewards = GrantRewards(grant);
             if (rewards.Count == 0) throw new BusinessException("Bộ voucher thưởng không có dữ liệu", 409);
             var bundled = grant.RewardJson.TrimStart().StartsWith('[');

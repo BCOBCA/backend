@@ -80,6 +80,9 @@ public sealed partial class ReferralService(ICommerceStore store, IConfiguration
     private IQueryable<AffiliateReferral> QualifiedReferrals(ReferralPeriod period)
     {
         var source = store.Set<AffiliateReferral>().AsNoTracking().Where(r => r.Status == "QUALIFIED" && r.QualifiedAt != null);
+        var minimum = Config(period).MinOrderAmount;
+        var blocked = QualificationHealthRows().Where(h => h.Disputed || !h.Valid || h.Remaining < minimum).Select(h => h.Id);
+        source = source.Where(r => !blocked.Contains(r.Id));
         if (period.PeriodType == ReferralProgramRules.LegacyMonthly) return source.Where(r => r.QualifiedPeriodId == period.Id);
         var qualificationId = period.PeriodType == ReferralProgramRules.MonthlyTop ? period.ParentAnnualId : period.Id;
         var monthlyMinimum = period.PolicyId != null && period.PeriodType == ReferralProgramRules.MonthlyTop ? Config(period).MinOrderAmount : 0;

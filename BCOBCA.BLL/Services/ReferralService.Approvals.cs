@@ -39,6 +39,12 @@ public sealed partial class ReferralService
         await using var tx = await store.BeginTransactionAsync(ct);
         await RequireAdmin(actor, ct);
         var period = await Period(input.PeriodId, ct);
+        if (await GuardAfterSalesAwardsAsync(period,ct))
+        {
+            await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+            throw new BusinessException("Cần đối soát hậu mãi của đơn xét giới thiệu trước khi duyệt thưởng.",409);
+        }
+        await RestoreUnchangedAfterSalesAwardsAsync(period,ct);
         var preview = await AwardPreview(period, ct);
         if (preview.GrantCount != input.ExpectedGrantCount || preview.TotalValue != input.ExpectedTotalValue) throw new BusinessException("Danh sách hoặc giá trị thưởng đã thay đổi; vui lòng kiểm tra lại", 409);
         var grants = await store.Set<ReferralRewardGrant>().Where(g => g.PeriodId == period.Id).ToArrayAsync(ct);

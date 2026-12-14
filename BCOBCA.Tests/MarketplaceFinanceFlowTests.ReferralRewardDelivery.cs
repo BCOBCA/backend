@@ -97,7 +97,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var fixture = new Fixture(db); await fixture.Initialize();
+            await using var db = new ApplicationDbContext(options); var fixture = new Fixture(db); await fixture.Initialize(platformCapital: 10000000);
             var campaign = await RewardDeliverySetup(db, fixture, 600, true); var service = RewardDeliveryService(db); var monthId = campaign.MonthlyId!.Value;
             var monthReferrals = await service.AdminReferralsAsync(fixture.Admin.Id, monthId, new(PageSize: 20), default);
             Assert.Equal(600, monthReferrals.TotalItems);
@@ -145,7 +145,7 @@ public sealed partial class MarketplaceFinanceFlowTests
     {
         await SellerVerificationTests.WithDatabase(async options =>
         {
-            await using var db = new ApplicationDbContext(options); var fixture = new Fixture(db); await fixture.Initialize();
+            await using var db = new ApplicationDbContext(options); var fixture = new Fixture(db); await fixture.Initialize(platformCapital: 11000000);
             var campaign = await RewardDeliverySetup(db, fixture, 1, true); var service = RewardDeliveryService(db);
             var period = await db.Set<ReferralPeriod>().SingleAsync(p => p.Id == campaign.MonthlyId);
             var config = JsonNode.Parse(period.ConfigurationJson)!.AsObject();
@@ -176,7 +176,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             Guid grantId; Guid ownerId; Guid accountId; string originalSnapshots;
             await using (var setup = new ApplicationDbContext(options))
             {
-                var fixture = new Fixture(setup); await fixture.Initialize(); var campaign = await RewardDeliverySetup(setup, fixture, 10, false);
+                var fixture = new Fixture(setup); await fixture.Initialize(platformCapital: 1000000); var campaign = await RewardDeliverySetup(setup, fixture, 10, false);
                 var service = RewardDeliveryService(setup); await service.CloseAsync(fixture.Admin.Id, campaign.AnnualId, default); setup.ChangeTracker.Clear();
                 await ApproveFrozenAwardsForTest(service, fixture.Admin.Id); setup.ChangeTracker.Clear();
                 var grant = await setup.Set<ReferralRewardGrant>().SingleAsync(); grantId = grant.Id; ownerId = campaign.OwnerId; accountId = campaign.OwnerAccountId; originalSnapshots = grant.VoucherSnapshotJson;
