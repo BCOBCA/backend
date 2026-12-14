@@ -47,9 +47,10 @@ public sealed partial class RefundSettlementService
         if (earned != null)
         {
             var merchandise = await store.Set<OrderItem>().Where(i => i.OrderId == order.Id).SumAsync(i => i.TotalPrice,ct);
-            var previous = await store.Set<Refund>().Where(r => r.PaymentId == refund.PaymentId && r.Status == "COMPLETED").ToArrayAsync(ct);
+            var previous = await store.Set<Refund>().Where(r => r.PaymentId == refund.PaymentId && r.Status == "COMPLETED"
+                && r.OnlineBankReceiptId == null && r.Mode != "SHIPPING_FEE_REFUND" && r.Mode != "RETURN_FEE_REFUND").ToArrayAsync(ct);
             var targetPoints = merchandise <= 0 ? 0 : checked((long)decimal.Floor(earned.Points*Math.Min(merchandise,previous.Sum(r => r.Amount-r.ShippingRefundAmount)+RefundMoneyRules.Merchandise(refund))/merchandise));
-            refund.ReversedPoints = targetPoints-previous.Sum(r => r.ReversedPoints);
+            refund.ReversedPoints = Math.Max(0, targetPoints-previous.Sum(r => r.ReversedPoints));
             if (member.TotalQualifiedSpend < RefundMoneyRules.Merchandise(refund)) throw new BusinessException("Doanh số thành viên không khớp khoản hoàn.",409);
             member.TotalQualifiedSpend -= RefundMoneyRules.Merchandise(refund);RewardLedger.Reverse(store,member,refund.ReversedPoints,refund.Id);
             await LoyaltyQueries.RefreshMembershipAsync(store,member,ct);
@@ -79,8 +80,7 @@ public sealed partial class RefundSettlementService
             }
             if (pending > wallet.PendingBalance) throw new BusinessException("Số dư hoa hồng chờ thu hồi không khớp.",409);
             wallet.PendingBalance -= pending;WalletLedger.Entry(store,wallet,"PENDING_DEBIT",-pending,wallet.PendingBalance,"Refund",refund.Id);
-            var debit = Math.Min(wallet.AvailableBalance,approved);wallet.AvailableBalance -= debit;WalletLedger.Entry(store,wallet,"DEBIT",-debit,wallet.AvailableBalance,"Refund",refund.Id);
-            if (approved > debit) { wallet.DebtBalance += approved-debit;WalletLedger.Entry(store,wallet,"DEBT_CREDIT",approved-debit,wallet.DebtBalance,"Refund",refund.Id); }
+            await RecoverAvailableAffiliateAsync(wallet, approved, refund.Id, ct);
             wallet.UpdatedAt = DateTimeOffset.UtcNow;
         }
         foreach (var selected in lines.Where(l => l.Item.AffiliatePolicyVersion == AffiliateV2Rules.Policy && l.Item.AffiliateSponsorshipIdSnapshot != null))
@@ -109,5 +109,31 @@ public sealed partial class RefundSettlementService
                 store.Set<InventoryMovement>().Add(new InventoryMovement { VariantId = variant.Id,OrderId = order.Id,Quantity = selected.Line.Quantity,Type = "RETURN",CreatedAt = DateTimeOffset.UtcNow });
             }
         }
+    }
+
+    private async Task RecoverAvailableAffiliateAsync(AffiliateWallet wallet, decimal amount, Guid refundId, CancellationToken ct)
+    {
+        if (amount <= 0) return;
+        var available = Math.Min(wallet.AvailableBalance, amount);
+        wallet.AvailableBalance -= available;
+        WalletLedger.Entry(store, wallet, "DEBIT", -available, wallet.AvailableBalance, "Refund", refundId);
+        var shortfall = amount - available;
+        var userId = await store.Set<AffiliateProfile>().Where(p => p.Id == wallet.AffiliateProfileId).Select(p => p.UserId).SingleAsync(ct);
+        var recovered = 0m;
+        if (shortfall > 0)
+        {
+            wallet.DebtBalance += shortfall;
+            WalletLedger.Entry(store, wallet, "DEBT_CREDIT", shortfall, wallet.DebtBalance, "Refund", refundId);
+            var userWallet = await store.Set<UserWallet>().SingleOrDefaultAsync(w => w.UserId == userId, ct);
+            recovered = Math.Min(userWallet?.AvailableBalance ?? 0, shortfall);
+            if (userWallet != null && recovered > 0)
+            {
+                UserWalletLedger.Debit(store, userWallet, recovered, "AFFILIATE_RECOVERY_DEBIT", "Refund", refundId);
+                wallet.DebtBalance -= recovered;
+                WalletLedger.Entry(store, wallet, "DEBT_DEBIT", -recovered, wallet.DebtBalance, "Refund", refundId);
+            }
+        }
+        await UserNotifications.AddAsync(store, userId, "AFFILIATE_RECOVERY", "Thu hồi hoa hồng đơn hoàn tiền",
+            $"Đã thu hồi {available:N0}đ từ ví Affiliate, {recovered:N0}đ từ ví người dùng. Số tiền còn cần đối soát: {wallet.DebtBalance:N0}đ.", "Refund", refundId, ct);
     }
 }

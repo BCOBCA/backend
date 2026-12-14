@@ -6,6 +6,13 @@ namespace BCOBCA.BLL.Common;
 
 public static class UserWalletLedger
 {
+    public static async Task<decimal> AffiliateDebtAsync(ICommerceStore store, Guid userId, CancellationToken ct)
+        => await (from profile in store.Set<AffiliateProfile>() join affiliate in store.Set<AffiliateWallet>() on profile.Id equals affiliate.AffiliateProfileId
+            where profile.UserId == userId select (decimal?)affiliate.DebtBalance).SingleOrDefaultAsync(ct) ?? 0;
+
+    public static async Task<decimal> SpendableBalanceAsync(ICommerceStore store, UserWallet wallet, CancellationToken ct)
+        => Math.Max(0, wallet.AvailableBalance - await AffiliateDebtAsync(store, wallet.UserId, ct));
+
     public static void Amount(decimal amount)
     {
         MarketplaceMoneyRules.Money(amount);

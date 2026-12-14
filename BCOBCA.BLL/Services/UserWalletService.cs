@@ -67,7 +67,8 @@ public sealed partial class UserWalletService(ICommerceStore store, IConfigurati
         if (range.Start is { } start) source = source.Where(t => t.CreatedAt >= start);
         if (range.End is { } end) source = source.Where(t => t.CreatedAt < end);
         source = transactionType switch {
-            "all" => source, "refund" => source.Where(t => t.ReferenceType == "Refund"), "transfer" => source.Where(t => t.ReferenceType == "AffiliateTransfer"),
+            "all" => source, "refund" => source.Where(t => t.ReferenceType == "Refund" && t.Type == "REFUND_CREDIT"), "transfer" => source.Where(t => t.ReferenceType == "AffiliateTransfer"),
+            "recovery" => source.Where(t => t.Type == "AFFILIATE_RECOVERY_DEBIT"),
             "payment" => source.Where(t => t.ReferenceType == "Order"), "withdrawal" => source.Where(t => t.ReferenceType == "Withdrawal"),
             _ => throw new BusinessException("Loại giao dịch ví không hợp lệ.")
         };

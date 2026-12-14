@@ -182,9 +182,7 @@ public sealed partial class RefundSettlementService(ICommerceStore store) : IRef
             var pending = group.Where(x => x.Status == "PENDING").Sum(x => x.CommissionAmount); var approved = group.Where(x => x.Status is "APPROVED" or "PAID").Sum(x => x.CommissionAmount);
             if (wallet.PendingBalance < pending) throw new BusinessException("Sổ cái hoa hồng chờ duyệt không khớp", 409);
             wallet.PendingBalance -= pending; WalletLedger.Entry(store, wallet, "PENDING_DEBIT", -pending, wallet.PendingBalance, "Refund", refundId);
-            var available = Math.Min(wallet.AvailableBalance, approved); wallet.AvailableBalance -= available;
-            WalletLedger.Entry(store, wallet, "DEBIT", -available, wallet.AvailableBalance, "Refund", refundId);
-            if (available < approved) { wallet.DebtBalance += approved - available; WalletLedger.Entry(store, wallet, "DEBT_CREDIT", approved - available, wallet.DebtBalance, "Refund", refundId); }
+            await RecoverAvailableAffiliateAsync(wallet, approved, refundId, ct);
             wallet.UpdatedAt = DateTimeOffset.UtcNow; foreach (var commission in group)
             {
                 if (commission.PolicyVersion == AffiliateV2Rules.Policy)

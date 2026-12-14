@@ -109,7 +109,7 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
         if (input.PaymentMethod == "WALLET")
         {
             payingWallet = await UserWalletLedger.GetOrCreateAsync(store, userId, ct);
-            if (payingWallet.AvailableBalance < totalAmount) throw new BusinessException("Số dư ví người dùng không đủ để thanh toán toàn bộ đơn.", 409);
+            if (await UserWalletLedger.SpendableBalanceAsync(store, payingWallet, ct) < totalAmount) throw new BusinessException("Số dư ví người dùng sau khi giữ khoản hoa hồng cần thu hồi không đủ để thanh toán toàn bộ đơn.", 409);
         }
         var allocations = StoreSplitRules.Summarize(lines, pricing.Rates.ToDictionary(x => x.Key, x => x.Value.Fee), voucherSelection.ShippingDiscounts);
         var checkoutGroupId = order.Id;

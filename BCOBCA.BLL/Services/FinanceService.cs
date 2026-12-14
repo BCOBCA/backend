@@ -184,8 +184,9 @@ public sealed partial class FinanceService(ICommerceStore store, IConfiguration 
             if (withdrawal.UserWalletId is { } userWalletId)
             {
                 if (withdrawal.ProofImage is not { Length: > 0 } || withdrawal.ProofUploadedAt == null) throw new BusinessException("Cần tải ảnh chuyển khoản thành công trước khi hoàn thành.");
-                var owner = await store.Set<UserWallet>().Where(w => w.Id == userWalletId).Select(w => w.UserId).SingleAsync(ct);
-                if (await (from profile in store.Set<AffiliateProfile>() join affiliate in store.Set<AffiliateWallet>() on profile.Id equals affiliate.AffiliateProfileId where profile.UserId == owner && affiliate.DebtBalance > 0 select affiliate.Id).AnyAsync(ct))
+                var userWallet = await store.Set<UserWallet>().SingleAsync(w => w.Id == userWalletId, ct);
+                // Withdrawal funds were already removed from AvailableBalance when held.
+                if (userWallet.AvailableBalance < await UserWalletLedger.AffiliateDebtAsync(store, userWallet.UserId, ct))
                     throw new BusinessException("Cần đối soát hoa hồng bị thu hồi trước khi xác nhận chi.", 409);
                 if (string.IsNullOrWhiteSpace(input.TransactionReference) || input.TransactionReference.Length > 150) throw new BusinessException("Cần mã xác nhận chuyển tiền thực tế.");
             }

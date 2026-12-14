@@ -27,8 +27,8 @@ public sealed partial class UserWalletService
         if (settings.FeeAmount > 0 && input.ExpectedConfigurationRevision == null || input.ExpectedConfigurationRevision is { } revision && revision != settings.Revision)
             throw new BusinessException("Phí hoặc giới hạn rút tiền vừa thay đổi. Vui lòng kiểm tra lại trước khi gửi.", 409);
         if (input.Amount < settings.MinimumAmount || input.Amount > settings.MaximumAmount || input.Amount <= settings.FeeAmount) throw new BusinessException("Số tiền nằm ngoài giới hạn rút tiền hiện tại.");
-        if (await (from profile in store.Set<AffiliateProfile>() join affiliate in store.Set<AffiliateWallet>() on profile.Id equals affiliate.AffiliateProfileId where profile.UserId == userId && affiliate.DebtBalance > 0 select affiliate.Id).AnyAsync(ct))
-            throw new BusinessException("Cần đối soát hoa hồng bị thu hồi trước khi rút tiền.", 409);
+        if (await UserWalletLedger.SpendableBalanceAsync(store, wallet, ct) < input.Amount)
+            throw new BusinessException("Số dư ví người dùng sau khi giữ khoản hoa hồng cần thu hồi không đủ để rút tiền.", 409);
         BankDetailsDto bank;
         if (input.BankAccountId is { } bankId)
         {
