@@ -21,7 +21,7 @@ public sealed partial class AdminFinanceService
                join order in store.Set<Order>() on seller.OrderId equals order.Id
                join settlement in store.Set<SellerSettlement>().Where(s=>s.CreatedAt<now) on seller.Id equals settlement.SellerOrderId into settlements
                from settlement in settlements.DefaultIfEmpty()
-               where settlement!=null || (order.DeliveredAt??order.CompletedAt)<now
+               where settlement!=null || (order.DeliveryPostedAt??order.DeliveredAt??order.CompletedAt)<now
                let preview=settlement==null
                let storeId=preview?seller.StoreId:settlement!.StoreId
                let gross=preview?seller.TotalAmount+seller.PlatformVoucherSubsidy:settlement!.GrossAmount-(store.Set<SettlementRefundAllocation>().Where(a=>a.SettlementId==settlement.Id&&a.CreatedAt<now).Sum(a=>(decimal?)a.GrossAmount)??0)
@@ -43,7 +43,7 @@ public sealed partial class AdminFinanceService
                    Reason=preview&&order.PlatformFeeRateSnapshot==null&&gross>0?"Thiếu tỷ lệ phí sàn gốc; cần rà soát, không áp dụng tỷ lệ hiện tại cho đơn cũ."
                        :preview?"Khoản dự kiến từ đơn giao thành công, chưa ghi sổ quyết toán. Chờ hết 7 ngày và xác nhận khách đã thanh toán; không chờ GHN chuyển COD."
                        :"Tự cộng số dư sau 7 ngày từ giao thành công và không còn tranh chấp. Tiền GHN chuyển về đối soát riêng.",
-                   CreatedAt=preview?order.DeliveredAt??order.CompletedAt??order.CreatedAt:settlement!.CreatedAt
+                   CreatedAt=preview?order.DeliveryPostedAt??order.DeliveredAt??order.CompletedAt??order.CreatedAt:settlement!.CreatedAt
                };
     }
 

@@ -32,6 +32,7 @@ public sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
         builder.Property(x => x.CreatedAt).HasColumnType("timestamptz").IsRequired();
         builder.Property(x => x.ConfirmedAt).HasColumnType("timestamptz");
         builder.Property(x => x.CompletedAt).HasColumnType("timestamptz");
+        builder.Property(x => x.DeliveryPostedAt).HasColumnType("timestamptz");
         builder.Property(x => x.CancelledAt).HasColumnType("timestamptz");
         builder.Property(x => x.IdempotencyKey).HasColumnType("varchar(100)").IsRequired();
         builder.Property(x => x.RequestHash).HasColumnType("varchar(64)").IsRequired();

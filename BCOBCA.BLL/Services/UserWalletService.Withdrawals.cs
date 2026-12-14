@@ -60,7 +60,7 @@ public sealed partial class UserWalletService
         var total = await source.CountAsync(ct);
         var items = await source.OrderByDescending(w => w.RequestedAt).ThenBy(w => w.Id).Skip((page - 1) * size).Take(size)
             .Select(w => new WithdrawalDto(w.Id, w.Amount, w.BankName, w.AccountNumber, w.AccountHolder, w.Status, w.TransactionReference, w.RequestedAt, w.ProcessedAt, w.FeeAmount, w.NetAmount,
-                store.Set<UserWalletTransaction>().Where(t => t.WalletId == w.UserWalletId && t.ReferenceId == w.Id && t.Type == "WITHDRAWAL_HOLD").Select(t => (decimal?)t.BalanceAfter).FirstOrDefault(), w.RejectionReason, w.ProofUploadedAt != null, w.ConfirmedAt, "", "")).ToArrayAsync(ct);
+                store.Set<UserWalletTransaction>().Where(t => t.WalletId == w.UserWalletId && t.ReferenceId == w.Id && t.Type == "WITHDRAWAL_HOLD").Select(t => (decimal?)t.BalanceAfter).FirstOrDefault(), w.RejectionReason, w.ProofUploadedAt != null, w.ConfirmedAt, "", "", w.BankConfirmedAt)).ToArrayAsync(ct);
         return new(items, page, size, total);
     }
 }

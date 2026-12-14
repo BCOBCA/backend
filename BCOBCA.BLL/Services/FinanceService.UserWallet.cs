@@ -25,7 +25,7 @@ public sealed partial class FinanceService
         var items = await source.OrderByDescending(w => w.RequestedAt).ThenBy(w => w.Id).Skip((page - 1) * size).Take(size)
             .Select(w => new WithdrawalDto(w.Id, w.Amount, w.BankName, w.AccountNumber, w.AccountHolder, w.Status, w.TransactionReference, w.RequestedAt, w.ProcessedAt, w.FeeAmount, w.NetAmount, null, w.RejectionReason, w.ProofUploadedAt != null, w.ConfirmedAt,
                 (from wallet in store.Set<UserWallet>() join user in store.Set<User>() on wallet.UserId equals user.Id where wallet.Id == w.UserWalletId select user.Nickname).FirstOrDefault() ?? "",
-                (from wallet in store.Set<UserWallet>() join user in store.Set<User>() on wallet.UserId equals user.Id join account in store.Set<Account>() on user.AccountId equals account.Id where wallet.Id == w.UserWalletId select account.Email).FirstOrDefault() ?? "")).ToArrayAsync(ct);
+                (from wallet in store.Set<UserWallet>() join user in store.Set<User>() on wallet.UserId equals user.Id join account in store.Set<Account>() on user.AccountId equals account.Id where wallet.Id == w.UserWalletId select account.Email).FirstOrDefault() ?? "", w.BankConfirmedAt, w.Status == "APPROVED" && w.ConfirmedByAccountId == actor)).ToArrayAsync(ct);
         return new(items, page, size, total);
     }
 }

@@ -39,8 +39,9 @@ public sealed partial class UserWalletFlowTests
             await Assert.ThrowsAsync<BusinessException>(() => finance.SaveWithdrawalProofAsync(admin.Id, id, new(new string('A', 6990509), "image/png"), default));
             await finance.SaveWithdrawalProofAsync(admin.Id, id, Proof, default);
             Assert.Equal(Proof.ImageBase64, (await finance.WithdrawalProofAsync(admin.Id, id, default)).ImageBase64);
-            await finance.SetWithdrawalStatusAsync(admin.Id, id, new("PAID", "PAYOUT-MANAGE"), default);
-            await finance.SetWithdrawalStatusAsync(admin.Id, id, new("PAID", "PAYOUT-MANAGE"), default);
+            var paidInput = new WithdrawalStatusRequest("PAID", "PAYOUT-MANAGE");
+            await finance.SetWithdrawalStatusAsync(admin.Id, id, paidInput, default);
+            await finance.SetWithdrawalStatusAsync(admin.Id, id, paidInput, default);
             await Assert.ThrowsAsync<BusinessException>(() => finance.SaveWithdrawalProofAsync(admin.Id, id, Proof, default));
             var paid = Assert.Single((await finance.AdminUserWithdrawalsAsync(admin.Id, new(Status: "PAID", Search: "PAYOUT-MANAGE"), default)).Items);
             Assert.True(paid.HasProof); Assert.NotNull(paid.ConfirmedAt); Assert.Equal(290, paid.NetAmount);
@@ -79,13 +80,14 @@ public sealed partial class UserWalletFlowTests
                 try { await new FinanceService(new CommerceStore(competing), Config).SetWithdrawalStatusAsync(admin.Id, id, request, default); return null; }
                 catch (Exception e) { return e; }
             }
-            var results = await Task.WhenAll(Change(new("PAID", "RACE-PAYOUT")), Change(new("REJECTED", RejectionReason: "Chuyển khoản không thành công")));
+            var results = await Task.WhenAll(Change(new("PAID", "RACE-PAYOUT")), Change(new("REJECTED", RejectionReason: "Chuyển khoản không thành công", BankPaymentFailedVerified: true)));
             Assert.Single(results, e => e == null);
             Assert.All(results.Where(e => e != null), e => Assert.True(e is BusinessException || DatabaseConflicts.IsConcurrency(e!)));
             db.ChangeTracker.Clear(); var final = await db.Set<AffiliateWithdrawal>().SingleAsync(w => w.Id == id);
             var release = await db.Set<UserWalletTransaction>().CountAsync(t => t.ReferenceId == id && t.Type == "WITHDRAWAL_RELEASE");
-            Assert.Equal(final.Status == "PAID" ? 0 : 1, release);
-            Assert.Equal(final.Status == "PAID" ? 400 : 700, (await service.GetAsync(data.User, default)).AvailableBalance);
+            Assert.Equal("PAID", final.Status);
+            Assert.Equal(0, release);
+            Assert.Equal(400, (await service.GetAsync(data.User, default)).AvailableBalance);
             Assert.Equal(0, (await service.GetAsync(data.User, default)).PendingBalance);
         });
     }

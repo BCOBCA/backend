@@ -14,8 +14,8 @@ public sealed partial class AdminFinanceService
         switch (section)
         {
             case "CARRIER_DEBTS":return CarrierDebts(at);
-            case "COD_DEBTS":return CarrierDebts(at).Where(r=>r.Type=="COD_RECEIVABLE");
-            case "CARRIER_FEE_CREDITS":return CarrierDebts(at).Where(r=>r.Type=="CARRIER_FEE_CREDIT");
+            case "COD_DEBTS":return CarrierDebts(at).Where(r=>r.Type=="COD_RECEIVABLE"||r.Type=="COD_PERIOD_RECEIPT");
+            case "CARRIER_FEE_CREDITS":return CarrierDebts(at).Where(r=>r.Type=="CARRIER_FEE_CREDIT"||r.Type=="CARRIER_FEE_CONTROL_CREDIT");
             case "CASH":return CashRecords();
             case "EVENTS":return AllEvents();
             case "PAYMENT_EVENTS":return PaymentEvents();
@@ -84,11 +84,12 @@ public sealed partial class AdminFinanceService
                 var charges=ShippingChargeRules.BalancesAt(store,at).Where(b=>b.Fee.At!=null);
                 if(section=="CARRIER_FEES")charges=charges.Where(b=>b.Fee.At<=at&&b.Outstanding>0&&store.Set<Shipment>().Any(s=>s.Id==b.Fee.Charge.ShipmentId&&s.Carrier=="GHN"));
                 if(section=="UNASSIGNED_SHIPPING")charges=charges.Where(b=>b.Fee.At<=at&&b.Fee.UnassignedCost>0);
-                return from balance in charges
+                var chargeRows=from balance in charges
                        let f=balance.Fee
                        let c=f.Charge
                        join shipment in store.Set<Shipment>() on c.ShipmentId equals shipment.Id join o in store.Set<Order>() on shipment.OrderId equals o.Id
-                       select new FinanceRecordDto { Id = c.Id, Type = c.Kind, Code = shipment.TrackingCode, OrderId = o.Id, StoreId = c.StoreId, StoreName = names.Where(n => n.Id == c.StoreId).Select(n => n.Name).FirstOrDefault() ?? "", Amount = section=="UNASSIGNED_SHIPPING"?f.UnassignedCost:balance.Outstanding, FeeAmount = balance.Paid+balance.Offset, SecondaryAmount = f.Amount, Status = section=="UNASSIGNED_SHIPPING"?"UNASSIGNED":f.CarrierCost>0&&f.CarrierCost==f.Amount ? "CARRIER_ABSORBED" : f.At == null ? "NOT_SHIPPED" : balance.Outstanding<0?"CREDIT_RECEIVABLE":balance.Outstanding==0 ? "PAID" : "PAYABLE", Reference = c.Reference, Reason = c.Payer+": "+c.Reason, PaymentMethod=store.Set<Payment>().Where(p=>p.OrderId==o.Id).Select(p=>p.PaymentMethod).FirstOrDefault()??"", CreatedAt = f.At??c.CreatedAt };
+                       select new FinanceRecordDto { Id = c.Id, Type = c.Kind, Code = shipment.TrackingCode, OrderId = o.Id, StoreId = c.StoreId, StoreName = names.Where(n => n.Id == c.StoreId).Select(n => n.Name).FirstOrDefault() ?? "", Amount = section=="UNASSIGNED_SHIPPING"?f.UnassignedCost:balance.Outstanding, FeeAmount = balance.Paid+balance.Offset, SecondaryAmount = f.Amount, Status = section=="UNASSIGNED_SHIPPING"?"UNASSIGNED":f.CarrierCost>0&&f.CarrierCost==f.Amount ? "CARRIER_ABSORBED" : f.At == null ? "NOT_SHIPPED" : balance.Outstanding<0?"CREDIT_RECEIVABLE":balance.Outstanding==0 ? "PAID" : "PAYABLE", Reference = c.Reference, Reason = c.Payer+": "+c.Reason, PaymentMethod=store.Set<Payment>().Where(p=>p.OrderId==o.Id).Select(p=>p.PaymentMethod).FirstOrDefault()??"", CreatedAt = f.At??c.CreatedAt,Category="",Direction="" };
+                return section=="CARRIER_FEES"?chargeRows.Concat(PeriodFeePaymentRecords(at,false)).Concat(CarrierFeeControlRecords(at,false,false)):chargeRows;
             case "WITHDRAWALS":
                 return store.Set<ShopWithdrawal>().Select(w => new FinanceRecordDto { Id = w.Id, Type = "SHOP_WITHDRAWAL", Code = "RUT-"+w.Id.ToString().Substring(0,8), OrderId = null, StoreId = w.StoreId, StoreName = names.Where(n => n.Id == w.StoreId).Select(n => n.Name).FirstOrDefault() ?? "", Amount = w.Amount, FeeAmount = 0, SecondaryAmount = w.ActualCashAmount??w.Amount, Status = w.CompletedAt>=at||w.Status=="REJECTED"&&w.ReviewedAt>=at?"PENDING_AT_CUTOFF":w.Status, Reference = w.TransferReference, Reason = w.BankName+" "+w.MaskedAccountNumber+" | "+w.Reason, PaymentMethod="BANK_TRANSFER", CreatedAt = w.CreatedAt });
             case "REFUNDS":

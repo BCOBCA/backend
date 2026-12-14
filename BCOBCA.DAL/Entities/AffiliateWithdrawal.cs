@@ -23,6 +23,7 @@ public sealed class AffiliateWithdrawal
     public Guid? ProofUploadedByAccountId { get; set; }
     public DateTimeOffset RequestedAt { get; set; }
     public DateTimeOffset? ProcessedAt { get; set; }
+    public DateTimeOffset? BankConfirmedAt { get; set; }
     public uint Version { get; set; }
     public string BankDetailsEncrypted { get; set; } = "";
     public string IdempotencyKey { get; set; } = "";

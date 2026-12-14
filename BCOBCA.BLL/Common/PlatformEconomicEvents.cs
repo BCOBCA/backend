@@ -16,7 +16,8 @@ public static class PlatformEconomicEvents
             where o.DeliveredAt!=null&&o.PlatformFeeRateSnapshot!=null&&!provisionalFunding.Contains(o.Id)
                 &&(!settledFeesOnly||s.SettledAt!=null||s.Status=="PAID"&&s.PaidAt!=null)
             let payment=eligibility.Payment
-            let paidDelivery=payment.PaidAt>o.DeliveredAt?payment.PaidAt!.Value:o.DeliveredAt!.Value
+            let delivery=o.DeliveryPostedAt??o.DeliveredAt
+            let paidDelivery=payment.PaidAt>delivery?payment.PaidAt!.Value:delivery!.Value
             let collectionAt=eligibility.CollectedAt
             select new FinanceRecordDto{Id=s.Id,Type="PLATFORM_FEE",Category="REVENUE",Code=o.OrderCode,OrderId=o.Id,StoreId=s.StoreId,
                 StoreName="Phí sàn",Amount=s.FeeAmount,Status="POSTED",Reference="fee:"+s.Id,Reason="Phí theo snapshot đơn hàng; tách riêng trợ giá voucher sàn.",
@@ -33,7 +34,8 @@ public static class PlatformEconomicEvents
             join o in store.Set<Order>() on seller.OrderId equals o.Id join eligibility in eligiblePayments on o.Id equals eligibility.Payment.OrderId
             where o.DeliveredAt!=null&&o.PlatformFeeRateSnapshot!=null&&!provisionalFunding.Contains(o.Id)
             let payment=eligibility.Payment
-            let paidDelivery=payment.PaidAt>o.DeliveredAt?payment.PaidAt!.Value:o.DeliveredAt!.Value
+            let delivery=o.DeliveryPostedAt??o.DeliveredAt
+            let paidDelivery=payment.PaidAt>delivery?payment.PaidAt!.Value:delivery!.Value
             let collectionAt=eligibility.CollectedAt
             select new FinanceRecordDto{Id=s.Id,Type="PLATFORM_VOUCHER_COST",Category="COST",Code=o.OrderCode,OrderId=o.Id,StoreId=s.StoreId,StoreName="Voucher sàn",
                 Amount=s.PlatformVoucherSubsidy,Status="POSTED",Reference="voucher:"+s.Id,Reason="Chi phí sàn tài trợ; voucher shop không tính vào khoản này.",

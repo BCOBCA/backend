@@ -59,7 +59,7 @@ public static class StoreVoucherPricing
             if (!option.IsEligible || context.Voucher.DiscountType == "SHIPPING") return option;
             var largest = eligible.FirstOrDefault();
             var remaining = eligible.Sum(x => x.TotalPrice);
-            var discount = Math.Min(largest?.TotalPrice ?? 0, CommerceRules.Discount(remaining, context.Voucher.DiscountType, context.Voucher.DiscountValue, context.Voucher.MaxDiscount));
+            var discount = Math.Min(largest?.TotalPrice ?? 0, CheckoutVoucherRules.Discount(remaining, context.Voucher.DiscountType, context.Voucher.DiscountValue, context.Voucher.MaxDiscount));
             return option with { DiscountAmount = discount, AppliedStoreId = largest?.StoreId, IsEligible = discount > 0, Reason = discount > 0 ? null : "Sản phẩm đã được giảm hết giá trị" };
         }).ToArray();
         options.AddRange(platformOptions);

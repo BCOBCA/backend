@@ -177,23 +177,35 @@ public sealed partial class FinanceService(ICommerceStore store, IConfiguration 
     {
         await using var tx = await store.BeginTransactionAsync(ct); await RequireAdmin(accountId, ct);
         var withdrawal = await store.Set<AffiliateWithdrawal>().SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw new BusinessException("Không tìm thấy yêu cầu rút tiền", 404);
-        if (withdrawal.Status == input.Status) { if (input.Status == "PAID" && withdrawal.TransactionReference != input.TransactionReference) throw new BusinessException("Mã giao dịch không khớp", 409); return; }
-        if (input.Status == "APPROVED" && withdrawal.Status == "PENDING") { withdrawal.Status = "APPROVED"; withdrawal.ConfirmedAt = DateTimeOffset.UtcNow; withdrawal.ConfirmedByAccountId = accountId; }
+        RequireWithdrawalOperator(withdrawal, accountId);
+        if (withdrawal.Status == input.Status)
+        {
+            if (input.Status == "PAID" && withdrawal.TransactionReference != input.TransactionReference)
+                throw new BusinessException("Mã giao dịch không khớp", 409);
+            return;
+        }
+        if (input.Status == "APPROVED" && withdrawal.Status == "PENDING")
+        {
+            if (withdrawal.UserWalletId is { } approvalWalletId)
+            {
+                var wallet = await store.Set<UserWallet>().SingleAsync(w => w.Id == approvalWalletId, ct);
+                if (wallet.AvailableBalance < await UserWalletLedger.AffiliateDebtAsync(store, wallet.UserId, ct))
+                    throw new BusinessException("Cần đối soát hoa hồng bị thu hồi trước khi bắt đầu chuyển tiền.", 409);
+            }
+            else if ((await store.Set<AffiliateWallet>().SingleAsync(w => w.Id == withdrawal.WalletId, ct)).DebtBalance > 0)
+                throw new BusinessException("Cần đối soát hoa hồng bị thu hồi trước khi bắt đầu chuyển tiền.", 409);
+            withdrawal.Status = "APPROVED"; withdrawal.ConfirmedAt = DateTimeOffset.UtcNow; withdrawal.ConfirmedByAccountId = accountId;
+        }
         else if (input.Status == "PAID" && withdrawal.Status == "APPROVED")
         {
-            if (withdrawal.UserWalletId is { } userWalletId)
+            if (withdrawal.UserWalletId != null)
             {
                 if (withdrawal.ProofImage is not { Length: > 0 } || withdrawal.ProofUploadedAt == null) throw new BusinessException("Cần tải ảnh chuyển khoản thành công trước khi hoàn thành.");
-                var userWallet = await store.Set<UserWallet>().SingleAsync(w => w.Id == userWalletId, ct);
-                // Withdrawal funds were already removed from AvailableBalance when held.
-                if (userWallet.AvailableBalance < await UserWalletLedger.AffiliateDebtAsync(store, userWallet.UserId, ct))
-                    throw new BusinessException("Cần đối soát hoa hồng bị thu hồi trước khi xác nhận chi.", 409);
                 if (string.IsNullOrWhiteSpace(input.TransactionReference) || input.TransactionReference.Length > 150) throw new BusinessException("Cần mã xác nhận chuyển tiền thực tế.");
             }
             else
             {
                 var payoutWallet = await store.Set<AffiliateWallet>().SingleAsync(x => x.Id == withdrawal.WalletId, ct);
-                if (payoutWallet.DebtBalance > 0) throw new BusinessException("Cần đối soát hoa hồng bị thu hồi trước khi xác nhận chi", 409);
                 if (string.IsNullOrWhiteSpace(input.TransactionReference) || input.TransactionReference.Length > 150) throw new BusinessException("Cần mã xác nhận chuyển tiền thực tế");
                 var remaining = withdrawal.Amount;
                 foreach (var commission in await store.Set<AffiliateCommission>().Where(x => x.AffiliateProfileId == payoutWallet.AffiliateProfileId && x.Status == "APPROVED" && x.PaidAmount < x.CommissionAmount).OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToListAsync(ct))
@@ -206,13 +218,35 @@ public sealed partial class FinanceService(ICommerceStore store, IConfiguration 
                     if (remaining == 0) break;
                 }
             }
-            withdrawal.Status = "PAID"; withdrawal.TransactionReference = input.TransactionReference; withdrawal.ProcessedAt = DateTimeOffset.UtcNow;
+            var recordedAt = DateTimeOffset.UtcNow;
+            // The first successful-proof save is the automatic confirmation clock.
+            // It is not supplied by the browser or reset when evidence is replaced.
+            var confirmedAt = withdrawal.BankConfirmedAt ?? withdrawal.ProofUploadedAt ?? recordedAt;
+            var postedAt = confirmedAt;
+            var month = CarrierMonthlyRules.CurrentMonth(postedAt);
+            if (await store.Set<ClosedFinancePeriod>().AnyAsync(p => p.Month == month, ct))
+            {
+                postedAt = recordedAt;
+                store.Set<AuditLog>().Add(new AuditLog { AccountId = accountId, Action = "LATE_WITHDRAWAL_POSTED", EntityType = "AffiliateWithdrawal", EntityId = id,
+                    CreatedAt = recordedAt, Details = System.Text.Json.JsonSerializer.Serialize(new { BankConfirmedAt = confirmedAt, PostedAt = postedAt, input.TransactionReference }) });
+            }
+            // Record an evidenced bank result even when new debt arose after approval.
+            // The debt remains recoverable; this confirmation never releases held money.
+            withdrawal.Status = "PAID"; withdrawal.TransactionReference = input.TransactionReference;
+            withdrawal.BankConfirmedAt = confirmedAt; withdrawal.ProcessedAt = postedAt;
         }
         else if (input.Status == "REJECTED" && withdrawal.Status is "PENDING" or "APPROVED")
         {
+            if (withdrawal.ProofUploadedAt != null || withdrawal.ProofImage is { Length: > 0 })
+                throw new BusinessException("Đã có chứng từ chuyển tiền thành công; không thể từ chối và trả lại tiền vào ví.", 409);
+            if (withdrawal.Status == "APPROVED" && !input.BankPaymentFailedVerified)
+                throw new BusinessException("Cần xác minh ngân hàng chưa chuyển tiền hoặc giao dịch đã thất bại, không bị trừ tiền trước khi giải phóng khoản giữ.", 409);
             var reason = input.RejectionReason?.Trim() ?? "";
             if (withdrawal.UserWalletId != null && (reason.Length == 0 || reason.Length > 1000)) throw new BusinessException("Nhập lý do từ chối từ 1 đến 1000 ký tự.");
             withdrawal.RejectionReason = reason;
+            if (withdrawal.Status == "APPROVED")
+                store.Set<AuditLog>().Add(new AuditLog { AccountId = accountId, Action = "WITHDRAWAL_BANK_FAILURE_VERIFIED", EntityType = "AffiliateWithdrawal", EntityId = id,
+                    CreatedAt = DateTimeOffset.UtcNow, Details = System.Text.Json.JsonSerializer.Serialize(new { input.BankPaymentFailedVerified, Reason = reason }) });
             if (withdrawal.UserWalletId is { } userWalletId)
             {
                 var wallet = await store.Set<UserWallet>().SingleAsync(w => w.Id == userWalletId, ct);
@@ -235,6 +269,7 @@ public sealed partial class FinanceService(ICommerceStore store, IConfiguration 
     {
         await RequireAdmin(accountId, ct);
         var withdrawal = await store.Set<AffiliateWithdrawal>().AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw new BusinessException("Không tìm thấy yêu cầu rút tiền", 404);
+        RequireWithdrawalOperator(withdrawal, accountId);
         var details = Decrypt(withdrawal.BankDetailsEncrypted);
         Audit(accountId, "VIEW_BANK_DETAILS", "AffiliateWithdrawal", id); await store.SaveChangesAsync(ct); return details;
     }

@@ -41,7 +41,7 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
             .Concat(store.Set<OrderComplaint>().Where(c => c.CreatedAt < at && (c.ResolvedAt == null || c.ResolvedAt >= at)).Select(c => c.OrderId));
         var recorded = from s in store.Set<SellerSettlement>() join o in store.Set<SellerOrder>() on s.SellerOrderId equals o.Id
                where s.StoreId != null && s.CreatedAt < at&&!provisionalFunding.Contains(o.OrderId)
-                   &&store.Set<Order>().Any(order=>order.Id==o.OrderId&&order.DeliveredAt!=null&&order.DeliveredAt<at)
+                   &&store.Set<Order>().Any(order=>order.Id==o.OrderId&&order.DeliveredAt!=null&&(order.DeliveryPostedAt??order.DeliveredAt)<at)
                    &&eligiblePayments.Any(e=>e.Payment.OrderId==o.OrderId&&e.Payment.PaidAt<at&&(e.CollectedAt==null||e.CollectedAt<at))
                let reversed = store.Set<SettlementRefundAllocation>().Where(a => a.SettlementId == s.Id && a.CreatedAt < at).Sum(a => (decimal?)a.NetAmount) ?? 0
                let legacyCancelled = s.Status == "CANCELLED" && !store.Set<SettlementRefundAllocation>().Any(a => a.SettlementId == s.Id)
@@ -50,12 +50,12 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
                    Pending = (s.SettledAt == null || s.SettledAt >= at) && !(s.Status == "PAID" && s.PaidAt < at),Disputed = disputed.Contains(o.OrderId) };
         // Same snapshot-based preview as SettlementRecords; never creates an accrual or wallet credit.
         var previews = from seller in store.Set<SellerOrder>() join order in store.Set<Order>() on seller.OrderId equals order.Id
-                       where seller.StoreId!=null&&order.DeliveredAt!=null&&order.DeliveredAt<at&&order.PlatformFeeRateSnapshot!=null
+                       where seller.StoreId!=null&&order.DeliveredAt!=null&&(order.DeliveryPostedAt??order.DeliveredAt)<at&&order.PlatformFeeRateSnapshot!=null
                            &&!provisionalFunding.Contains(order.Id)
                            &&!store.Set<SellerSettlement>().Any(s=>s.SellerOrderId==seller.Id&&s.CreatedAt<at)
                            &&eligiblePayments.Any(e=>e.Payment.OrderId==order.Id&&e.Payment.PaidAt<at&&(e.CollectedAt==null||e.CollectedAt<at))
                        let gross=seller.TotalAmount+seller.PlatformVoucherSubsidy
-                       select new EarningAt {StoreId=seller.StoreId!.Value,OrderId=order.Id,CreatedAt=order.DeliveredAt!.Value,
+                       select new EarningAt {StoreId=seller.StoreId!.Value,OrderId=order.Id,CreatedAt=(order.DeliveryPostedAt??order.DeliveredAt)!.Value,
                            Net=gross-Math.Round(gross*order.PlatformFeeRateSnapshot!.Value,2),Pending=true,Disputed=disputed.Contains(order.Id)};
         return recorded.Concat(previews);
     }
@@ -196,6 +196,7 @@ public sealed partial class AdminFinanceService(ICommerceStore store,Marketplace
         balances["openingCarrierFeeRefundReceivable"]=-await openingFees.Where(b=>b.Outstanding<0).SumAsync(b=>b.Outstanding,ct);
         if(q.StoreId==null&&q.PaymentMethod is null or "" or "ALL" or "COD"){
             var periodReceipts=CarrierPeriodCashRules.CodReceipts(store);
+            period["codMatchedGross"]+=await periodReceipts.Where(r=>r.ReceivedAt>=from&&r.ReceivedAt<end).SumAsync(r=>r.Amount,ct);
             balances["codReceivable"]=Math.Max(0,codPaid-codMatched-await periodReceipts.Where(r=>r.ReceivedAt<at).SumAsync(r=>r.Amount,ct));
             balances["openingCodReceivable"]=Math.Max(0,balances["openingCodReceivable"]-await periodReceipts.Where(r=>r.ReceivedAt<from).SumAsync(r=>r.Amount,ct));
         }

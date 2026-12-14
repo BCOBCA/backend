@@ -48,6 +48,9 @@ internal static class FinancePeriodGuard
             if(e.State==EntityState.Deleted&&MutableFinancial.Contains(type))throw new FinancePeriodClosedException();
             if(type==typeof(ClosedFinancePeriod)&&e.State!=EntityState.Added)throw new FinancePeriodClosedException();
             if(type==typeof(CarrierMonthlyClosing)&&e.State!=EntityState.Added)throw new FinancePeriodClosedException();
+            if(e.Entity is Order postingOrder&&Changed(e,"DeliveryPostedAt")
+                &&(postingOrder.DeliveryPostedAt!=null||e.State!=EntityState.Added&&Date(e,"DeliveryPostedAt",true)!=null)
+                &&!await IsFirstLateDeliveryOrderAsync(db,e,closed,ct))throw new FinancePeriodClosedException();
             if(e.Entity is CarrierCodTransfer transfer&&(transfer.IsPeriodReceipt||e.State!=EntityState.Added&&e.OriginalValues.GetValue<bool>("IsPeriodReceipt"))){
                 if(e.State!=EntityState.Added||transfer.Status!="CONFIRMED"||transfer.ReceivedAt==null)throw new FinancePeriodClosedException();
                 Check(closed,transfer.ReceivedAt.Value);continue;
@@ -75,17 +78,22 @@ internal static class FinancePeriodGuard
             else if(e.Entity is CarrierCompensation)CheckStatusEvent(e,"PAID","ReceivedAt",closed);
             else if(e.Entity is AffiliateWithdrawal)CheckStatusEvent(e,"PAID","ProcessedAt",closed);
             else if(e.Entity is ShopWithdrawal)CheckStatusEvent(e,"PAID","CompletedAt",closed);
-            else if(e.Entity is Order changedOrder&&(Changed(e,"DeliveredAt","PlatformFeeRateSnapshot","ShippingFee","ShippingDiscountAmount")
+            else if(e.Entity is Order changedOrder&&(Changed(e,"DeliveredAt","DeliveryPostedAt","PlatformFeeRateSnapshot","ShippingFee","ShippingDiscountAmount")
                 ||e.State==EntityState.Modified&&e.Property("FinanceReviewRequired").IsModified&&!changedOrder.FinanceReviewRequired))
-            {CheckBoth(e,"DeliveredAt",closed);foreach(var date in await db.Set<Shipment>().Where(s=>s.OrderId==changedOrder.Id).Select(s=>s.ShippedAt).ToArrayAsync(ct))Check(closed,date);}
+            {
+                if(!await IsFirstLateDeliveryOrderAsync(db,e,closed,ct))
+                {CheckBoth(e,"DeliveredAt",closed);foreach(var date in await db.Set<Shipment>().Where(s=>s.OrderId==changedOrder.Id).Select(s=>s.ShippedAt).ToArrayAsync(ct))Check(closed,date);}
+            }
             else if(e.Entity is Shipment&&Changed(e,"ShippedAt","DeliveredAt","CollectedCodAmount","OrderId","Carrier")){
-                if(!await IsJournalBackedCollectionUpdateAsync(db,e,ct)){CheckBoth(e,"ShippedAt",closed);CheckBoth(e,"DeliveredAt",closed);}
+                if(!await IsJournalBackedCollectionUpdateAsync(db,e,ct)&&!await IsFirstLateDeliveryShipmentAsync(db,e,closed,ct))
+                {CheckBoth(e,"ShippedAt",closed);CheckBoth(e,"DeliveredAt",closed);}
             }
             else if(e.Entity is ShipmentEvent&&Changed(e,"OccurredAt","Type","Status","ShipmentId"))CheckBoth(e,"OccurredAt",closed);
             else if(e.Entity is SellerSettlement settlement&&Changed(e,"FeeAmount","GrossAmount","NetAmount","PlatformVoucherSubsidy"))
             {
-                var at=await (from seller in db.Set<SellerOrder>() join order in db.Set<Order>() on seller.OrderId equals order.Id
-                    where seller.Id==settlement.SellerOrderId select order.DeliveredAt).SingleOrDefaultAsync(ct);
+                var delivery=await (from seller in db.Set<SellerOrder>() join order in db.Set<Order>() on seller.OrderId equals order.Id
+                    where seller.Id==settlement.SellerOrderId select new{order.DeliveredAt,order.DeliveryPostedAt}).SingleOrDefaultAsync(ct);
+                var at=e.State==EntityState.Added?delivery?.DeliveryPostedAt??delivery?.DeliveredAt:delivery?.DeliveredAt;
                 // An unpaid COD delivery has not earned a seller settlement yet.
                 // Only a new settlement may use the immutable collection threshold;
                 // existing settlements remain bound to their historical delivery.
@@ -109,6 +117,48 @@ internal static class FinancePeriodGuard
                 {CheckBoth(e,"ActualConfirmedAt",closed);CheckBoth(e,"CreatedAt",closed);}
             }
         }
+    }
+
+    private static bool IsOpenDeliveryPosting(HashSet<DateOnly> closed,DateTimeOffset postedAt,DateTimeOffset deliveredAt)
+        => !IsClosed(closed,postedAt)&&postedAt>=deliveredAt&&postedAt>=DateTimeOffset.UtcNow.AddMinutes(-5)&&postedAt<=DateTimeOffset.UtcNow.AddMinutes(5);
+
+    private static async Task<bool> IsFirstLateDeliveryOrderAsync(ApplicationDbContext db,EntityEntry e,HashSet<DateOnly> closed,CancellationToken ct)
+    {
+        if(e.State!=EntityState.Modified||e.Entity is not Order order||Date(e,"DeliveredAt",true)!=null||Date(e,"DeliveryPostedAt",true)!=null
+            ||order.DeliveredAt is not { } deliveredAt||order.DeliveryPostedAt is not { } postedAt||!IsClosed(closed,deliveredAt)
+            ||!IsOpenDeliveryPosting(closed,postedAt,deliveredAt)||Changed(e,"PlatformFeeRateSnapshot","ShippingFee","ShippingDiscountAmount")
+            ||e.Property("FinanceReviewRequired").IsModified&&!order.FinanceReviewRequired)return false;
+        var shipments=db.ChangeTracker.Entries<Shipment>().Where(s=>s.Entity.OrderId==order.Id&&s.State!=EntityState.Deleted
+            &&s.Entity.Status!="CANCELLED"&&s.Entity.Status!="cancel").ToArray();
+        if(shipments.Length==0||shipments.Any(s=>s.Entity.DeliveredAt==null||s.Entity.Status is not("delivered" or "DELIVERED"))
+            ||shipments.Max(s=>s.Entity.DeliveredAt)!=deliveredAt)return false;
+        foreach(var shipment in shipments)
+            if(shipment.Entity.Carrier=="GHN"&&shipment.Entity.GhnShopId is >0&&shipment.Entity.ProviderUpdatedAt==shipment.Entity.DeliveredAt
+                &&await (from ev in db.Set<ShipmentEvent>() join audit in db.Set<AuditLog>() on (Guid?)ev.Id equals audit.EntityId
+                    where ev.ShipmentId==shipment.Entity.Id&&ev.Status=="delivered"&&ev.OccurredAt==postedAt&&audit.CreatedAt==postedAt
+                        &&audit.EntityType=="ShipmentEvent"&&audit.Action=="LATE_GHN_EVENT_POSTED" select ev.Id).AnyAsync(ct))return true;
+        return false;
+    }
+
+    private static async Task<bool> IsFirstLateDeliveryShipmentAsync(ApplicationDbContext db,EntityEntry e,HashSet<DateOnly> closed,CancellationToken ct)
+    {
+        if(e.State!=EntityState.Modified||e.Entity is not Shipment shipment||shipment.Carrier!="GHN"||shipment.GhnShopId is not >0
+            ||Date(e,"DeliveredAt",true)!=null||shipment.DeliveredAt is not { } deliveredAt||!IsClosed(closed,deliveredAt)
+            ||shipment.ProviderUpdatedAt!=deliveredAt||shipment.Status!="delivered"||Changed(e,"OrderId","Carrier")
+            ||shipment.CollectedCodAmount<e.OriginalValues.GetValue<decimal>("CollectedCodAmount"))return false;
+        if(e.Property("ShippedAt").IsModified
+            &&(Date(e,"ShippedAt",true)!=null||shipment.ShippedAt!=deliveredAt))return false;
+        var linkedEvent=db.ChangeTracker.Entries<ShipmentEvent>().FirstOrDefault(ev=>ev.State==EntityState.Added&&ev.Entity.ShipmentId==shipment.Id
+            &&ev.Entity.Status=="delivered"&&(ev.Entity.Type is "create" or "switch_status" or "cod")
+            &&IsOpenDeliveryPosting(closed,ev.Entity.OccurredAt,deliveredAt)
+            &&db.ChangeTracker.Entries<AuditLog>().Any(a=>a.State==EntityState.Added&&a.Entity.Action=="LATE_GHN_EVENT_POSTED"
+                &&a.Entity.EntityType=="ShipmentEvent"&&a.Entity.EntityId==ev.Entity.Id&&a.Entity.CreatedAt==ev.Entity.OccurredAt));
+        if(linkedEvent==null)return false;
+        var payment=await db.Set<Payment>().AsNoTracking().SingleAsync(p=>p.OrderId==shipment.OrderId,ct);
+        if(payment.PaymentMethod!="COD")return shipment.CollectedCodAmount==e.OriginalValues.GetValue<decimal>("CollectedCodAmount");
+        var persisted=await db.Set<CarrierCodCollection>().Where(c=>c.ShipmentId==shipment.Id).SumAsync(c=>c.Amount,ct);
+        var appended=db.ChangeTracker.Entries<CarrierCodCollection>().Where(c=>c.State==EntityState.Added&&c.Entity.ShipmentId==shipment.Id).Sum(c=>c.Entity.Amount);
+        return shipment.CollectedCodAmount==payment.Amount&&persisted+appended==shipment.CollectedCodAmount;
     }
 
     private static async Task<bool> IsJournalBackedCollectionUpdateAsync(ApplicationDbContext db,EntityEntry e,CancellationToken ct)
@@ -141,7 +191,7 @@ internal static class FinancePeriodGuard
     }
     private static void CheckStatusEvent(EntityEntry e,string status,string field,HashSet<DateOnly> closed)
     {
-        string[] financial=["Status","Destination",field,"Amount","ShippingRefundAmount","ShippingDeductionAmount","ActualCashAmount","ReceivedCashAmount","ApprovedAmount","RoundingDifference"];
+        string[] financial=["Status","Destination",field,"BankConfirmedAt","Amount","ShippingRefundAmount","ShippingDeductionAmount","ActualCashAmount","ReceivedCashAmount","ApprovedAmount","RoundingDifference"];
         if(e.State==EntityState.Modified&&!financial.Where(f=>e.Metadata.FindProperty(f)!=null).Any(f=>e.Property(f).IsModified))return;
         if((string)e.CurrentValues["Status"]! == status)Check(closed,Date(e,field,false));
         if(e.State!=EntityState.Added&&(string)e.OriginalValues["Status"]! == status)Check(closed,Date(e,field,true));

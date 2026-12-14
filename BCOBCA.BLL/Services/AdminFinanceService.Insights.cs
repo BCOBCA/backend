@@ -31,9 +31,13 @@ public sealed partial class AdminFinanceService
         var receipts=store.Set<PlatformReceipt>().Where(r=>r.Source=="COD");
         if(q.StoreId!=null)receipts=receipts.Where(r=>store.Set<Payment>().Any(p=>p.Id==r.PaymentId&&store.Set<OrderItem>().Any(i=>i.OrderId==p.OrderId&&i.StoreId==q.StoreId)));
         if(q.PaymentMethod is not(null or "" or "ALL" or "COD"))receipts=receipts.Where(r=>false);
-        var outstanding=await collections.Where(c=>c.At<from).SumAsync(c=>c.Amount,ct)-await receipts.Where(r=>r.ReceivedAt<from).SumAsync(r=>r.Amount,ct);
+        var periodReceipts=CarrierPeriodCashRules.CodReceipts(store);
+        if(q.StoreId!=null||q.PaymentMethod is not(null or "" or "ALL" or "COD"))periodReceipts=periodReceipts.Where(r=>false);
+        var remittances=receipts.Select(r=>new{At=r.ReceivedAt,r.Amount})
+            .Concat(periodReceipts.Select(r=>new{At=r.ReceivedAt!.Value,r.Amount}));
+        var outstanding=await collections.Where(c=>c.At<from).SumAsync(c=>c.Amount,ct)-await remittances.Where(r=>r.At<from).SumAsync(r=>r.Amount,ct);
         var codDays=await collections.Where(c=>c.At>=from&&c.At<end).GroupBy(c=>c.At.AddHours(7).Date).Select(g=>new{Day=g.Key,Amount=g.Sum(c=>c.Amount)}).ToArrayAsync(ct);
-        var remittanceDays=await receipts.Where(r=>r.ReceivedAt>=from&&r.ReceivedAt<end).GroupBy(r=>r.ReceivedAt.AddHours(7).Date).Select(g=>new{Day=g.Key,Amount=g.Sum(r=>r.Amount)}).ToArrayAsync(ct);
+        var remittanceDays=await remittances.Where(r=>r.At>=from&&r.At<end).GroupBy(r=>r.At.AddHours(7).Date).Select(g=>new{Day=g.Key,Amount=g.Sum(r=>r.Amount)}).ToArrayAsync(ct);
         var onlineDays=await Filter("ONLINE_PAYMENTS",q).GroupBy(r=>r.CreatedAt.AddHours(7).Date).Select(g=>new{Day=g.Key,Amount=g.Sum(r=>r.Amount)}).ToArrayAsync(ct);
         var days=overview.Daily.Select(day=>{
             var date=DateOnly.ParseExact(day.Date,"yyyy-MM-dd").ToDateTime(TimeOnly.MinValue);var c=codDays.FirstOrDefault(d=>d.Day==date)?.Amount??0;

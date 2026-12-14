@@ -6,6 +6,41 @@ namespace BCOBCA.BLL.Services;
 
 public sealed partial class AdminFinanceService
 {
+    // Period bank movements reduce the carrier control balance, but remain
+    // separate from shipment ownership until an explicit allocation exists.
+    private IQueryable<FinanceRecordDto> PeriodCodReceiptRecords(DateTimeOffset at)
+        =>from r in CarrierPeriodCashRules.CodReceipts(store) where r.ReceivedAt<at
+          select new FinanceRecordDto{Id=r.Id,Type="COD_PERIOD_RECEIPT",Category="RECEIVABLE",Code=r.Code,OrderId=null,StoreId=null,StoreName="GHN",
+              Amount=-r.Amount,FeeAmount=0m,SecondaryAmount=r.Amount,Status="CONFIRMED",Reference=r.BankReference,
+              Reason="COD đã nhận theo kỳ, chưa phân bổ vận đơn/cửa hàng; giảm công nợ tổng. "+r.Note,
+              PaymentMethod="COD",CreatedAt=r.ReceivedAt!.Value,Direction="IN"};
+
+    private IQueryable<FinanceRecordDto> PeriodFeePaymentRecords(DateTimeOffset at,bool debtRows)
+        =>from p in CarrierPeriodCashRules.FeePayments(store) where p.PaidAt<at
+          select new FinanceRecordDto{Id=p.Id,Type="CARRIER_PERIOD_PAYMENT",Category=debtRows?"PAYABLE":"",Code=p.BankReference,OrderId=null,StoreId=null,StoreName="GHN",
+              Amount=-p.Amount,FeeAmount=0m,SecondaryAmount=p.Amount,Status="PAID",Reference=p.BankReference,
+              Reason="Phí GHN đã trả theo kỳ, chưa phân bổ vận đơn/cửa hàng; giảm công nợ tổng. "+p.Reason,
+              PaymentMethod="",CreatedAt=p.PaidAt,Direction=debtRows?"OUT":""};
+
+    private IQueryable<FinanceRecordDto> CarrierFeeControlRecords(DateTimeOffset at,bool creditRows,bool debtRows)
+    {
+        var payments=CarrierPeriodCashRules.FeePayments(store).Where(p=>p.PaidAt<at);
+        var balances=ShippingChargeRules.BalancesAt(store,at).Where(b=>b.Fee.At!=null);
+        return from payment in payments
+            where payment.Id==payments.OrderByDescending(p=>p.PaidAt).ThenBy(p=>p.Id).Select(p=>p.Id).FirstOrDefault()
+            let positive=balances.Where(b=>b.Outstanding>0).Sum(b=>(decimal?)b.Outstanding)??0m
+            let credit=-(balances.Where(b=>b.Outstanding<0).Sum(b=>(decimal?)b.Outstanding)??0m)
+            let paid=payments.Sum(p=>p.Amount)
+            let net=positive-credit-paid
+            let adjustment=creditRows?Math.Max(0m,-net)-credit:Math.Max(0m,net)-positive+paid
+            where adjustment!=0
+            select new FinanceRecordDto{Id=payment.Id,Type=creditRows?"CARRIER_FEE_CONTROL_CREDIT":"CARRIER_FEE_CONTROL_OFFSET",
+                Category=creditRows?"RECEIVABLE":debtRows?"PAYABLE":"",Code=payment.BankReference,OrderId=null,StoreId=null,StoreName="GHN",
+                Amount=adjustment,FeeAmount=0m,SecondaryAmount=0m,Status=creditRows?"RECEIVABLE":"PAYABLE",Reference=payment.BankReference,
+                Reason="Bù trừ công nợ phí ở cấp tài khoản GHN sau thanh toán theo kỳ và điều chỉnh hóa đơn; chưa phân bổ cho vận đơn hoặc cửa hàng.",
+                PaymentMethod="",CreatedAt=payment.PaidAt,Direction=creditRows?"IN":debtRows?"OUT":""};
+    }
+
     private IQueryable<FinanceRecordDto> CarrierDebts(DateTimeOffset at)
     {
         var collections=CarrierCollections();
@@ -33,6 +68,7 @@ public sealed partial class AdminFinanceService
                 Reference=b.Fee.Charge.Reference,Reason="Phí GHN đã thanh toán vượt hóa đơn sau điều chỉnh; cần đối chiếu khoản GHN hoàn lại.",
                 PaymentMethod=store.Set<Payment>().Where(p=>p.OrderId==shipment.OrderId).Select(p=>p.PaymentMethod).FirstOrDefault()??"",
                 CreatedAt=store.Set<ShippingChargeEvent>().Where(e=>e.ShippingChargeId==b.Fee.Charge.Id&&e.Amount<0&&e.OccurredAt<at).Max(e=>(DateTimeOffset?)e.OccurredAt)??b.Fee.At!.Value,Direction="IN"};
-        return cod.Concat(fees).Concat(credits);
+        return cod.Concat(fees).Concat(credits).Concat(PeriodCodReceiptRecords(at)).Concat(PeriodFeePaymentRecords(at,true))
+            .Concat(CarrierFeeControlRecords(at,false,true)).Concat(CarrierFeeControlRecords(at,true,true));
     }
 }

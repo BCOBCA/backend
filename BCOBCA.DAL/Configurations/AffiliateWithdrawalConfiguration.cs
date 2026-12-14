@@ -33,6 +33,7 @@ public sealed class AffiliateWithdrawalConfiguration : IEntityTypeConfiguration<
         builder.Property(x => x.ProofContentType).HasMaxLength(30).HasDefaultValue("");
         builder.Property(x => x.RequestedAt).HasColumnType("timestamptz").IsRequired();
         builder.Property(x => x.ProcessedAt).HasColumnType("timestamptz");
+        builder.Property(x => x.BankConfirmedAt).HasColumnType("timestamptz");
         builder.Property(x => x.Version).IsRowVersion();
         builder.ToTable(t => t.HasCheckConstraint("CK_AffiliateWithdrawals_Valid", "\"Amount\" > 0"));
         builder.ToTable(t => t.HasCheckConstraint("CK_AffiliateWithdrawals_Fee", "\"FeeAmount\" >= 0 AND \"NetAmount\" > 0 AND \"NetAmount\" = \"Amount\" - \"FeeAmount\""));

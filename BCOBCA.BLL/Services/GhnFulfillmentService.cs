@@ -98,17 +98,26 @@ public sealed partial class GhnFulfillmentService(ICommerceStore store, GhnQuote
         if(!changed&&shipment.ProviderUpdatedAt==input.Time&&previousCollected==shipment.CollectedCodAmount)return;
         var recorded=await store.Set<ShipmentEvent>().AnyAsync(e=>e.ShipmentId==shipment.Id&&e.Type==type&&e.Status==input.Status&&e.OccurredAt==verifiedTime,ct);
         if(recorded&&previousCollected==shipment.CollectedCodAmount)return;
-        // A late collection is posted now; provider time remains on the shipment.
-        // Do not append a new financial event into a locked historical month.
+        // Keep the carrier's actual delivery time, while posting newly received
+        // evidence in the open period. This also covers the first delivery callback.
         var eventTime=verifiedTime;
         var eventMonth=CarrierMonthlyRules.CurrentMonth(eventTime);
-        if(!changed&&previousCollected!=shipment.CollectedCodAmount
-            &&await store.Set<ClosedFinancePeriod>().AnyAsync(p=>p.Month==eventMonth,ct))eventTime=DateTimeOffset.UtcNow;
-        if(!recorded)store.Set<ShipmentEvent>().Add(new ShipmentEvent { ShipmentId = shipment.Id, Type = type!, Status = input.Status, OccurredAt = eventTime });
+        if(input.Status=="delivered"&&await store.Set<ClosedFinancePeriod>().AnyAsync(p=>p.Month==eventMonth,ct))eventTime=DateTimeOffset.UtcNow;
+        if(!recorded)
+        {
+            var shipmentEvent=new ShipmentEvent { ShipmentId = shipment.Id, Type = type!, Status = input.Status, OccurredAt = eventTime };
+            store.Set<ShipmentEvent>().Add(shipmentEvent);
+            if(eventTime!=verifiedTime)
+                store.Set<AuditLog>().Add(new(){Action="LATE_GHN_EVENT_POSTED",EntityType="ShipmentEvent",EntityId=shipmentEvent.Id,CreatedAt=eventTime,
+                    Details=System.Text.Json.JsonSerializer.Serialize(new{shipment.Id,shipment.OrderId,shipment.TrackingCode,ProviderOccurredAt=verifiedTime,PostedAt=eventTime})});
+        }
         shipment.Status = input.Status; shipment.ProviderUpdatedAt = input.Time;
         if (GhnLifecycleRules.HasPickedUp(input.Status)) shipment.ShippedAt ??= input.Time;
         if (input.Status == "delivered") shipment.DeliveredAt ??= verifiedTime;
         var firstDeliveredAt = shipment.DeliveredAt;
+        // Persist linked, verified evidence within this same transaction before
+        // completion can save intermediate READY/SHIPPING transitions.
+        if(input.Status=="delivered"&&eventTime!=verifiedTime)await store.SaveChangesAsync(ct);
         await orders.ApplyCarrierStatusAsync(order.Id, input.Status, collected, ct);
         // Commerce completion also updates shipments using legacy uppercase statuses.
         // Preserve the provider status/timestamp for subsequent callback ordering.

@@ -140,17 +140,14 @@ public sealed partial class MarketplaceFinanceFlowTests
             {
                 (await db.AffiliateWallets.SingleAsync()).DebtBalance = 100001;
                 await db.SaveChangesAsync(); db.ChangeTracker.Clear();
+                await Assert.ThrowsAsync<BusinessException>(() => f.Finance.SetWithdrawalStatusAsync(f.Admin.Id, id, new("APPROVED"), default));
+                db.ChangeTracker.Clear();
+                Assert.Equal(100000, await db.Set<UserWallet>().Select(w => w.AvailableBalance).SingleAsync());
+                Assert.Equal("PENDING", await db.AffiliateWithdrawals.Where(w => w.Id == id).Select(w => w.Status).SingleAsync());
+                return;
             }
             await f.Finance.SetWithdrawalStatusAsync(f.Admin.Id, id, new("APPROVED"), default);
             await f.Finance.SaveWithdrawalProofAsync(f.Admin.Id, id, new("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jp1sAAAAASUVORK5CYII=", "image/png"), default);
-            if (debtIncreasesAfterHold)
-            {
-                await Assert.ThrowsAsync<BusinessException>(() => f.Finance.SetWithdrawalStatusAsync(f.Admin.Id, id, new("PAID", "COMMERCE-DEBT-PAYOUT"), default));
-                db.ChangeTracker.Clear();
-                Assert.Equal(100000, await db.Set<UserWallet>().Select(w => w.AvailableBalance).SingleAsync());
-                Assert.Equal("APPROVED", await db.AffiliateWithdrawals.Where(w => w.Id == id).Select(w => w.Status).SingleAsync());
-                return;
-            }
             await f.Finance.SetWithdrawalStatusAsync(f.Admin.Id, id, new("PAID", "COMMERCE-DEBT-PAYOUT"), default);
             Assert.Equal(100000, await db.Set<UserWallet>().Select(w => w.AvailableBalance).SingleAsync());
             Assert.Equal("PAID", await db.AffiliateWithdrawals.Where(w => w.Id == id).Select(w => w.Status).SingleAsync());

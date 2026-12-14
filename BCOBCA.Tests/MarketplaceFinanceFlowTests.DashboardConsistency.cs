@@ -33,7 +33,7 @@ public sealed partial class MarketplaceFinanceFlowTests
             payment=await db.Payments.SingleAsync();payment.Status="PAID";payment.PaidAt=DateTimeOffset.UtcNow;
             // Fixture already has a seller row; record a fee to guard dashboard revenue too.
             var seller=await db.SellerOrders.SingleAsync();
-            db.Add(new SellerSettlement{SellerOrderId=seller.Id,StoreId=f.Shop.Id,BrandId=f.Brand.Id,GrossAmount=95000,FeeAmount=4750,NetAmount=90250,Status="PENDING",CreatedAt=DateTimeOffset.UtcNow});
+            db.Add(new SellerSettlement{SellerOrderId=seller.Id,StoreId=f.Shop.Id,BrandId=f.Brand.Id,GrossAmount=95000,FeeAmount=4750,NetAmount=90250,Status="PENDING",CreatedAt=DateTimeOffset.UtcNow,SettledAt=DateTimeOffset.UtcNow});
             await db.SaveChangesAsync();db.ChangeTracker.Clear();
             result=await dashboard.GetAsync(f.Admin.Id,from,today,default);
             Assert.Equal(0,result.Gmv.Value);Assert.Equal(0,result.PlatformRevenue.Value);Assert.Empty(result.TopProducts);

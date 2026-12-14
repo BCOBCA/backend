@@ -78,15 +78,11 @@ public sealed class AdminDashboardService(ICommerceStore store) : IAdminDashboar
         var pendingShops = shops.Where(s => store.Set<StoreVerification>().Any(v => v.StoreId == s.Id && v.Status == 0));
         var pendingCount = await pendingShops.CountAsync(ct);
         var liveCount = await shops.CountAsync(s => s.Status == 1 && !store.Set<StoreVerification>().Any(v => v.StoreId == s.Id && v.Status == 0), ct);
-        var feeRows = await (from settlement in store.Set<SellerSettlement>().AsNoTracking()
-            join seller in store.Set<SellerOrder>() on settlement.SellerOrderId equals seller.Id
-            join order in source on seller.OrderId equals order.Id
-            where settlement.CreatedAt >= previousStart && settlement.CreatedAt < end
-                && (settlement.Status == "PENDING" || settlement.Status == "PAID") && order.Status == "COMPLETED" && order.PaymentStatus != "REFUNDED"
-                && paidOrderIds.Contains(order.Id)
-            group settlement by new { settlement.CreatedAt.UtcDateTime.AddHours(7).Year, settlement.CreatedAt.UtcDateTime.AddHours(7).Month, settlement.CreatedAt.UtcDateTime.AddHours(7).Day } into g
-            select new { g.Key.Year, g.Key.Month, g.Key.Day, Amount = g.Sum(s => s.FeeAmount) }).ToListAsync(ct);
-        var fees = feeRows.ToDictionary(r => new DateOnly(r.Year, r.Month, r.Day), r => r.Amount);
+        var feeRows = await PlatformEconomicEvents.Query(store,settledFeesOnly:true)
+            .Where(r=>(r.Type=="PLATFORM_FEE"||r.Type=="FEE_REVERSAL")&&r.CreatedAt>=previousStart&&r.CreatedAt<end)
+            .GroupBy(r=>r.CreatedAt.AddHours(7).Date)
+            .Select(g=>new{Day=g.Key,Amount=g.Sum(r=>r.Amount)}).ToListAsync(ct);
+        var fees = feeRows.ToDictionary(r => DateOnly.FromDateTime(r.Day), r => r.Amount);
         var platformRevenue = fees.Where(r => r.Key >= from).Sum(r => r.Value);
         var previousFees = fees.Where(r => r.Key < from).Sum(r => r.Value);
         return new(from, to, new(revenue, ChangePercent(revenue, previousRevenue)), new(orders, ChangePercent(orders, previousOrders)),

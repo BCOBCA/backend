@@ -8,11 +8,20 @@ namespace BCOBCA.BLL.Services;
 
 public sealed partial class FinanceService
 {
+    private static void RequireWithdrawalOperator(AffiliateWithdrawal withdrawal, Guid accountId)
+    {
+        if (withdrawal.Status == "APPROVED" && withdrawal.ConfirmedByAccountId != accountId)
+            throw new BusinessException(withdrawal.ConfirmedByAccountId == null
+                ? "Yêu cầu cũ chưa xác định người phụ trách chuyển tiền. Cần đối soát trước khi nhận xử lý."
+                : "Yêu cầu đang do quản trị viên đã xác nhận phụ trách chuyển tiền. Không thể xử lý đồng thời từ tài khoản khác.", 409);
+    }
+
     public async Task SaveWithdrawalProofAsync(Guid accountId, Guid id, WithdrawalProofRequest input, CancellationToken ct)
     {
         await using var tx = await store.BeginTransactionAsync(ct); await RequireAdmin(accountId, ct);
         var withdrawal = await store.Set<AffiliateWithdrawal>().SingleOrDefaultAsync(w => w.Id == id && w.UserWalletId != null, ct) ?? throw new BusinessException("Không tìm thấy yêu cầu rút tiền.", 404);
         if (withdrawal.Status != "APPROVED") throw new BusinessException("Chỉ tải chứng từ cho yêu cầu đã xác nhận, chưa hoàn thành.", 409);
+        RequireWithdrawalOperator(withdrawal, accountId);
         if (string.IsNullOrWhiteSpace(input.ImageBase64) || input.ImageBase64.Length > 6990508) throw new BusinessException("Ảnh chứng từ không được trống hoặc vượt quá 5 MB.", 400);
         byte[] bytes;
         try { bytes = Convert.FromBase64String(input.ImageBase64); } catch (FormatException) { throw new BusinessException("Ảnh chứng từ không hợp lệ."); }
@@ -21,7 +30,9 @@ public sealed partial class FinanceService
             : bytes.AsSpan().StartsWith(new byte[] { 255, 216, 255 }) ? "image/jpeg"
             : bytes.AsSpan(0, 4).SequenceEqual("RIFF"u8) && bytes.AsSpan(8, 4).SequenceEqual("WEBP"u8) ? "image/webp" : "";
         if (mime == "" || input.ContentType != mime) throw new BusinessException("Chỉ nhận ảnh chứng từ PNG, JPEG hoặc WebP hợp lệ.");
-        withdrawal.ProofImage = bytes; withdrawal.ProofContentType = mime; withdrawal.ProofUploadedAt = DateTimeOffset.UtcNow; withdrawal.ProofUploadedByAccountId = accountId;
+        var savedAt = DateTimeOffset.UtcNow;
+        withdrawal.BankConfirmedAt ??= withdrawal.ProofUploadedAt ?? savedAt;
+        withdrawal.ProofImage = bytes; withdrawal.ProofContentType = mime; withdrawal.ProofUploadedAt = savedAt; withdrawal.ProofUploadedByAccountId = accountId;
         Audit(accountId, "WITHDRAWAL_PROOF_UPLOADED", "AffiliateWithdrawal", id);
         await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);
     }
@@ -29,10 +40,10 @@ public sealed partial class FinanceService
     {
         await RequireAdmin(accountId, ct);
         var proof = await store.Set<AffiliateWithdrawal>().AsNoTracking().Where(w => w.Id == id && w.UserWalletId != null)
-            .Select(w => new { w.ProofImage, w.ProofContentType, w.ProofUploadedAt }).SingleOrDefaultAsync(ct);
+            .Select(w => new { w.ProofImage, w.ProofContentType, w.ProofUploadedAt, w.BankConfirmedAt }).SingleOrDefaultAsync(ct);
         if (proof?.ProofImage == null || proof.ProofUploadedAt == null) throw new BusinessException("Chưa có ảnh chứng từ.", 404);
         Audit(accountId, "VIEW_WITHDRAWAL_PROOF", "AffiliateWithdrawal", id); await store.SaveChangesAsync(ct);
-        return new(Convert.ToBase64String(proof.ProofImage), proof.ProofContentType, proof.ProofUploadedAt.Value);
+        return new(Convert.ToBase64String(proof.ProofImage), proof.ProofContentType, proof.ProofUploadedAt.Value, proof.BankConfirmedAt ?? proof.ProofUploadedAt);
     }
     private async Task NotifyWithdrawalAsync(AffiliateWithdrawal withdrawal, CancellationToken ct)
     {

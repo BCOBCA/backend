@@ -47,6 +47,7 @@ public sealed class AdminDashboardTests
             };
             var previous = Order("COMPLETED", start.AddSeconds(-1), 100000);
             var first = Order("COMPLETED", start, 220000, 20000);
+            first.DeliveredAt=start;first.PlatformFeeRateSnapshot=.06m;
             var last = Order("COMPLETED", end.AddSeconds(-1), 50000);
             var outside = Order("COMPLETED", end, 999999);
             var shipping = Order("SHIPPING", start.AddDays(2));
@@ -59,7 +60,7 @@ public sealed class AdminDashboardTests
             var refundedSeller = new SellerOrder { OrderId = refundedOrder.Id, BrandId = brand.Id, StoreId = shop.Id, CreatedAt = start };
             db.Add(new Payment { OrderId = refundedOrder.Id, PaymentMethod = "MOMO", Status = "REFUNDED", PaidAt = refundedOrder.CreatedAt, Amount = refundedOrder.TotalAmount });
             db.AddRange(sellerOrder, refundedOrder, refundedSeller,
-                new SellerSettlement { SellerOrderId = sellerOrder.Id, BrandId = brand.Id, StoreId = shop.Id, FeeAmount = 12000, Status = "PENDING", CreatedAt = start },
+                new SellerSettlement { SellerOrderId = sellerOrder.Id, BrandId = brand.Id, StoreId = shop.Id, FeeAmount = 12000, Status = "PENDING", CreatedAt = start,SettledAt=start },
                 new SellerSettlement { SellerOrderId = refundedSeller.Id, BrandId = brand.Id, StoreId = shop.Id, FeeAmount = 99999, Status = "PAID", CreatedAt = start },
                 new StoreVerification { StoreId = shop.Id, Status = 0 },
                 new Feedback { UserId = user.Id, Type = "SUPPORT", Status = "OPEN", CreatedAt = start });

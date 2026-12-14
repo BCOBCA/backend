@@ -7,6 +7,13 @@ public sealed record CheckoutVoucherLine(Guid ProductId, Guid BrandId, Guid Cate
 
 public static class CheckoutVoucherRules
 {
+    internal static decimal Discount(decimal subtotal, string type, decimal value, decimal? cap)
+    {
+        var discount = CommerceRules.Discount(subtotal, type, value, cap);
+        // New checkout savings must be payable in whole VND, without exceeding a hard cap.
+        return Math.Min(FinancialCashRules.RoundedCash(discount), decimal.Floor(Math.Min(subtotal, cap ?? subtotal)));
+    }
+
     public static string[] NormalizeCodes(string? legacyCode, IReadOnlyList<string>? codes, bool autoSelect)
     {
         if (legacyCode?.Length > 50 || codes?.Count > 102 || !string.IsNullOrWhiteSpace(legacyCode) && (codes is not null || autoSelect) || autoSelect && codes?.Count > 0)
@@ -34,7 +41,7 @@ public static class CheckoutVoucherRules
         else if (eligibleTotal <= 0 || eligibleTotal < voucher.MinOrderAmount) reason = "Đơn hàng chưa đủ điều kiện voucher";
         else if (voucher.DiscountType == "SHIPPING" && shippingFee <= 0) reason = "Đơn hàng đã được miễn phí vận chuyển";
         else if (voucher.DiscountType is not ("SHIPPING" or "FIXED" or "PERCENT") || voucher.DiscountValue < 0 || voucher.MaxDiscount < 0) reason = "Giá trị giảm giá không hợp lệ";
-        var discount = reason is null ? CommerceRules.Discount(voucher.DiscountType == "SHIPPING" ? shippingFee : eligibleTotal, voucher.DiscountType == "SHIPPING" ? "FIXED" : voucher.DiscountType, voucher.DiscountValue, voucher.MaxDiscount) : 0;
+        var discount = reason is null ? Discount(voucher.DiscountType == "SHIPPING" ? shippingFee : eligibleTotal, voucher.DiscountType == "SHIPPING" ? "FIXED" : voucher.DiscountType, voucher.DiscountValue, voucher.MaxDiscount) : 0;
         if (reason is null && discount <= 0) reason = "Voucher không tạo ra khoản giảm cho đơn hàng này";
         return new(voucher.Id, voucher.Code, voucher.Code, voucher.Description, voucher.DiscountType, voucher.DiscountValue, voucher.MaxDiscount, voucher.MinOrderAmount, voucher.ExpiresAt, discount, reason is null, reason);
     }

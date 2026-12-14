@@ -925,6 +925,9 @@ namespace BCOBCA.DAL.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<DateTimeOffset?>("BankConfirmedAt")
+                        .HasColumnType("timestamptz");
+
                     b.Property<string>("BankName")
                         .IsRequired()
                         .HasColumnType("varchar(150)");
@@ -2903,6 +2906,9 @@ namespace BCOBCA.DAL.Migrations
 
                     b.Property<DateTimeOffset?>("DeliveredAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("DeliveryPostedAt")
+                        .HasColumnType("timestamptz");
 
                     b.Property<decimal>("DiscountAmount")
                         .HasColumnType("numeric(18,2)");

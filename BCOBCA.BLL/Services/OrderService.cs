@@ -445,6 +445,16 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
                 if (shipments.Length == 0 || shipments.Any(s => s.DeliveredAt == null || (s.Status != "delivered" && s.Status != "DELIVERED")))
                     throw new BusinessException("Đơn chưa được xác nhận giao thành công đủ các vận đơn.",409);
                 order.DeliveredAt ??= shipments.Select(s => s.DeliveredAt).Max() ?? now;
+                if(order.DeliveryPostedAt==null)
+                {
+                    var deliveryDay=CommerceRules.VietnamDate(order.DeliveredAt.Value);
+                    var deliveryMonth=new DateOnly(deliveryDay.Year,deliveryDay.Month,1);
+                    if(await store.Set<ClosedFinancePeriod>().AnyAsync(p=>p.Month==deliveryMonth,ct))
+                        order.DeliveryPostedAt=await (from ev in store.Set<ShipmentEvent>() join audit in store.Set<AuditLog>() on (Guid?)ev.Id equals audit.EntityId
+                            where shipments.Select(s=>s.Id).Contains(ev.ShipmentId)&&ev.Status=="delivered"&&audit.EntityType=="ShipmentEvent"
+                                &&audit.Action=="LATE_GHN_EVENT_POSTED"&&audit.CreatedAt==ev.OccurredAt
+                            select (DateTimeOffset?)ev.OccurredAt).MaxAsync(ct);
+                }
                 order.ProtectionExpiresAt ??= order.DeliveredAt.Value.AddDays(7);
                 order.CompletedAt ??= order.DeliveredAt;
                 await RecordDeliveryPaymentAsync(order,confirmCod,now,ct);
