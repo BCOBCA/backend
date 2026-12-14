@@ -50,7 +50,19 @@ public sealed partial class PayOsCheckoutService
         var batch=await OwnedAsync(original.UserId,original.RootOrderId,ct);CheckFacts(batch,data);
         await RecordBankFactsAsync(batch,data,ct);
         var status=PayOsClient.Text(data,"status",30);
-        if((batch.ExpiresAt<=DateTimeOffset.UtcNow||status is "CANCELLED" or "EXPIRED")&&batch.Orders.Any(o=>o.Status=="AWAITING_PAYMENT")){
+        // Provider delivery time is not payment time. A delayed callback may still
+        // describe full payment within the original reservation window.
+        var onTimeReceived=await store.Set<OnlineBankReceipt>().Where(r=>r.CheckoutGroupId==batch.CheckoutId&&r.BankOccurredAt<=batch.ExpiresAt).SumAsync(r=>r.Amount,ct);
+        var paidOnTime=status=="PAID"&&onTimeReceived>=batch.Total;
+        if(paidOnTime&&batch.ExpiresAt<=DateTimeOffset.UtcNow){
+            var draftIds=batch.Orders.Where(o=>o.Status=="AWAITING_PAYMENT").Select(o=>o.Id).ToArray();
+            var draftItems=store.Set<OrderItem>().Where(i=>draftIds.Contains(i.OrderId));
+            // Expired legacy drafts whose holds are gone must refund rather than
+            // sell inventory that may already belong to a different checkout.
+            paidOnTime=await draftItems.AnyAsync(ct)&&!await draftItems.AnyAsync(i=>i.VariantId==null
+                ||(store.Set<InventoryReservation>().Where(r=>r.OrderId==i.OrderId&&r.VariantId==i.VariantId&&r.Status=="HELD").Sum(r=>(int?)r.Quantity)??0)!=i.Quantity,ct);
+        }
+        if((batch.ExpiresAt<=DateTimeOffset.UtcNow&&!paidOnTime||status is "CANCELLED" or "EXPIRED")&&batch.Orders.Any(o=>o.Status=="AWAITING_PAYMENT")){
             await orders.AbandonPayOsCheckoutAsync(batch.UserId,batch.RootOrderId,ct);
             batch=await OwnedAsync(original.UserId,original.RootOrderId,ct);
         }

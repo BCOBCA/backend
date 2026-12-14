@@ -15,7 +15,7 @@ public sealed partial class PayOsCheckoutService(ICommerceStore store,PayOsClien
 {
     public bool Available=>client.Available;
     // Query result only. No extra entity, QR cache, or payment-session table.
-    private sealed record CheckoutPayments(Guid UserId,Guid CheckoutId,Guid RootOrderId,Payment[] Payments,Order[] Orders,decimal BankReceived=0,decimal PendingRefund=0,decimal RefundedUnallocated=0)
+    private sealed record CheckoutPayments(Guid UserId,Guid CheckoutId,Guid RootOrderId,Payment[] Payments,Order[] Orders,decimal BankReceived=0,decimal PendingRefund=0,decimal RefundedUnallocated=0,bool NeedsReconciliation=false)
     {
         public Payment Root=>Payments.Single(p=>p.OrderId==RootOrderId);
         public string Reference=>Payments[0].ProviderReference;
@@ -23,7 +23,7 @@ public sealed partial class PayOsCheckoutService(ICommerceStore store,PayOsClien
         public decimal Total=>Payments.Sum(p=>p.Amount);
         public DateTimeOffset ExpiresAt=>Orders.Min(o=>o.CreatedAt).AddMinutes(15);
         public bool Paid=>Payments.All(p=>p.PaidAt!=null&&(p.Status is "PAID" or "PARTIALLY_REFUNDED" or "REFUNDED"));
-        public string Status=>Orders.Any(o=>o.FinanceReviewRequired)?"REVIEW":Orders.All(o=>o.Status=="CANCELLED")?(Paid?"REFUNDED":"CANCELLED"):Paid?"PAID":ExpiresAt<=DateTimeOffset.UtcNow?"EXPIRED":"PENDING";
+        public string Status=>Orders.Any(o=>o.FinanceReviewRequired)||NeedsReconciliation&&!Paid&&Orders.Any(o=>o.Status=="AWAITING_PAYMENT")?"REVIEW":Orders.All(o=>o.Status=="CANCELLED")?(Paid?"REFUNDED":"CANCELLED"):Paid?"PAID":ExpiresAt<=DateTimeOffset.UtcNow?"EXPIRED":"PENDING";
     }
     private async Task<CheckoutPayments> OwnedAsync(Guid userId,Guid orderId,CancellationToken ct)
     {
@@ -42,7 +42,9 @@ public sealed partial class PayOsCheckoutService(ICommerceStore store,PayOsClien
             throw new BusinessException("M? ??i chi?u PayOS kh?ng h?p l?.",409);
         var sources=store.Set<OnlineBankReceipt>().Where(r=>r.CheckoutGroupId==checkoutId);
         var refunds=store.Set<Refund>().Where(r=>r.OnlineBankReceiptId!=null&&sources.Any(s=>s.Id==r.OnlineBankReceiptId));
-        return new(userId,checkoutId,rows.FirstOrDefault(x=>x.o.Id==checkoutId)?.o.Id??rows[0].o.Id,rows.Select(x=>x.p).ToArray(),rows.Select(x=>x.o).ToArray(),await sources.SumAsync(r=>r.Amount,ct),await refunds.Where(r=>r.Status=="PENDING"||r.Status=="APPROVED").SumAsync(r=>r.Amount,ct),await refunds.Where(r=>r.Status=="COMPLETED").SumAsync(r=>r.Amount,ct));
+        var rootOrderId=rows.FirstOrDefault(x=>x.o.Id==checkoutId)?.o.Id??rows[0].o.Id;
+        var rootPaymentId=rows.Single(x=>x.o.Id==rootOrderId).p.Id;
+        return new(userId,checkoutId,rootOrderId,rows.Select(x=>x.p).ToArray(),rows.Select(x=>x.o).ToArray(),await sources.SumAsync(r=>r.Amount,ct),await refunds.Where(r=>r.Status=="PENDING"||r.Status=="APPROVED").SumAsync(r=>r.Amount,ct),await refunds.Where(r=>r.Status=="COMPLETED").SumAsync(r=>r.Amount,ct),await store.Set<AuditLog>().AnyAsync(a=>a.EntityId==rootPaymentId&&a.Action=="PAYOS_RECONCILIATION_REVIEW",ct));
     }
     private static string LinkId(JsonElement data)=>PayOsClient.Text(data,data.TryGetProperty("paymentLinkId",out _)?"paymentLinkId":"id",150);
     private static void CheckFacts(CheckoutPayments batch,JsonElement data)

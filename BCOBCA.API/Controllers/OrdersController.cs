@@ -1,6 +1,7 @@
 using BCOBCA.BLL.Common;
 using BCOBCA.BLL.DTOs;
 using BCOBCA.BLL.Interfaces;
+using BCOBCA.BLL.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -28,9 +29,9 @@ public sealed class OrdersController(IOrderService orders, IAuthService auth) : 
     [HttpPost("orders/preview")]
     public async Task<IActionResult> Preview(CheckoutPreviewRequest input, CancellationToken ct) => Ok(ApiResponse<CheckoutPreviewDto>.Ok(await orders.PreviewAsync(await UserId(ct), input, ct)));
     [HttpPost("orders/payment-drafts/recover")]
-    public async Task<IActionResult> RecoverPaymentDrafts(CancellationToken ct)
+    public async Task<IActionResult> RecoverPaymentDrafts([FromServices] PayOsCheckoutService payos,CancellationToken ct)
     {
-        await orders.RecoverPayOsDraftsAsync(await UserId(ct), ct);
+        await payos.RecoverDraftsAsync(await UserId(ct), ct);
         return Ok(ApiResponse<object>.Ok(new { }));
     }
     [HttpGet("orders")]
@@ -40,7 +41,14 @@ public sealed class OrdersController(IOrderService orders, IAuthService auth) : 
     [HttpGet("orders/requests/{key}")]
     public async Task<IActionResult> FindRequest(string key, CancellationToken ct) => Ok(ApiResponse<OrderDto?>.Ok(await orders.FindRequestAsync(await UserId(ct), key, ct)));
     [HttpPost("orders/{id:guid}/cancel")]
-    public async Task<IActionResult> Cancel(Guid id, CancelOrderRequest input, CancellationToken ct) { await orders.CancelAsync(await UserId(ct), id, input, ct); return Ok(ApiResponse<object>.Ok(new { })); }
+    public async Task<IActionResult> Cancel(Guid id, CancelOrderRequest input,[FromServices] PayOsCheckoutService payos, CancellationToken ct)
+    {
+        var userId=await UserId(ct);
+        var order=await orders.OrderAsync(userId,id,ct);
+        if(order.PaymentMethod=="PAYOS"&&order.Status=="AWAITING_PAYMENT")await payos.RefreshAsync(userId,id,ct);
+        await orders.CancelAsync(userId,id,input,ct);
+        return Ok(ApiResponse<object>.Ok(new { }));
+    }
     [Authorize(Roles = "Admin,SuperAdmin"), HttpPut("orders/{id:guid}/status")]
     public async Task<IActionResult> Transition(Guid id, OrderStatusRequest input, CancellationToken ct) { await orders.TransitionAsync(Guid.Parse(User.FindFirst("sub")!.Value), id, input, ct); return Ok(ApiResponse<object>.Ok(new { })); }
 }

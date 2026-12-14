@@ -84,6 +84,7 @@ builder.Services.AddHostedService<PlatformWalletWorker>();
 builder.Services.AddHttpClient<PayOsClient>(client=>client.Timeout=TimeSpan.FromSeconds(15))
     .ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler{AllowAutoRedirect=false});
 builder.Services.AddScoped<PayOsCheckoutService>();
+builder.Services.AddHostedService<PayOsReconciliationWorker>();
 builder.Services.AddSingleton<IOnlinePaymentGateway>(new UnavailableOnlineGateway("MOMO"));
 builder.Services.AddScoped<OnlinePaymentService>();
 builder.Services.AddScoped<MarketplaceBankingService>();

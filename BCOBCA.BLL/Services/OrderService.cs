@@ -352,7 +352,9 @@ public sealed partial class OrderService(ICommerceStore store, IConfiguration co
     {
         var now = DateTimeOffset.UtcNow;
         var qrDeadline = now.AddMinutes(-15);
+        // Referenced QR sessions are expired only by authenticated PayOS reconciliation.
         var order = await store.Set<Order>().Where(o => (o.Status == "PENDING" || o.Status == "AWAITING_PAYMENT") && o.PaymentStatus == "UNPAID"
+            && !store.Set<Payment>().Any(p => p.OrderId == o.Id && p.PaymentMethod == "PAYOS" && p.ProviderReference != "")
             && (o.CreatedAt <= qrDeadline && store.Set<Payment>().Any(p => p.OrderId == o.Id && p.PaymentMethod == "PAYOS")
                 || store.Set<InventoryReservation>().Any(r => r.OrderId == o.Id && r.Status == "HELD" && r.ExpiresAt <= now)))
             .OrderBy(o => o.CreatedAt).FirstOrDefaultAsync(ct);
