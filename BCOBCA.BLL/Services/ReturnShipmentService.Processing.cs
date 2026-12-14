@@ -1,6 +1,7 @@
 using BCOBCA.BLL.Common;
 using BCOBCA.DAL.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 
 namespace BCOBCA.BLL.Services;
 
@@ -100,7 +101,16 @@ public sealed partial class ReturnShipmentService
                 if (cancelBlocked && refund.ReturnStage == "CANCEL_PENDING")
                 { refund.ReturnStage = "ESCALATED";refund.StageDueAt = null;s.FailureReason = "GHN đã lấy hàng hoặc vận đơn không thể hủy; cần admin xử lý.";await NotifyAdmins(order,s.FailureReason,ct); }
                 else if (ReturnWorkflow.CarrierCanAdvance(refund))
-                { refund.ReturnStage = s.Status is "ready_to_pick" or "picking" ? "WAITING_PICKUP" : "IN_TRANSIT";if (refund.ReturnStage == "IN_TRANSIT") refund.StageDueAt = null; }
+                {
+                    var wasInTransit=refund.ReturnStage=="IN_TRANSIT";
+                    refund.ReturnStage = s.Status is "ready_to_pick" or "picking" ? "WAITING_PICKUP" : "IN_TRANSIT";
+                    if(refund.ReturnStage=="IN_TRANSIT")
+                    {
+                        var maximum=s.CreatedAt.AddHours(Math.Clamp(config?.GetValue<int?>("Returns:InTransitMaxHours")??168,1,2160));
+                        var progress=DateTimeOffset.UtcNow.AddHours(Math.Clamp(config?.GetValue<int?>("Returns:NoProgressHours")??72,1,720));
+                        if(!wasInTransit||refund.StageDueAt==null||oldStatus!=s.Status)refund.StageDueAt=progress<maximum?progress:maximum;
+                    }
+                }
             }
             if (first || oldStatus != s.Status)
             {

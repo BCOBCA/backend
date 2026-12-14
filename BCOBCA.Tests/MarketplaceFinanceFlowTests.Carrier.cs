@@ -13,22 +13,25 @@ namespace BCOBCA.Tests;
 public sealed partial class MarketplaceFinanceFlowTests
 {
     [Fact]
-    public async Task MultipleShipmentsUseLastActualDeliveryAndAccumulateOnlyVerifiedCod()
+    public async Task OrderRejectsSecondWaybillInsteadOfSplittingCodCollection()
     {
         await SellerVerificationTests.WithDatabase(async options=>{
             await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();var data=await f.Add("MULTI-CARRIER",0,paid:false,earnings:false);
             var order=await db.Orders.SingleAsync();order.Status="SHIPPING";order.DeliveredAt=null;order.ProtectionExpiresAt=null;
-            var first=await db.Shipments.SingleAsync();first.Status="delivering";first.DeliveredAt=null;
-            var second=new Shipment{OrderId=order.Id,Carrier="GHN",GhnShopId=123,TrackingCode="MULTI-SECOND",Status="delivering"};db.Add(second);await db.SaveChangesAsync();db.ChangeTracker.Clear();
+            var first=await db.Shipments.SingleAsync();first.Status="delivering";first.DeliveredAt=null;first.RequestJson="{\"cod_amount\":100000}";
+            await db.SaveChangesAsync();
+            db.Add(new Shipment{OrderId=order.Id,Carrier="GHN",GhnShopId=123,TrackingCode="MULTI-SECOND",Status="delivering",RequestJson="{\"cod_amount\":100000}"});
+            var duplicate=await Assert.ThrowsAsync<DbUpdateException>(()=>db.SaveChangesAsync());
+            Assert.Equal("IX_Shipments_OrderId",Assert.IsType<Npgsql.PostgresException>(duplicate.InnerException).ConstraintName);
+            db.ChangeTracker.Clear();Assert.Single(await db.Shipments.ToArrayAsync());
             var at=DateTimeOffset.UtcNow.AddHours(-4);at=at.AddTicks(-(at.Ticks%10));
-            using var http=new HttpClient(new Handler(r=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(System.Text.Json.JsonSerializer.Serialize(new{code=200,data=new{order_code=r.RequestUri!.ToString().Contains("MULTI-SECOND")?"MULTI-SECOND":"MULTI-CARRIER",shop_id=123,status="delivered",is_cod_collected=false,cod_amount=50000,updated_date=r.RequestUri!.ToString().Contains("MULTI-SECOND")?at.AddHours(2):at}}),Encoding.UTF8,"application/json")})));
+            using var http=new HttpClient(new Handler(_=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(System.Text.Json.JsonSerializer.Serialize(new{code=200,data=new{order_code="MULTI-CARRIER",shop_id=123,status="delivered",cod_amount=100000,updated_date=at}}),Encoding.UTF8,"application/json")})));
             var service=new GhnFulfillmentService(f.Repo,new GhnQuoteClient(http,f.Config),TestOrders.Create(f.Repo,f.Config,f.Finance),f.Ledger);
             var callback=new GhnCallback(123,"MULTI-CARRIER","MULTI-CARRIER","switch_status","delivered",at);
-            await service.CallbackAsync(callback,default);db.ChangeTracker.Clear();Assert.Equal("SHIPPING",(await db.Orders.AsNoTracking().SingleAsync()).Status);Assert.Empty(await db.SellerSettlements.ToArrayAsync());
-            await service.CallbackAsync(callback with{OrderCode="MULTI-SECOND",Time=at.AddHours(2)},default);db.ChangeTracker.Clear();
-            order=await db.Orders.AsNoTracking().SingleAsync();Assert.Equal("COMPLETED",order.Status);Assert.Equal(at.AddHours(2),order.CompletedAt);Assert.Equal("PAID",order.PaymentStatus);Assert.Equal(at.AddHours(2),order.DeliveredAt);Assert.Equal(at.AddHours(2).AddDays(7),order.ProtectionExpiresAt);Assert.Single(await db.SellerSettlements.ToArrayAsync());
+            await service.CallbackAsync(callback,default);db.ChangeTracker.Clear();
+            order=await db.Orders.AsNoTracking().SingleAsync();Assert.Equal("COMPLETED",order.Status);Assert.Equal(at,order.CompletedAt);Assert.Equal("PAID",order.PaymentStatus);Assert.Equal(at,order.DeliveredAt);Assert.Equal(at.AddDays(7),order.ProtectionExpiresAt);Assert.Single(await db.SellerSettlements.ToArrayAsync());
             await service.CallbackAsync(callback with{Time=at.AddHours(3)},default);db.ChangeTracker.Clear();
-            Assert.Equal(at.AddHours(2).AddDays(7),(await db.Orders.AsNoTracking().SingleAsync()).ProtectionExpiresAt);Assert.Equal(100000,await db.Shipments.SumAsync(s=>s.CollectedCodAmount));Assert.False(await f.Ledger.SettleOneAsync(default));
+            Assert.Equal(at.AddDays(7),(await db.Orders.AsNoTracking().SingleAsync()).ProtectionExpiresAt);Assert.Equal(100000,await db.Set<CarrierCodCollection>().Select(c=>c.Amount).SingleAsync());Assert.False(await f.Ledger.SettleOneAsync(default));
         });
     }
     private sealed class Handler(Func<HttpRequestMessage,Task<HttpResponseMessage>> callback) : HttpMessageHandler

@@ -134,19 +134,22 @@ public sealed partial class MarketplaceFinanceFlowTests
         await SellerVerificationTests.WithDatabase(async options=>{
             await using var db=new ApplicationDbContext(options);var f=new Fixture(db);await f.Initialize();
             var data=await f.Add("FEE-LATE-COD",0,paid:false,earnings:false);
-            var order=await db.Orders.SingleAsync();order.Status="SHIPPING";order.DeliveredAt=null;order.ProtectionExpiresAt=null;
+            var first=DateTimeOffset.UtcNow.AddDays(-2);first=first.AddTicks(-(first.Ticks%10));var updated=first;var cod=0;
+            // Historical delivered records can lack persisted COD evidence. New
+            // callbacks must collect the full amount; this fixture repairs history.
+            var order=await db.Orders.SingleAsync();order.Status="COMPLETED";order.DeliveredAt=first;order.CompletedAt=first;order.ProtectionExpiresAt=first.AddDays(7);
             order.ShippingFee=32000;order.ShippingDiscountAmount=25000;order.TotalAmount=107000;(await db.Payments.SingleAsync()).Amount=107000;
-            var shipment=await db.Shipments.SingleAsync();shipment.Status="delivering";shipment.DeliveredAt=null;
+            var shipment=await db.Shipments.SingleAsync();shipment.Status="delivered";shipment.DeliveredAt=first;shipment.ProviderUpdatedAt=first;
+            db.Add(new ShipmentEvent{ShipmentId=shipment.Id,Type="switch_status",Status="delivered",OccurredAt=first});
             db.Add(new ShippingCharge{ShipmentId=shipment.Id,StoreId=f.Shop.Id,EstimatedAmount=32000,Reference="estimate:"+shipment.Id});
             await db.SaveChangesAsync();db.ChangeTracker.Clear();
-            var first=DateTimeOffset.UtcNow.AddDays(-2);first=first.AddTicks(-(first.Ticks%10));var updated=first;var cod=0;
             using var http=new HttpClient(new Handler(r=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(
                 r.RequestUri!.AbsolutePath.EndsWith("/soc")
                     ?JsonSerializer.Serialize(new{code=200,data=new{order_code="FEE-LATE-COD",detail=new{main_service=32000,total=32000}}})
                     :JsonSerializer.Serialize(new{code=200,data=new{order_code="FEE-LATE-COD",shop_id=123,status="delivered",cod_amount=cod,updated_date=updated}}))})));
             var service=new GhnFulfillmentService(f.Repo,new GhnQuoteClient(http,f.Config),TestOrders.Create(f.Repo,f.Config,f.Finance),f.Ledger);
             var callback=new GhnCallback(123,"FEE-LATE-COD","FEE-LATE-COD","switch_status","delivered",first);
-            await service.CallbackAsync(callback,default);db.ChangeTracker.Clear();
+            Assert.True(await service.SyncOneDeliveredFeeAsync(default));db.ChangeTracker.Clear();
             Assert.Equal(32000,(await ShippingChargeRules.Fees(f.Repo).SingleAsync()).UnassignedCost);
             var original=await db.Set<ShippingChargeEvent>().SingleAsync(e=>e.Kind=="INVOICE");Assert.Equal(first,original.OccurredAt);
             if(intervention=="COMPLAINT")

@@ -2,10 +2,11 @@ using BCOBCA.BLL.Common;
 using BCOBCA.DAL.Entities;
 using BCOBCA.DAL.Interfaces;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 
 namespace BCOBCA.BLL.Services;
 
-public sealed partial class ReturnShipmentService(ICommerceStore store,GhnQuoteClient client,MarketplaceLedgerService ledger)
+public sealed partial class ReturnShipmentService(ICommerceStore store,GhnQuoteClient client,MarketplaceLedgerService ledger,IConfiguration? config = null)
 {
     public async Task<bool> SyncOneFeeAsync(CancellationToken ct)
     {

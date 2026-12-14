@@ -6,10 +6,11 @@ using BCOBCA.BLL.DTOs;
 using BCOBCA.DAL.Entities;
 using BCOBCA.DAL.Interfaces;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 
 namespace BCOBCA.BLL.Services;
 
-public sealed partial class AfterSalesService(ICommerceStore store,MarketplaceLedgerService ledger)
+public sealed partial class AfterSalesService(ICommerceStore store,MarketplaceLedgerService ledger,IConfiguration? config = null)
 {
     private static void Reason(string value)
     { if (string.IsNullOrWhiteSpace(value) || value.Trim().Length < 5 || value.Length > 2000) throw new BusinessException("Nội dung cần từ 5 đến 2.000 ký tự."); }
@@ -161,7 +162,13 @@ public sealed partial class AfterSalesService(ICommerceStore store,MarketplaceLe
     public async Task<bool> EscalateOneAsync(CancellationToken ct)
     {
         await using var tx = await store.BeginTransactionAsync(ct);
-        var r = await store.Set<Refund>().Where(r => r.Status == "PENDING" && (r.ReturnStage == "WAITING_SHOP" || r.ReturnStage == "WAITING_SHOP_CONFIRM" || r.ReturnStage == "WAITING_RETURN" || r.ReturnStage == "RETURN_CREATING" || r.ReturnStage == "WAITING_PICKUP" || r.ReturnStage == "RECEIVED" || r.ReturnStage == "INSPECTING") && (r.StageDueAt ?? (r.ReturnStage == "WAITING_SHOP" ? r.ShopResponseDueAt : null)) <= DateTimeOffset.UtcNow).OrderBy(r => r.StageDueAt ?? r.ShopResponseDueAt).FirstOrDefaultAsync(ct);
+        var transitCutoff=DateTimeOffset.UtcNow.AddHours(-Math.Clamp(config?.GetValue<int?>("Returns:InTransitMaxHours")??168,1,2160));
+        var r = await store.Set<Refund>().Where(r => r.Status == "PENDING"
+            && ((r.ReturnStage == "WAITING_SHOP" || r.ReturnStage == "WAITING_SHOP_CONFIRM" || r.ReturnStage == "WAITING_RETURN" || r.ReturnStage == "RETURN_CREATING" || r.ReturnStage == "WAITING_PICKUP" || r.ReturnStage == "IN_TRANSIT" || r.ReturnStage == "RECEIVED" || r.ReturnStage == "INSPECTING")
+                && (r.StageDueAt ?? (r.ReturnStage == "WAITING_SHOP" ? r.ShopResponseDueAt : null)) <= DateTimeOffset.UtcNow
+                ||r.ReturnStage=="IN_TRANSIT"&&r.StageDueAt==null&&(store.Set<ReturnShipment>().Any(s=>s.RefundId==r.Id&&s.Status!="DELIVERED"&&s.Status!="CANCELLED"&&s.Status!="FAILED"&&s.CreatedAt<=transitCutoff)
+                    ||!store.Set<ReturnShipment>().Any(s=>s.RefundId==r.Id&&s.Status!="DELIVERED"&&s.Status!="CANCELLED"&&s.Status!="FAILED")&&r.CreatedAt<=transitCutoff)))
+            .OrderBy(r => r.StageDueAt ?? r.ShopResponseDueAt ?? r.CreatedAt).FirstOrDefaultAsync(ct);
         if (r == null) return false;
         r.ReturnStage = "ESCALATED";r.StageDueAt = null;r.ShopResponse = "Quá hạn xử lý bước hiện tại. Chuyển admin xác minh trách nhiệm và xử lý.";
         var order = await store.Set<Payment>().Where(p => p.Id == r.PaymentId).Select(p => p.OrderId).SingleAsync(ct);

@@ -21,10 +21,46 @@ public sealed partial class MarketplaceLedgerService
             .OrderByDescending(e=>e.CreatedAt).ThenByDescending(e=>e.Id).FirstOrDefaultAsync(ct);
         if(state.Fee.ActualInvoice)
         {
+            if(invoice.Amount!=state.Fee.Amount)
+            {
+                var lastInvoice=await store.Set<ShippingChargeEvent>().Where(e=>e.ShippingChargeId==charge.Id&&e.Kind=="INVOICE")
+                    .OrderByDescending(e=>e.CreatedAt).ThenByDescending(e=>e.Id).FirstOrDefaultAsync(ct);
+                if(lastInvoice!=null&&!lastInvoice.Reference.StartsWith("ghn-delivered-fee:")&&!lastInvoice.Reference.StartsWith("ghn-delivered-adjustment:"))
+                {
+                    // An operator may have additional invoice evidence. Surface the
+                    // mismatch without repeatedly undoing that explicit correction.
+                    var key=$"ghn-manual-fee-review:{lastInvoice.Id}:{invoice.Amount.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+                    if(!await store.Set<AuditLog>().AnyAsync(a=>a.EntityId==charge.Id&&a.Action=="GHN_MANUAL_INVOICE_MISMATCH"&&a.Details!=null&&a.Details.Contains(key),ct))
+                    {
+                        Audit(null,"GHN_MANUAL_INVOICE_MISMATCH",charge.Id,details:new{Reference=key,Recorded=state.Fee.Amount,Provider=invoice.Amount});
+                        foreach(var admin in await store.Set<Account>().Where(a=>a.Status==1&&(a.Role=="Admin"||a.Role=="SuperAdmin")).Select(a=>a.Id).ToArrayAsync(ct))
+                            await UserNotifications.AddAccountAsync(store,admin,"SHIPPING_FEE_REVIEW","Cần đối soát phí GHN "+state.Order.OrderCode,
+                                "Phí GHN khác hóa đơn đã được quản trị điều chỉnh; cần kiểm tra chứng từ trước khi thay đổi công nợ.","Order",state.Order.Id,ct);
+                        await store.SaveChangesAsync(ct);
+                    }
+                    await tx.CommitAsync(ct);return;
+                }
+                await EnsureShippingRefundNotExecutingAsync(charge.Id,ct);
+                await FinancialPeriodRules.RequireOpenAsync(store,now,ct);
+                var before=Allocation(state.Fee);
+                var corrected=decision?.Cause switch{
+                    "SUCCESS"=>SuccessfulShippingAllocation(state.Order,invoice.Amount),
+                    "SHOP_FAULT"=>new ShippingAllocation(0,invoice.Amount,0,0,0),
+                    "PLATFORM_FAULT" or "CUSTOMER_REFUSAL" or "CUSTOMER_UNREACHABLE" or "CUSTOMER_CHANGE_IN_TRANSIT"=>new ShippingAllocation(invoice.Amount,0,0,0,0),
+                    "UNDETERMINED" or "CARRIER_INCIDENT"=>new ShippingAllocation(0,0,0,invoice.Amount,0),
+                    _=>paid&&!disputed?SuccessfulShippingAllocation(state.Order,invoice.Amount):ScaleAllocation(before,state.Fee.Amount,invoice.Amount)};
+                await ShippingMovementAsync(null,charge,state.Order,state.Last,"INVOICE",$"ghn-delivered-adjustment:{charge.Id}:{state.Last.Id}",invoice.Amount-state.Fee.Amount,
+                    before,corrected,now,"GHN_DELIVERY_FEE_CORRECTION","GHN:soc:"+state.Shipment.TrackingCode,
+                    JsonSerializer.Serialize(new{Source="GHN_SOC",OriginalAt=deliveredAt,PostedAsAdjustment=true,Invoice=JsonSerializer.Deserialize<JsonElement>(invoice.EvidenceJson)}),
+                    "Điều chỉnh chênh lệch phí GHN sau giao thành công; giữ nguyên lịch sử hóa đơn.",ct);
+                charge.ActualAmount=invoice.Amount;charge.ActualConfirmedAt=now;
+                Audit(null,"GHN_SERVICE_FEE_ADJUSTED",charge.Id,details:new{invoice.Amount,PreviousAmount=state.Fee.Amount,OccurredAt=now});
+                await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);return;
+            }
             // A later full COD collection changes contributions, never the invoice
             // amount/date or a responsibility decision already made by an admin.
             if(!paid||disputed||decision!=null
-                ||await store.Set<ShippingChargeEvent>().AnyAsync(e=>e.ShippingChargeId==charge.Id&&e.Kind=="INVOICE"&&e.Reference!="ghn-delivered-fee:"+charge.Id,ct)
+                ||await store.Set<ShippingChargeEvent>().AnyAsync(e=>e.ShippingChargeId==charge.Id&&e.Kind=="INVOICE"&&!e.Reference.StartsWith("ghn-delivered-fee:")&&!e.Reference.StartsWith("ghn-delivered-adjustment:"),ct)
                 ||!await store.Set<ShippingChargeEvent>().AnyAsync(e=>e.ShippingChargeId==charge.Id&&e.Cause=="GHN_DELIVERY_PAYMENT_PENDING",ct))return;
             await FinancialPeriodRules.RequireOpenAsync(store,now,ct);
             await ShippingMovementAsync(null,charge,state.Order,state.Last,"LIABILITY","ghn-payment-allocation:"+charge.Id,0,

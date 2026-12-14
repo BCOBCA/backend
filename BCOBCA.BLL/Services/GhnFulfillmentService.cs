@@ -3,11 +3,12 @@ using BCOBCA.BLL.Interfaces;
 using BCOBCA.DAL.Entities;
 using BCOBCA.DAL.Interfaces;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 
 namespace BCOBCA.BLL.Services;
 
 public sealed record GhnCallback(int ShopID, string OrderCode, string ClientOrderCode, string Type, string Status, DateTimeOffset Time,string? ReasonCode=null);
-public sealed partial class GhnFulfillmentService(ICommerceStore store, GhnQuoteClient client, IOrderService orders, MarketplaceLedgerService ledger)
+public sealed partial class GhnFulfillmentService(ICommerceStore store, GhnQuoteClient client, IOrderService orders, MarketplaceLedgerService ledger, IConfiguration? config = null)
 {
     public async Task CallbackAsync(GhnCallback input, CancellationToken ct)
     {
@@ -17,7 +18,7 @@ public sealed partial class GhnFulfillmentService(ICommerceStore store, GhnQuote
         if((input.Type?.ToLowerInvariant() is "switch_status" or "update_fee")
             &&(input.Status is "delivery_fail" or "return" or "returning" or "returned" or "lost" or "damage" or "scrap" or "cancel"))
             await TrySyncFailedFeesAsync(input,ct);
-        if(input.Status=="delivered"&&(input.Type?.ToLowerInvariant() is "create" or "switch_status" or "cod"))
+        if(input.Status=="delivered"&&(input.Type?.ToLowerInvariant() is "create" or "switch_status" or "cod" or "update_fee"))
         {
             var id=await store.Set<Shipment>().Where(s=>s.Carrier=="GHN"&&s.TrackingCode==input.OrderCode&&s.GhnShopId==input.ShopID).Select(s=>(Guid?)s.Id).SingleOrDefaultAsync(ct);
             if(id!=null)await TrySyncDeliveredFeeAsync(id.Value,ct);
@@ -55,11 +56,23 @@ public sealed partial class GhnFulfillmentService(ICommerceStore store, GhnQuote
             if(verifiedTime > DateTimeOffset.UtcNow.AddMinutes(5))throw new BusinessException("Mốc thời gian vận đơn GHN chưa hợp lệ.",503);
             // Verified COD delivery means the courier collected the customer's payment.
             // GHN remittance is a separate bank receipt; no extra collection flag is required.
-            var codDelivery=input.Status=="delivered"&&await store.Set<Payment>().AnyAsync(p=>p.OrderId==order.Id&&p.PaymentMethod=="COD",ct);
-            if (codDelivery && verified.CodAmount>0 && verified.CodAmount <= order.TotalAmount)
+            var codAmount=input.Status=="delivered"?await store.Set<Payment>().Where(p=>p.OrderId==order.Id&&p.PaymentMethod=="COD").Select(p=>(decimal?)p.Amount).SingleOrDefaultAsync(ct):null;
+            var ambiguousWaybills=codAmount!=null&&await store.Set<Shipment>().AnyAsync(s=>s.OrderId==order.Id&&s.Id!=shipment.Id&&s.Status!="CANCELLED"&&s.Status!="cancel",ct);
+            if(codAmount!=null&&(ambiguousWaybills||verified.CodAmount!=codAmount.Value||codAmount.Value!=order.TotalAmount||shipment.CollectedCodAmount>codAmount.Value))
             {
-                // Keep a dated immutable collection ledger: late/partial collection must not rewrite prior periods.
+                // COD delivery is a full collection, never a customer installment.
+                // Conflicting provider facts require review before completing stock/payment.
+                await RecordCodMismatchAsync(order,shipment,codAmount.Value,verified.CodAmount,ct,ambiguousWaybills);
+                await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);return;
+            }
+            if (codAmount is > 0)
+            {
+                // Late evidence or corrections must not rewrite immutable prior periods.
                 var recordedAmount=await store.Set<CarrierCodCollection>().Where(c=>c.ShipmentId==shipment.Id).SumAsync(c=>c.Amount,ct);
+                if(recordedAmount>codAmount.Value){
+                    await RecordCodMismatchAsync(order,shipment,codAmount.Value,recordedAmount,ct);
+                    await store.SaveChangesAsync(ct);await tx.CommitAsync(ct);return;
+                }
                 if(recordedAmount==0&&shipment.CollectedCodAmount>0)
                 {
                     var original=await CarrierCollectionRules.Rows(store).SingleOrDefaultAsync(c=>c.Id==shipment.Id,ct);
@@ -109,4 +122,19 @@ public sealed partial class GhnFulfillmentService(ICommerceStore store, GhnQuote
         }
         await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);
     }
+
+    private async Task RecordCodMismatchAsync(Order order,Shipment shipment,decimal expected,decimal actual,CancellationToken ct,bool multipleWaybills=false)
+    {
+        if(await store.Set<AfterSalesEvent>().AnyAsync(e=>e.OrderId==order.Id&&e.Action=="COD_DELIVERY_AMOUNT_MISMATCH",ct))return;
+        var reason=multipleWaybills?"Đơn COD có nhiều vận đơn cũ. Cần admin đối soát số phải thu toàn đơn; không tự chia khoản thu hoặc suy ra khách trả từng phần."
+            :$"GHN báo giao thành công nhưng COD {actual:N0}đ khác số phải thu {expected:N0}đ. COD phải thu đủ một lần; cần đối soát, không ghi nhận thanh toán một phần.";
+        var complaint=new OrderComplaint{OrderId=order.Id,UserId=order.UserId,Subject="Sai lệch số tiền COD GHN",Status="OPEN",EvidenceJson="[]"};
+        store.Set<OrderComplaint>().Add(complaint);
+        store.Set<AfterSalesEvent>().Add(new(){OrderId=order.Id,ComplaintId=complaint.Id,Action="COD_DELIVERY_AMOUNT_MISMATCH",Reason=reason});
+        store.Set<AuditLog>().Add(new(){EntityType="Shipment",EntityId=shipment.Id,Action="COD_DELIVERY_AMOUNT_MISMATCH",CreatedAt=DateTimeOffset.UtcNow,
+            Details=System.Text.Json.JsonSerializer.Serialize(new{Expected=expected,Reported=actual,shipment.TrackingCode})});
+        foreach(var actor in await store.Set<Account>().Where(a=>a.Status==1&&(a.Role=="Admin"||a.Role=="SuperAdmin")).Select(a=>a.Id).ToArrayAsync(ct))
+            await UserNotifications.AddAccountAsync(store,actor,"CARRIER_REVIEW","Cần kiểm tra tiền COD "+order.OrderCode,reason,"Order",order.Id,ct);
+    }
+
 }
