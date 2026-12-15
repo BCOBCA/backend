@@ -9,14 +9,23 @@ using Microsoft.Extensions.Configuration;
 
 namespace BCOBCA.BLL.Services;
 
-public sealed class AccountEmailSender(HttpClient client, IConfiguration config) : IAccountEmailSender
+public sealed partial class AccountEmailSender(HttpClient client, IConfiguration config) : IAccountEmailSender
 {
+    private bool Gmail => string.Equals(config["Email:Provider"], "Gmail", StringComparison.OrdinalIgnoreCase);
     private bool Resend => string.Equals(config["Email:Provider"], "Resend", StringComparison.OrdinalIgnoreCase);
     public void RequireConfiguration()
     {
-        if (Resend)
+        if (Gmail)
         {
-            if (string.IsNullOrWhiteSpace(config["Email:ResendApiKey"]) || !MailAddress.TryCreate(config["Email:From"], out _))
+            if (!MailAddress.TryCreate(config["Email:From"], out _) || config["Email:From"]!.Any(char.IsControl)
+                || string.IsNullOrWhiteSpace(config["Email:Gmail:ClientId"]) || string.IsNullOrWhiteSpace(config["Email:Gmail:ClientSecret"])
+                || string.IsNullOrWhiteSpace(config["Email:Gmail:RefreshToken"]))
+                throw new BusinessException("Dịch vụ email chưa được cấu hình", 503);
+        }
+        else if (Resend)
+        {
+            if (string.IsNullOrWhiteSpace(config["Email:ResendApiKey"]) || !MailAddress.TryCreate(config["Email:From"], out _)
+                || config["Email:From"]!.Any(char.IsControl))
                 throw new BusinessException("Dịch vụ email chưa được cấu hình", 503);
         }
         else if ((!string.IsNullOrEmpty(config["Email:Provider"]) && !string.Equals(config["Email:Provider"], "Smtp", StringComparison.OrdinalIgnoreCase))
@@ -29,6 +38,7 @@ public sealed class AccountEmailSender(HttpClient client, IConfiguration config)
         RequireConfiguration();
         try
         {
+            if (Gmail) { await SendGmailAsync(recipient, subject, body, ct); return; }
             if (Resend)
             {
                 using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.resend.com/emails");
@@ -37,7 +47,8 @@ public sealed class AccountEmailSender(HttpClient client, IConfiguration config)
                 using var response = await client.SendAsync(request, ct);
                 if (!response.IsSuccessStatusCode) throw new BusinessException("Không thể gửi email lúc này. Vui lòng thử lại sau", 503);
                 using var data = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
-                if (!data.RootElement.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String || !Guid.TryParse(id.GetString(), out _))
+                if (data.RootElement.ValueKind != JsonValueKind.Object || !data.RootElement.TryGetProperty("id", out var id)
+                    || id.ValueKind != JsonValueKind.String || !Guid.TryParse(id.GetString(), out _))
                     throw new BusinessException("Không thể xác nhận email đã gửi. Vui lòng thử lại sau", 503);
                 return;
             }

@@ -31,6 +31,7 @@ public sealed class AccountEmailSenderTests
     [Theory]
     [InlineData(401,"{\"message\":\"secret-provider-detail\"}")]
     [InlineData(200,"{}")]
+    [InlineData(200,"[]")]
     [InlineData(200,"not-json")]
     public async Task ProviderFailureNeverClaimsMailWasSentOrExposesProviderResponse(int status,string body)
     {
