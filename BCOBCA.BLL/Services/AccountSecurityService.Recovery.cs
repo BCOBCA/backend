@@ -12,7 +12,7 @@ namespace BCOBCA.BLL.Services;
 
 public sealed partial class AccountSecurityService
 {
-    private static readonly string[] RecoveryActions = ["RESET_PASSWORD", "RESET_PASSWORD_CODE", "RESET_PASSWORD_OTP"];
+    private static readonly string[] RecoveryActions = ["RESET_PASSWORD", "RESET_PASSWORD_CODE", "RESET_PASSWORD_OTP", "CHANGE_PASSWORD_CODE"];
     private async Task InvalidateRecoveryAsync(Guid accountId, CancellationToken ct)
     {
         foreach (var row in await store.Set<AccountActionToken>().Where(x => x.AccountId == accountId && RecoveryActions.Contains(x.Action) && x.UsedAt == null).ToListAsync(ct))

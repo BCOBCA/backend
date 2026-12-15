@@ -83,19 +83,6 @@ public sealed partial class AccountSecurityService(ICommerceStore store, IConfig
         await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);
     }
 
-    public async Task ChangeAsync(Guid accountId, ChangePasswordRequest input, CancellationToken ct)
-    {
-        ValidatePassword(input.NewPassword);
-        if (input.CurrentPassword.Length > 128) throw new BusinessException("Mật khẩu không hợp lệ");
-        await using var tx = await store.BeginTransactionAsync(ct);
-        var account = await store.Set<Account>().SingleAsync(x => x.Id == accountId, ct);
-        if (hasher.VerifyHashedPassword(account, account.PasswordHash, input.CurrentPassword) == PasswordVerificationResult.Failed) throw new BusinessException("Mật khẩu hiện tại không đúng");
-        account.PasswordHash = hasher.HashPassword(account, input.NewPassword); account.UpdatedAt = DateTimeOffset.UtcNow;
-        await RevokeAllAsync(accountId, ct);
-        await InvalidateRecoveryAsync(accountId, ct);
-        await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-    }
-
     private async Task RevokeAllAsync(Guid accountId, CancellationToken ct)
     {
         foreach (var token in await store.Set<RefreshToken>().Where(x => x.AccountId == accountId && x.RevokedAt == null).ToListAsync(ct)) token.RevokedAt = DateTimeOffset.UtcNow;

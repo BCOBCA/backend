@@ -26,7 +26,11 @@ public sealed class AccountSecurityController(IAccountSecurityService security) 
     [HttpPost("reset-password")]
     public async Task<IActionResult> Reset(ResetPasswordRequest input, CancellationToken ct) { await security.ResetAsync(input, ct); return Ok(ApiResponse<object>.Ok(new { }, "Đã đặt lại mật khẩu. Vui lòng đăng nhập lại")); }
     [Authorize, HttpPost("change-password")]
-    public async Task<IActionResult> Change(ChangePasswordRequest input, CancellationToken ct) { await security.ChangeAsync(AccountId, input, ct); return Ok(ApiResponse<object>.Ok(new { })); }
+    public async Task<IActionResult> Change(ChangePasswordRequest input, CancellationToken ct)
+        => Accepted(ApiResponse<PasswordChangeCodeResult>.Ok(await security.ChangeAsync(AccountId, input, ct), "Đã gửi mã OTP xác nhận đổi mật khẩu"));
+    [Authorize, HttpPost("change-password/confirm")]
+    public async Task<IActionResult> ConfirmChange(ConfirmPasswordChangeRequest input, CancellationToken ct)
+    { await security.ConfirmChangeAsync(AccountId, input, ct); return Ok(ApiResponse<object>.Ok(new { }, "Đổi mật khẩu thành công. Vui lòng đăng nhập lại")); }
     [Authorize, HttpPost("verification-email")]
     public async Task<IActionResult> Send(CancellationToken ct) { await security.SendVerificationAsync(AccountId, ct); return Accepted(ApiResponse<object>.Ok(new { })); }
     [HttpPost("verify-email")]
