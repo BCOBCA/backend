@@ -1,0 +1,7 @@
+# Browser session refresh across buyer, seller and admin
+
+All three browser apps share one API host. Existing bcobca_refresh cookies collide across application origins; Web Locks only serialize within an origin. Scope browser refresh-cookie names to the validated request Origin (stable SHA256 suffix); leave native body transport unchanged. Login/Google/refresh/restore/logout must consistently issue/read/clear only that origin's cookie. Keep HttpOnly, Secure, SameSite, Partitioned, path, TTL, origin validation, rotation/reuse detection and roles intact. Do not silently import a legacy shared cookie into an origin-scoped session: existing browser sessions require one login after deployment. No token persistence in JS.
+
+Buyer: avoid repeatedly renewing short-lived tokens, allow still-valid access tokens on temporary proactive-refresh failures. Seller: retain existing valid-token fallback/backoff/single-flight behavior and verify regressions. Admin: refresh before expiry, retain session on temporary refresh failure with bounded Retry-After backoff, retry maintenance while active, expire on 401/403 and repeated protected-request 401. Preserve account-generation guards and idempotency keys.
+
+Plan: failing cookie isolation and transient-client tests; narrow controller/client fixes; focused auth/cookie/session regressions then affected builds, types/lint and full suites as appropriate. No production credentials, live session writes, DB/schema changes, commits or deployment. Existing unrelated UI changes must remain intact.

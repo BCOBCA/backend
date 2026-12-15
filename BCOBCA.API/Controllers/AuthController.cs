@@ -1,5 +1,7 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using BCOBCA.BLL.Common;
 using BCOBCA.BLL.DTOs;
 using BCOBCA.BLL.Interfaces;
@@ -12,7 +14,11 @@ namespace BCOBCA.API.Controllers;
 [ApiController, Route("api/auth")]
 public sealed class AuthController(IAuthService auth, IWebHostEnvironment environment, IConfiguration config) : ControllerBase
 {
-    private const string CookieName = "bcobca_refresh";
+    // All browser applications share the API host; partitioning alone does not
+    // separate sibling subdomains (or localhost ports) within the same site.
+    private string CookieName => Request.Headers.Origin.ToString() is { Length: > 0 } origin
+        ? "bcobca_refresh_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(origin)))[..24].ToLowerInvariant()
+        : "bcobca_refresh";
     private bool Native => Request.Headers["X-Client-Platform"] == "native";
     private Guid AccountId => Guid.Parse(User.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
 
