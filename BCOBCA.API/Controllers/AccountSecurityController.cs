@@ -12,7 +12,17 @@ public sealed class AccountSecurityController(IAccountSecurityService security) 
 {
     private Guid AccountId => Guid.Parse(User.FindFirst("sub")!.Value);
     [HttpPost("forgot-password")]
-    public async Task<IActionResult> Forgot(ForgotPasswordRequest input, CancellationToken ct) { await security.ForgotAsync(input, ct); return Accepted(ApiResponse<object>.Ok(new { }, "Nếu tài khoản tồn tại, hướng dẫn đã được gửi qua email")); }
+    public async Task<IActionResult> Forgot(ForgotPasswordRequest input, CancellationToken ct)
+    {
+        if (input.UseCode) return Accepted(ApiResponse<PasswordResetCodeResult>.Ok(await security.RequestResetCodeAsync(input, ct), "Đã gửi mã xác minh qua email"));
+        await security.ForgotAsync(input, ct); return Accepted(ApiResponse<object>.Ok(new { }, "Nếu tài khoản tồn tại, hướng dẫn đã được gửi qua email"));
+    }
+    [HttpPost("password-reset/verify-code")]
+    public async Task<IActionResult> VerifyResetCode(VerifyPasswordResetCodeRequest input, CancellationToken ct)
+        => Ok(ApiResponse<PasswordResetGrant>.Ok(await security.VerifyResetCodeAsync(input, ct)));
+    [HttpPost("password-reset/complete")]
+    public async Task<IActionResult> CompleteReset(CompletePasswordResetRequest input, CancellationToken ct)
+    { await security.CompleteResetAsync(input, ct); return Ok(ApiResponse<object>.Ok(new { }, "Đã đổi mật khẩu. Vui lòng đăng nhập lại")); }
     [HttpPost("reset-password")]
     public async Task<IActionResult> Reset(ResetPasswordRequest input, CancellationToken ct) { await security.ResetAsync(input, ct); return Ok(ApiResponse<object>.Ok(new { }, "Đã đặt lại mật khẩu. Vui lòng đăng nhập lại")); }
     [Authorize, HttpPost("change-password")]

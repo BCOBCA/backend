@@ -70,6 +70,8 @@ builder.Services.AddHttpClient<PushDeliveryService>(client => client.Timeout = T
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddHostedService<CommerceDeliveryWorker>();
 builder.Services.AddScoped<IAccountSecurityService, AccountSecurityService>();
+builder.Services.AddHttpClient<IAccountEmailSender, AccountEmailSender>(client => client.Timeout = TimeSpan.FromSeconds(12))
+    .RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddScoped<IAdminCatalogService, AdminCatalogService>();
 builder.Services.AddScoped<FinanceService>();
 builder.Services.AddScoped<IUserWalletService, UserWalletService>();

@@ -5,6 +5,9 @@ namespace BCOBCA.BLL.Interfaces;
 public interface IAccountSecurityService
 {
     Task ForgotAsync(ForgotPasswordRequest input, CancellationToken ct);
+    Task<PasswordResetCodeResult> RequestResetCodeAsync(ForgotPasswordRequest input, CancellationToken ct);
+    Task<PasswordResetGrant> VerifyResetCodeAsync(VerifyPasswordResetCodeRequest input, CancellationToken ct);
+    Task CompleteResetAsync(CompletePasswordResetRequest input, CancellationToken ct);
     Task ResetAsync(ResetPasswordRequest input, CancellationToken ct);
     Task ChangeAsync(Guid accountId, ChangePasswordRequest input, CancellationToken ct);
     Task SendVerificationAsync(Guid accountId, CancellationToken ct);

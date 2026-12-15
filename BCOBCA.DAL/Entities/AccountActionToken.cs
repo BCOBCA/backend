@@ -10,5 +10,6 @@ public sealed class AccountActionToken
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? UsedAt { get; set; }
+    public int FailedAttempts { get; set; }
     public uint Version { get; set; }
 }

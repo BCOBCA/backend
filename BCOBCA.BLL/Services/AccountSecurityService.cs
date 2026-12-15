@@ -1,4 +1,3 @@
-using System.Net;
 using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Text;
@@ -14,24 +13,26 @@ using Microsoft.Extensions.Configuration;
 
 namespace BCOBCA.BLL.Services;
 
-public sealed class AccountSecurityService(ICommerceStore store, IConfiguration config) : IAccountSecurityService
+public sealed partial class AccountSecurityService(ICommerceStore store, IConfiguration config, IAccountEmailSender? emailSender = null) : IAccountSecurityService
 {
+    private IAccountEmailSender Mail => emailSender ?? throw new BusinessException("Dịch vụ email chưa được cấu hình", 503);
     private readonly PasswordHasher<Account> hasher = new();
     private static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
     private static void ValidatePassword(string value)
     {
-        if (!Regex.IsMatch(value, "^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9]).{12,128}$")) throw new BusinessException("Mật khẩu cần 12–128 ký tự, có chữ hoa, chữ thường và số");
+        if (string.IsNullOrEmpty(value) || !Regex.IsMatch(value, "^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9]).{12,128}$")) throw new BusinessException("Mật khẩu cần 12–128 ký tự, có chữ hoa, chữ thường và số");
     }
 
     private void RequireMailConfiguration()
     {
-        if (string.IsNullOrWhiteSpace(config["Smtp:Host"]) || string.IsNullOrWhiteSpace(config["Smtp:From"]) || config.GetValue<int>("Smtp:Port") <= 0 || !Uri.TryCreate(config["App:PublicUrl"], UriKind.Absolute, out var url) || url.Scheme is not ("https" or "http"))
+        Mail.RequireConfiguration();
+        if (!Uri.TryCreate(config["App:PublicUrl"], UriKind.Absolute, out var url) || url.Scheme is not ("https" or "http"))
             throw new BusinessException("Dịch vụ email chưa được cấu hình", 503);
     }
 
     public async Task ForgotAsync(ForgotPasswordRequest input, CancellationToken ct)
     {
-        if (input.Email.Length > 255 || !MailAddress.TryCreate(input.Email, out _)) throw new BusinessException("Email không hợp lệ");
+        if (string.IsNullOrWhiteSpace(input.Email) || input.Email.Length > 255 || !MailAddress.TryCreate(input.Email, out _)) throw new BusinessException("Email không hợp lệ");
         RequireMailConfiguration();
         var email = input.Email.Trim().ToLowerInvariant();
         var account = await store.Set<Account>().SingleOrDefaultAsync(x => x.Email == email && x.Status == 1, ct);
@@ -55,34 +56,30 @@ public sealed class AccountSecurityService(ICommerceStore store, IConfiguration 
         var row = new AccountActionToken { AccountId = account.Id, TokenHash = Hash(token), Action = action, CreatedAt = DateTimeOffset.UtcNow, ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(lifetime) };
         store.Set<AccountActionToken>().Add(row);
         await store.SaveChangesAsync(ct);
-        using var mail = new MailMessage(config["Smtp:From"]!, account.Email)
-        {
-            Subject = action == "VERIFY_EMAIL" ? "BCOBCA — Xác minh email" : "BCOBCA — Đặt lại mật khẩu",
-            Body = $"Vui lòng mở liên kết sau trong {lifetime} phút:\n{link}\nNếu bạn không yêu cầu, hãy bỏ qua email này.", IsBodyHtml = false
-        };
-        using var smtp = new SmtpClient(config["Smtp:Host"], config.GetValue<int>("Smtp:Port")) { EnableSsl = config.GetValue<bool>("Smtp:EnableSsl") };
-        if (!string.IsNullOrWhiteSpace(config["Smtp:Username"])) smtp.Credentials = new NetworkCredential(config["Smtp:Username"], config["Smtp:Password"]);
-        try { await smtp.SendMailAsync(mail, ct); }
-        catch (SmtpException) { throw new BusinessException("Không thể gửi email lúc này. Vui lòng thử lại sau", 503); }
+        await Mail.SendAsync(account.Email, action == "VERIFY_EMAIL" ? "BCOBCA — Xác minh email" : "BCOBCA — Đặt lại mật khẩu",
+            $"Vui lòng mở liên kết sau trong {lifetime} phút:\n{link}\nNếu bạn không yêu cầu, hãy bỏ qua email này.", ct);
     }
 
     private async Task<AccountActionToken> ActionToken(string token, string action, CancellationToken ct)
     {
-        if (token.Length != 64) throw new BusinessException("Liên kết không hợp lệ hoặc đã hết hạn");
+        if (string.IsNullOrEmpty(token) || token.Length != 64) throw new BusinessException("Liên kết không hợp lệ hoặc đã hết hạn");
         var hash = Hash(token);
         return await store.Set<AccountActionToken>().SingleOrDefaultAsync(x => x.TokenHash == hash && x.Action == action && x.UsedAt == null && x.ExpiresAt > DateTimeOffset.UtcNow, ct)
             ?? throw new BusinessException("Liên kết không hợp lệ hoặc đã hết hạn");
     }
 
-    public async Task ResetAsync(ResetPasswordRequest input, CancellationToken ct)
+    public Task ResetAsync(ResetPasswordRequest input, CancellationToken ct) => ResetCoreAsync(input, "RESET_PASSWORD", ct);
+
+    private async Task ResetCoreAsync(ResetPasswordRequest input, string action, CancellationToken ct)
     {
         ValidatePassword(input.NewPassword);
         await using var tx = await store.BeginTransactionAsync(ct);
-        var token = await ActionToken(input.Token, "RESET_PASSWORD", ct);
-        var account = await store.Set<Account>().SingleAsync(x => x.Id == token.AccountId && x.Status == 1, ct);
+        var token = await ActionToken(input.Token, action, ct);
+        var account = await store.Set<Account>().SingleOrDefaultAsync(x => x.Id == token.AccountId && x.Status == 1, ct)
+            ?? throw new BusinessException("Tài khoản không khả dụng", 400);
         account.PasswordHash = hasher.HashPassword(account, input.NewPassword); account.UpdatedAt = DateTimeOffset.UtcNow;
         await RevokeAllAsync(account.Id, ct);
-        foreach (var outstanding in await store.Set<AccountActionToken>().Where(x => x.AccountId == account.Id && x.Action == "RESET_PASSWORD" && x.UsedAt == null).ToListAsync(ct)) outstanding.UsedAt = DateTimeOffset.UtcNow;
+        await InvalidateRecoveryAsync(account.Id, ct);
         await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);
     }
 
@@ -95,7 +92,7 @@ public sealed class AccountSecurityService(ICommerceStore store, IConfiguration 
         if (hasher.VerifyHashedPassword(account, account.PasswordHash, input.CurrentPassword) == PasswordVerificationResult.Failed) throw new BusinessException("Mật khẩu hiện tại không đúng");
         account.PasswordHash = hasher.HashPassword(account, input.NewPassword); account.UpdatedAt = DateTimeOffset.UtcNow;
         await RevokeAllAsync(accountId, ct);
-        foreach (var token in await store.Set<AccountActionToken>().Where(x => x.AccountId == accountId && x.Action == "RESET_PASSWORD" && x.UsedAt == null).ToListAsync(ct)) token.UsedAt = DateTimeOffset.UtcNow;
+        await InvalidateRecoveryAsync(accountId, ct);
         await store.SaveChangesAsync(ct); await tx.CommitAsync(ct);
     }
 
