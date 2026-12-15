@@ -37,6 +37,14 @@ public sealed class AuthController(IAuthService auth, IWebHostEnvironment enviro
         return Ok(Result(await auth.LoginAsync(input, ct)));
     }
 
+    [HttpPost("google"), EnableRateLimiting("auth")]
+    public async Task<IActionResult> GoogleLogin(GoogleLoginRequest input, CancellationToken ct)
+    {
+        ValidateOrigin();
+        var result = await auth.GoogleLoginAsync(input with { RegistrationIpAddress = HttpContext.Connection.RemoteIpAddress?.ToString() }, ct);
+        return result.RequiresPassword ? Ok(ApiResponse<object>.Ok(new { RequiresPassword = true })) : Ok(Result(result.Session!));
+    }
+
     [HttpPost("refresh"), EnableRateLimiting("auth")]
     public async Task<IActionResult> Refresh(RefreshRequest input, CancellationToken ct)
     {

@@ -38,6 +38,9 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<bool>("EmailVerified")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("GoogleSubject")
+                        .HasColumnType("varchar(255)");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
@@ -70,6 +73,10 @@ namespace BCOBCA.DAL.Migrations
                     b.HasIndex("Email")
                         .IsUnique()
                         .HasFilter("\"Email\" <> ''");
+
+                    b.HasIndex("GoogleSubject")
+                        .IsUnique()
+                        .HasFilter("\"GoogleSubject\" IS NOT NULL");
 
                     b.HasIndex("Phone")
                         .IsUnique()
@@ -921,12 +928,12 @@ namespace BCOBCA.DAL.Migrations
                     b.Property<decimal>("Amount")
                         .HasColumnType("numeric(18,2)");
 
+                    b.Property<DateTimeOffset?>("BankConfirmedAt")
+                        .HasColumnType("timestamptz");
+
                     b.Property<string>("BankDetailsEncrypted")
                         .IsRequired()
                         .HasColumnType("text");
-
-                    b.Property<DateTimeOffset?>("BankConfirmedAt")
-                        .HasColumnType("timestamptz");
 
                     b.Property<string>("BankName")
                         .IsRequired()

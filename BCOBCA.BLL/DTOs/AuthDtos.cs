@@ -6,6 +6,13 @@ public sealed record RegisterRequest(string Email, string Password, string FullN
     public string? RegistrationIpAddress { get; init; }
 }
 public sealed record LoginRequest(string Identifier, string Password, string DeviceName = "BCOBCA");
+public sealed record GoogleLoginRequest(string IdToken, string Application = "buyer", string? Password = null, string? ReferralCode = null,
+    string? RegistrationDeviceId = null, string? RegistrationPlatform = null, string? RegistrationOs = null, string DeviceName = "BCOBCA Google")
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? RegistrationIpAddress { get; init; }
+}
+public sealed record GoogleLoginResult(bool RequiresPassword, AuthResult? Session = null);
 public sealed record RefreshRequest(string? RefreshToken);
 public sealed record AuthResult(string AccessToken, string RefreshToken, DateTimeOffset ExpiresAt, ProfileDto User);
 public sealed record RegistrationResult(ProfileDto User);

@@ -15,8 +15,8 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace BCOBCA.BLL.Services;
 
-public sealed class AuthService(ICommerceStore store, IConfiguration config, IValidator<RegisterRequest> registerValidator,
-    IValidator<LoginRequest> loginValidator, IValidator<UpdateProfileRequest> profileValidator) : IAuthService
+public sealed partial class AuthService(ICommerceStore store, IConfiguration config, IValidator<RegisterRequest> registerValidator,
+    IValidator<LoginRequest> loginValidator, IValidator<UpdateProfileRequest> profileValidator, IGoogleIdentityVerifier? googleIdentityVerifier = null) : IAuthService
 {
     private readonly PasswordHasher<Account> hasher = new();
     private static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
@@ -28,7 +28,7 @@ public sealed class AuthService(ICommerceStore store, IConfiguration config, IVa
     public Task<RegistrationResult> RegisterSellerAsync(RegisterRequest input, CancellationToken ct)
         => RegisterCoreAsync(input, true, ct);
 
-    private async Task<RegistrationResult> RegisterCoreAsync(RegisterRequest input, bool seller, CancellationToken ct)
+    private async Task<RegistrationResult> RegisterCoreAsync(RegisterRequest input, bool seller, CancellationToken ct, GoogleIdentity? googleIdentity = null)
     {
         input = input with { Email = (input.Email ?? "").Trim().ToLowerInvariant(), Phone = (input.Phone ?? "").Trim() };
         await registerValidator.ValidateAndThrowAsync(input, ct);
@@ -40,9 +40,10 @@ public sealed class AuthService(ICommerceStore store, IConfiguration config, IVa
             throw new BusinessException("Email hoặc số điện thoại đã được sử dụng", 409);
         await using var tx = await store.BeginTransactionAsync(ct);
         var now = DateTimeOffset.UtcNow;
-        var account = new Account { Email = email, Phone = input.Phone, Role = "Customer", Status = 1, CreatedAt = now, UpdatedAt = now };
+        var account = new Account { Email = email, Phone = input.Phone, Role = "Customer", Status = 1, CreatedAt = now, UpdatedAt = now,
+            GoogleSubject = googleIdentity?.Subject, EmailVerified = googleIdentity is not null };
         account.PasswordHash = hasher.HashPassword(account, input.Password);
-        var user = new User { AccountId = account.Id, FullName = input.FullName.Trim(), ReferralCode = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)), CreatedAt = now, UpdatedAt = now,
+        var user = new User { AccountId = account.Id, FullName = input.FullName.Trim(), AvatarUrl = googleIdentity?.Picture ?? "", ReferralCode = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)), CreatedAt = now, UpdatedAt = now,
             RegistrationDeviceId = deviceId, RegistrationIpAddress = input.RegistrationIpAddress, RegistrationPlatform = platform, RegistrationOs = os };
         if (!string.IsNullOrWhiteSpace(input.ReferralCode))
         {

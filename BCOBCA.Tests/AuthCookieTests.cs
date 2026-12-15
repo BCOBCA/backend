@@ -15,6 +15,35 @@ namespace BCOBCA.Tests;
 
 public sealed class AuthCookieTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GoogleLoginUsesTheExistingWebCookieAndNativeRefreshRules(bool native)
+    {
+        var (controller, _) = Create();
+        if (native) controller.Request.Headers["X-Client-Platform"] = "native";
+        var response = Assert.IsType<OkObjectResult>(await controller.GoogleLogin(new("synthetic-token"), default));
+        var body = JsonSerializer.Serialize(response.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        if (native) { Assert.Contains("issued-refresh", body); Assert.Empty(controller.Response.Headers.SetCookie.ToArray()); }
+        else { Assert.Contains("httponly", Cookie(controller)); Assert.DoesNotContain("issued-refresh", body); }
+    }
+
+    [Fact]
+    public async Task GoogleLinkStepDoesNotSetSessionCookies()
+    {
+        var (controller, auth) = Create(); auth.GoogleRequiresPassword = true;
+        var response = Assert.IsType<OkObjectResult>(await controller.GoogleLogin(new("synthetic-token"), default));
+        Assert.Contains("requiresPassword", JsonSerializer.Serialize(response.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        Assert.Empty(controller.Response.Headers.SetCookie.ToArray());
+    }
+
+    [Fact]
+    public async Task GoogleLoginRejectsUntrustedOriginsBeforeCallingAuthentication()
+    {
+        var (controller, auth) = Create(); controller.Request.Headers.Origin = "https://untrusted.example";
+        var error = await Assert.ThrowsAsync<BusinessException>(() => controller.GoogleLogin(new("synthetic-token"), default));
+        Assert.Equal(403, error.StatusCode); Assert.Equal(0, auth.Calls);
+    }
     [Fact]
     public async Task HostedLoginSetsPersistentCrossSiteCookieWithoutExposingRefreshTokenToJavaScript()
     {
@@ -146,6 +175,8 @@ public sealed class AuthCookieTests
 
     private sealed class StubAuth : IAuthService
     {
+        public bool GoogleRequiresPassword { get; set; }
+        public Task<GoogleLoginResult> GoogleLoginAsync(GoogleLoginRequest input, CancellationToken ct) { Calls++; return Task.FromResult(new GoogleLoginResult(GoogleRequiresPassword, GoogleRequiresPassword ? null : Result)); }
         public int Calls { get; private set; }
         public string? LastRefresh { get; private set; }
         public bool RejectRefresh { get; set; }

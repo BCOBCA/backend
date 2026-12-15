@@ -33,6 +33,7 @@ foreach (var key in new[] { "Membership:SpendPerPoint", "Affiliate:ApprovalHoldD
 builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseNpgsql(connection));
 builder.Services.AddScoped<ICommerceStore, CommerceStore>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddSingleton<IGoogleIdentityVerifier, GoogleIdentityVerifier>();
 builder.Services.AddScoped<ICatalogService, CatalogService>();
 builder.Services.AddScoped<IDealerService, DealerService>();
 builder.Services.AddScoped<ISellerService, SellerService>();

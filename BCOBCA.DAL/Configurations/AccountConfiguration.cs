@@ -15,6 +15,8 @@ public sealed class AccountConfiguration : IEntityTypeConfiguration<Account>
         builder.Property(x => x.Phone).HasColumnType("varchar(20)").IsRequired();
         builder.HasIndex(x => x.Phone).IsUnique();
         builder.Property(x => x.PasswordHash).HasColumnType("text").IsRequired();
+        builder.Property(x => x.GoogleSubject).HasColumnType("varchar(255)");
+        builder.HasIndex(x => x.GoogleSubject).IsUnique().HasFilter("\"GoogleSubject\" IS NOT NULL");
         builder.Property(x => x.Role).HasColumnType("varchar(30)").IsRequired();
         builder.Property(x => x.Status).HasColumnType("smallint").IsRequired();
         builder.Property(x => x.EmailVerified).HasColumnType("boolean").IsRequired();
